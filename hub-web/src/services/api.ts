@@ -1,0 +1,199 @@
+import { z } from 'zod';
+import * as c from './contracts';
+import { json, projectPath, request, search, segment } from './http';
+
+export const api = {
+  me: (signal?: AbortSignal) => request('/auth/me', c.sessionSchema, { signal }),
+  login: (values: { username: string; password: string }) =>
+    request('/auth/login', c.sessionSchema, json(values)),
+  logout: () => request('/auth/logout', z.void(), { method: 'POST' }),
+  health: (signal?: AbortSignal) => request('/health', c.healthSchema, { signal }),
+  projects: (page: number, query: string, signal?: AbortSignal) =>
+    request(`/projects${search({ page, pageSize: 100, query })}`, c.page(c.projectSchema), {
+      signal,
+    }),
+  createProject: (values: z.infer<typeof c.createProjectSchema>) =>
+    request('/projects', c.projectSchema, json(c.createProjectSchema.parse(values))),
+  overview: (p: string, signal?: AbortSignal) =>
+    request(projectPath(p, '/overview'), c.overviewSchema, { signal }),
+  datasets: (p: string, page: number, query: string, signal?: AbortSignal) =>
+    request(
+      projectPath(p, `/datasets${search({ page, pageSize: 20, query })}`),
+      c.page(c.datasetSchema),
+      { signal },
+    ),
+  createDataset: (p: string, values: z.infer<typeof c.createDatasetSchema>) =>
+    request(
+      projectPath(p, '/datasets'),
+      c.datasetSchema,
+      json(c.createDatasetSchema.parse(values)),
+    ),
+  dataset: (p: string, d: string, signal?: AbortSignal) =>
+    request(projectPath(p, `/datasets/${segment(d)}`), c.datasetSchema, { signal }),
+  versions: (p: string, d: string, page: number, signal?: AbortSignal) =>
+    request(
+      projectPath(p, `/datasets/${segment(d)}/versions${search({ page, pageSize: 20 })}`),
+      c.page(c.versionSchema),
+      { signal },
+    ),
+  importDataset: (p: string, d: string, body: FormData) =>
+    request(projectPath(p, `/datasets/${segment(d)}/imports`), c.runSchema, {
+      method: 'POST',
+      body,
+    }),
+  importRun: (p: string, d: string, run: string, signal?: AbortSignal) =>
+    request(projectPath(p, `/datasets/${segment(d)}/imports/${segment(run)}`), c.runSchema, {
+      signal,
+    }),
+  publishVersion: (p: string, d: string, v: string) =>
+    request(
+      projectPath(p, `/datasets/${segment(d)}/versions/${segment(v)}/publish`),
+      c.versionSchema,
+      json({}),
+    ),
+  samples: (p: string, d: string, v: string, page: number, signal?: AbortSignal) =>
+    request(
+      projectPath(
+        p,
+        `/datasets/${segment(d)}/versions/${segment(v)}/samples${search({ page, pageSize: 10 })}`,
+      ),
+      c.page(c.sampleSchema),
+      { signal },
+    ),
+  lineage: (p: string, d: string, signal?: AbortSignal) =>
+    request(projectPath(p, `/datasets/${segment(d)}/lineage`), c.lineageSchema, { signal }),
+  pipelines: (p: string, page: number, query: string, signal?: AbortSignal) =>
+    request(
+      projectPath(p, `/pipelines${search({ page, pageSize: 20, query })}`),
+      c.page(c.pipelineSchema),
+      { signal },
+    ),
+  pipeline: (p: string, id: string, signal?: AbortSignal) =>
+    request(projectPath(p, `/pipelines/${segment(id)}`), c.pipelineSchema, { signal }),
+  savePipeline: (
+    p: string,
+    id: string | undefined,
+    values: z.infer<typeof c.createPipelineSchema>,
+  ) =>
+    request(
+      projectPath(p, `/pipelines${id ? `/${segment(id)}` : ''}`),
+      c.pipelineSchema,
+      json(c.createPipelineSchema.parse(values), id ? 'PUT' : 'POST'),
+    ),
+  runPipeline: (p: string, id: string, datasetId: string, versionId: string) =>
+    request(projectPath(p, `/pipelines/${segment(id)}/runs`), c.runSchema, {
+      ...json({ datasetId, datasetVersionId: versionId }),
+      headers: { 'Idempotency-Key': crypto.randomUUID() },
+    }),
+  pipelineRuns: (p: string, id: string, page: number, signal?: AbortSignal) =>
+    request(
+      projectPath(p, `/pipelines/${segment(id)}/runs${search({ page, pageSize: 20 })}`),
+      c.page(c.runSchema),
+      { signal },
+    ),
+  suts: (p: string, page: number, query: string, signal?: AbortSignal) =>
+    request(projectPath(p, `/suts${search({ page, pageSize: 20, query })}`), c.page(c.sutSchema), {
+      signal,
+    }),
+  createSut: (p: string, values: z.infer<typeof c.createSutSchema>) =>
+    request(projectPath(p, '/suts'), c.sutSchema, json(c.createSutSchema.parse(values))),
+  testSut: (p: string, id: string) =>
+    request(
+      projectPath(p, `/suts/${segment(id)}/test`),
+      z.object({
+        reachable: z.boolean(),
+        latencyMs: z.number().nonnegative(),
+        message: z.string(),
+      }),
+      json({}),
+    ),
+  suites: (p: string, page: number, query: string, signal?: AbortSignal) =>
+    request(
+      projectPath(p, `/suites${search({ page, pageSize: 20, query })}`),
+      c.page(c.suiteSchema),
+      { signal },
+    ),
+  createSuite: (p: string, values: z.infer<typeof c.createSuiteSchema>) =>
+    request(projectPath(p, '/suites'), c.suiteSchema, json(c.createSuiteSchema.parse(values))),
+  tasks: (p: string, page: number, query: string, signal?: AbortSignal) =>
+    request(
+      projectPath(p, `/evaluations${search({ page, pageSize: 20, query })}`),
+      c.page(c.evalTaskSchema),
+      { signal },
+    ),
+  task: (p: string, id: string, signal?: AbortSignal) =>
+    request(projectPath(p, `/evaluations/${segment(id)}`), c.evalTaskSchema, { signal }),
+  createTask: (p: string, values: z.infer<typeof c.createEvalSchema>) =>
+    request(projectPath(p, '/evaluations'), c.evalTaskSchema, {
+      ...json(c.createEvalSchema.parse(values)),
+      headers: { 'Idempotency-Key': crypto.randomUUID() },
+    }),
+  taskAction: (p: string, id: string, action: 'cancel' | 'resume') =>
+    request(projectPath(p, `/evaluations/${segment(id)}/${action}`), c.evalTaskSchema, {
+      ...json({}),
+      headers: { 'Idempotency-Key': crypto.randomUUID() },
+    }),
+  report: (p: string, id: string, signal?: AbortSignal) =>
+    request(projectPath(p, `/evaluations/${segment(id)}/report`), c.reportSchema, { signal }),
+  badcases: (p: string, id: string, page: number, signal?: AbortSignal) =>
+    request(
+      projectPath(p, `/evaluations/${segment(id)}/badcases${search({ page, pageSize: 10 })}`),
+      c.page(c.badcaseSchema),
+      { signal },
+    ),
+  feedback: (p: string, id: string, sampleIds: string[], datasetId: string) =>
+    request(projectPath(p, `/evaluations/${segment(id)}/feedback`), c.versionSchema, {
+      ...json({ sampleIds, datasetId }),
+      headers: { 'Idempotency-Key': crypto.randomUUID() },
+    }),
+  compare: (p: string, id: string, baselineTaskId: string, signal?: AbortSignal) =>
+    request(
+      projectPath(p, `/evaluations/${segment(id)}/comparison${search({ baselineTaskId })}`),
+      c.comparisonSchema,
+      { signal },
+    ),
+  leaderboard: (p: string, page: number, query: string, signal?: AbortSignal) =>
+    request(
+      projectPath(p, `/leaderboard${search({ page, pageSize: 20, query })}`),
+      c.page(c.leaderboardSchema),
+      { signal },
+    ),
+  gates: (p: string, page: number, query: string, signal?: AbortSignal) =>
+    request(
+      projectPath(p, `/gates${search({ page, pageSize: 20, query })}`),
+      c.page(c.gateSchema),
+      { signal },
+    ),
+  createGate: (p: string, values: z.infer<typeof c.createGateSchema>) =>
+    request(projectPath(p, '/gates'), c.gateSchema, json(c.createGateSchema.parse(values))),
+  gateResults: (p: string, page: number, signal?: AbortSignal) =>
+    request(
+      projectPath(p, `/gate-results${search({ page, pageSize: 20 })}`),
+      c.page(c.gateResultSchema),
+      { signal },
+    ),
+  runGate: (p: string, policyId: string, taskId: string) =>
+    request(projectPath(p, `/gates/${segment(policyId)}/evaluate`), c.gateResultSchema, {
+      ...json({ taskId }),
+      headers: { 'Idempotency-Key': crypto.randomUUID() },
+    }),
+  arena: (p: string, signal?: AbortSignal) =>
+    request(projectPath(p, '/arena/next'), c.arenaSchema.nullable(), { signal }),
+  vote: (p: string, pairId: string, values: z.infer<typeof c.voteSchema>) =>
+    request(projectPath(p, `/arena/${segment(pairId)}/votes`), z.void(), {
+      ...json(c.voteSchema.parse(values)),
+      headers: { 'Idempotency-Key': pairId },
+    }),
+  plugins: (p: string, page: number, query: string, signal?: AbortSignal) =>
+    request(
+      projectPath(p, `/plugins${search({ page, pageSize: 20, query })}`),
+      c.page(c.pluginSchema),
+      { signal },
+    ),
+  members: (p: string, page: number, signal?: AbortSignal) =>
+    request(projectPath(p, `/members${search({ page, pageSize: 20 })}`), c.page(c.memberSchema), {
+      signal,
+    }),
+  invite: (p: string, email: string, role: string) =>
+    request(projectPath(p, '/members'), c.memberSchema, json({ email, role })),
+};

@@ -1,0 +1,453 @@
+import { useMemo, useState } from 'react';
+import {
+  Alert,
+  App,
+  Button,
+  Descriptions,
+  Form,
+  Popconfirm,
+  Progress,
+  Select,
+  Table,
+  Tabs,
+  Tag,
+} from 'antd';
+import { Link, useParams } from 'react-router-dom';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { Download, Pause, Play, RefreshCw } from 'lucide-react';
+import type { EChartsOption } from 'echarts';
+import { api } from '../services/api';
+import { useProjectQuery, useWorkspace, errorMessage } from '../context';
+import {
+  Chart,
+  CreateModal,
+  DataTable,
+  EmptyState,
+  PageHeader,
+  PermissionButton,
+  QueryState,
+  StatusTag,
+} from '../components/common';
+import { ResourceSelect } from '../components/ResourceSelect';
+import { formatDate, formatNumber, isRunning } from '../lib/pipeline';
+import type { Report } from '../services/contracts';
+
+function ReportView({ taskId }: { taskId: string }) {
+  const report = useProjectQuery(['report', taskId], (p, signal) => api.report(p, taskId, signal));
+  const [metricKey, setMetricKey] = useState<string>();
+  const metric =
+    report.data?.metrics.find((item) => item.key === metricKey) || report.data?.metrics[0];
+  const option = useMemo<EChartsOption>(
+    () => ({
+      color: ['#4267d5'],
+      tooltip: {
+        trigger: 'axis',
+        axisPointer: { type: 'shadow' },
+        valueFormatter: (value) => `${value} ${metric?.unit || ''}`,
+      },
+      grid: { left: 20, right: 25, bottom: 10, top: 25, containLabel: true },
+      xAxis: {
+        type: 'category',
+        data: metric?.values.map((item) => item.sutName) || [],
+        axisLabel: { interval: 0 },
+      },
+      yAxis: {
+        type: 'value',
+        name: metric?.unit,
+        splitLine: { lineStyle: { color: '#edf0f5', type: 'dashed' } },
+      },
+      series: [
+        {
+          type: 'bar',
+          barMaxWidth: 50,
+          itemStyle: { borderRadius: [5, 5, 0, 0] },
+          data: metric?.values.map((item) => item.value) || [],
+        },
+      ],
+    }),
+    [metric],
+  );
+  const download = (data: Report) => {
+    const url = URL.createObjectURL(
+      new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }),
+    );
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = `evaluation-${encodeURIComponent(taskId)}.json`;
+    anchor.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+  return (
+    <QueryState query={report}>
+      {(data) => (
+        <>
+          <div className="section-heading">
+            <div>
+              <h2>多维评测结果</h2>
+              <p>生成时间：{formatDate(data.generatedAt)}</p>
+            </div>
+            <Button icon={<Download size={15} />} onClick={() => download(data)}>
+              导出报告
+            </Button>
+          </div>
+          <div className="usage-grid">
+            {[
+              { label: '输入 Token', value: formatNumber(data.usage.inputTokens) },
+              { label: '输出 Token', value: formatNumber(data.usage.outputTokens) },
+              { label: '缓存命中率', value: `${(data.usage.cacheHitRate * 100).toFixed(1)}%` },
+              { label: `调用费用（${data.usage.currency}）`, value: formatNumber(data.usage.cost) },
+            ].map((item) => (
+              <div key={item.label}>
+                <span>{item.label}</span>
+                <strong>{item.value}</strong>
+              </div>
+            ))}
+          </div>
+          {metric ? (
+            <>
+              <div className="chart-toolbar">
+                <Select
+                  aria-label="对比指标"
+                  value={metric.key}
+                  onChange={setMetricKey}
+                  options={data.metrics.map((item) => ({ value: item.key, label: item.name }))}
+                  style={{ minWidth: 200 }}
+                />
+                <span className="muted">
+                  {metric.higherIsBetter ? '数值越高越好' : '数值越低越好'}
+                </span>
+              </div>
+              <Chart option={option} label={`${metric.name}被测对象对比`} />
+              <Table
+                rowKey={(row) => `${row.key}-${row.sutId}`}
+                pagination={false}
+                scroll={{ x: 600 }}
+                dataSource={data.metrics.flatMap((m) =>
+                  m.values.map((value) => ({ ...value, key: m.key, metric: m.name, unit: m.unit })),
+                )}
+                columns={[
+                  { title: '指标', dataIndex: 'metric' },
+                  { title: '被测对象', dataIndex: 'sutName' },
+                  { title: '得分', render: (_, row) => `${formatNumber(row.value)} ${row.unit}` },
+                  {
+                    title: '置信区间',
+                    render: (_, row) =>
+                      row.ciLow === null || row.ciHigh === null
+                        ? '未提供'
+                        : `[${row.ciLow}, ${row.ciHigh}]`,
+                  },
+                ]}
+              />
+            </>
+          ) : (
+            <EmptyState title="报告暂无指标" />
+          )}
+        </>
+      )}
+    </QueryState>
+  );
+}
+
+function Badcases({ taskId }: { taskId: string }) {
+  const { projectId, can } = useWorkspace();
+  const [page, setPage] = useState(1);
+  const [selected, setSelected] = useState<React.Key[]>([]);
+  const [open, setOpen] = useState(false);
+  const query = useProjectQuery(['badcases', taskId, page], (p, signal) =>
+    api.badcases(p, taskId, page, signal),
+  );
+  return (
+    <>
+      <div className="section-heading">
+        <div>
+          <h2>难例明细</h2>
+          <p>选择真实样本，回流为目标数据集的新版本。</p>
+        </div>
+        <PermissionButton
+          permission="DATASET_WRITE"
+          disabled={!selected.length}
+          onClick={() => setOpen(true)}
+        >
+          回流所选难例（{selected.length}）
+        </PermissionButton>
+      </div>
+      <DataTable
+        query={query}
+        page={page}
+        setPage={(value) => {
+          setPage(value);
+          setSelected([]);
+        }}
+        rowSelection={{
+          selectedRowKeys: selected,
+          onChange: setSelected,
+          getCheckboxProps: (row) => ({
+            disabled: !can('DATASET_WRITE') || !!row.feedbackDatasetVersionId,
+          }),
+        }}
+        columns={[
+          { title: '样本 ID', dataIndex: 'sampleId' },
+          { title: '错误归因', dataIndex: 'reason' },
+          { title: '得分', dataIndex: 'score', render: (value) => value ?? '—' },
+          {
+            title: '回流版本',
+            dataIndex: 'feedbackDatasetVersionId',
+            render: (value) => value || '未回流',
+          },
+        ]}
+        expandable={{
+          expandedRowRender: (row) => (
+            <div className="sample-comparison">
+              <div>
+                <h4>输入</h4>
+                <pre>{row.input}</pre>
+              </div>
+              <div>
+                <h4>期望输出</h4>
+                <pre>{row.expected || '未提供参考答案'}</pre>
+              </div>
+              <div>
+                <h4>实际输出</h4>
+                <pre>{row.actual}</pre>
+              </div>
+            </div>
+          ),
+        }}
+      />
+      <CreateModal<{ datasetId: string }, Awaited<ReturnType<typeof api.feedback>>>
+        open={open}
+        onClose={() => setOpen(false)}
+        title="将难例回流至数据集"
+        submitText="创建回流版本"
+        mutation={(values) =>
+          api.feedback(
+            projectId,
+            taskId,
+            query
+              .data!.items.filter((item) => selected.includes(item.id))
+              .map((item) => item.sampleId),
+            values.datasetId,
+          )
+        }
+        onSuccess={() => setSelected([])}
+      >
+        <Form.Item name="datasetId" label="目标数据集" rules={[{ required: true }]}>
+          <ResourceSelect kind="datasets" />
+        </Form.Item>
+        <Alert
+          type="info"
+          showIcon
+          message="创建新版本并保留样本血缘。目标数据集的已发布版本不会被覆盖。"
+        />
+      </CreateModal>
+    </>
+  );
+}
+function Comparison({ taskId }: { taskId: string }) {
+  const [baselineId, setBaselineId] = useState<string>();
+  const query = useProjectQuery(
+    ['comparison', taskId, baselineId],
+    (p, signal) => api.compare(p, taskId, baselineId!, signal),
+    { enabled: !!baselineId && baselineId !== taskId },
+  );
+  return (
+    <>
+      <div className="comparison-select">
+        <label>基线评测任务</label>
+        <ResourceSelect kind="tasks" completedOnly value={baselineId} onChange={setBaselineId} />
+      </div>
+      {baselineId === taskId ? (
+        <Alert type="warning" message="请选择不同于当前任务的基线。" />
+      ) : !baselineId ? (
+        <EmptyState
+          title="选择基线以查看逐样本变化"
+          description="比较相同评测口径下的样本输出与得分变化。"
+        />
+      ) : (
+        <QueryState query={query}>
+          {(data) => (
+            <>
+              <div className="usage-grid">
+                <div>
+                  <span>变好</span>
+                  <strong>{formatNumber(data.improved)}</strong>
+                </div>
+                <div>
+                  <span>持平</span>
+                  <strong>{formatNumber(data.unchanged)}</strong>
+                </div>
+                <div>
+                  <span>退化</span>
+                  <strong>{formatNumber(data.regressed)}</strong>
+                </div>
+              </div>
+              <Table
+                rowKey="sampleId"
+                dataSource={data.items}
+                pagination={{ pageSize: 10 }}
+                columns={[
+                  { title: '样本', dataIndex: 'sampleId' },
+                  {
+                    title: '基线输出',
+                    dataIndex: 'baseline',
+                    render: (value) => <pre className="inline-pre">{value}</pre>,
+                  },
+                  {
+                    title: '当前输出',
+                    dataIndex: 'candidate',
+                    render: (value) => <pre className="inline-pre">{value}</pre>,
+                  },
+                  {
+                    title: '分数变化',
+                    dataIndex: 'delta',
+                    render: (value) => (
+                      <Tag color={value < 0 ? 'red' : value > 0 ? 'green' : 'default'}>
+                        {value > 0 ? '+' : ''}
+                        {value}
+                      </Tag>
+                    ),
+                  },
+                ]}
+              />
+            </>
+          )}
+        </QueryState>
+      )}
+    </>
+  );
+}
+
+export default function EvaluationDetail() {
+  const taskId = useParams().taskId!;
+  const { projectId } = useWorkspace();
+  const { message } = App.useApp();
+  const client = useQueryClient();
+  const query = useProjectQuery(
+    ['evaluation', taskId],
+    (p, signal) => api.task(p, taskId, signal),
+    { poll: true },
+  );
+  const action = useMutation({
+    mutationFn: (type: 'cancel' | 'resume') => api.taskAction(projectId, taskId, type),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ['project', projectId] });
+      void message.success('操作已提交');
+    },
+    onError: (error) => void message.error(errorMessage(error)),
+  });
+  return (
+    <>
+      <Link to="/evaluations" className="back-link">
+        返回评测任务
+      </Link>
+      <PageHeader
+        title={query.data?.name || '评测任务详情'}
+        description="追踪执行进度，检查评测结果与样本退化。"
+        action={
+          <Button
+            icon={<RefreshCw size={15} />}
+            loading={query.isFetching}
+            onClick={() => void query.refetch()}
+          >
+            刷新任务
+          </Button>
+        }
+      />
+      <QueryState query={query}>
+        {(task) => (
+          <>
+            <section className="panel">
+              <div className="section-heading">
+                <div className="inline-actions">
+                  <StatusTag status={task.status} />
+                  <span className="muted">{task.id}</span>
+                </div>
+                <div className="inline-actions">
+                  {isRunning(task.status) && (
+                    <Popconfirm
+                      title="取消当前评测任务？"
+                      okText="取消任务"
+                      cancelText="继续运行"
+                      onConfirm={() => action.mutate('cancel')}
+                    >
+                      <PermissionButton
+                        permission="EVAL_WRITE"
+                        danger
+                        icon={<Pause size={15} />}
+                        loading={action.isPending}
+                      >
+                        取消任务
+                      </PermissionButton>
+                    </Popconfirm>
+                  )}
+                  {['FAILED', 'CANCELLED'].includes(task.status) && (
+                    <PermissionButton
+                      permission="EVAL_WRITE"
+                      icon={<Play size={15} />}
+                      loading={action.isPending}
+                      onClick={() => action.mutate('resume')}
+                    >
+                      从断点续评
+                    </PermissionButton>
+                  )}
+                </div>
+              </div>
+              <Progress
+                percent={task.progress}
+                status={task.status === 'FAILED' ? 'exception' : undefined}
+              />
+              <Descriptions
+                column={{ xs: 1, sm: 2, lg: 4 }}
+                size="small"
+                items={[
+                  { key: 'suite', label: '评测套件', children: task.suiteId },
+                  { key: 'suts', label: '被测版本', children: `${task.sutIds.length} 个` },
+                  {
+                    key: 'samples',
+                    label: '完成样本',
+                    children: `${formatNumber(task.completedSamples)} / ${formatNumber(task.totalSamples)}`,
+                  },
+                  { key: 'time', label: '创建时间', children: formatDate(task.createdAt) },
+                ]}
+              />
+              {task.error && (
+                <Alert type="error" message={task.error} showIcon className="error-panel" />
+              )}
+            </section>
+            {task.status === 'SUCCEEDED' ? (
+              <section className="panel">
+                <Tabs
+                  destroyOnHidden
+                  items={[
+                    { key: 'report', label: '评测报告', children: <ReportView taskId={taskId} /> },
+                    {
+                      key: 'badcases',
+                      label: '难例与回流',
+                      children: <Badcases taskId={taskId} />,
+                    },
+                    {
+                      key: 'comparison',
+                      label: '基线对比',
+                      children: <Comparison taskId={taskId} />,
+                    },
+                  ]}
+                />
+              </section>
+            ) : (
+              <section className="panel">
+                <EmptyState
+                  title={isRunning(task.status) ? '评测正在进行' : '任务尚未产出完整报告'}
+                  description={
+                    isRunning(task.status)
+                      ? '评测完成后，将展示指标、费用、难例与基线对比。'
+                      : '检查失败原因或从断点继续执行。'
+                  }
+                />
+              </section>
+            )}
+          </>
+        )}
+      </QueryState>
+    </>
+  );
+}

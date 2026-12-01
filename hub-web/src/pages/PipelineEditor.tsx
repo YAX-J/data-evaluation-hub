@@ -1,0 +1,455 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Alert, App, Button, Drawer, Form, Input, Modal } from 'antd';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import {
+  addEdge,
+  Background,
+  Controls,
+  ReactFlow,
+  useEdgesState,
+  useNodesState,
+  type Connection,
+  type Node,
+  type Edge,
+} from '@xyflow/react';
+import '@xyflow/react/dist/style.css';
+import { Play, Plus, Save, Trash2 } from 'lucide-react';
+import { api } from '../services/api';
+import { useProjectQuery, useWorkspace, errorMessage } from '../context';
+import {
+  CreateModal,
+  DataTable,
+  JsonField,
+  PageHeader,
+  PermissionButton,
+  QueryState,
+  StatusTag,
+} from '../components/common';
+import { ResourceSelect } from '../components/ResourceSelect';
+import { formatDate, parseObject, validateDag } from '../lib/pipeline';
+import type { Pipeline } from '../services/contracts';
+
+type OperatorNode = Node<{ label: string; pluginId: string; config: Record<string, unknown> }>;
+export default function PipelineEditor() {
+  const { pipelineId } = useParams();
+  const { projectId, ready, can } = useWorkspace();
+  const navigate = useNavigate();
+  const client = useQueryClient();
+  const { message, modal } = App.useApp();
+  const query = useProjectQuery(
+    ['pipeline', pipelineId],
+    (p, signal) => api.pipeline(p, pipelineId!, signal),
+    { enabled: !!pipelineId },
+  );
+  const [runPage, setRunPage] = useState(1);
+  const runs = useProjectQuery(
+    ['pipeline-runs', pipelineId, runPage],
+    (p, signal) => api.pipelineRuns(p, pipelineId!, runPage, signal),
+    { enabled: !!pipelineId, poll: !!pipelineId },
+  );
+  const [nodes, setNodes, onNodesChange] = useNodesState<OperatorNode>([]);
+  const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
+  const [name, setName] = useState('');
+  const [description, setDescription] = useState('');
+  const [dirty, setDirty] = useState(false);
+  const [addOpen, setAddOpen] = useState(false);
+  const [runOpen, setRunOpen] = useState(false);
+  const [selected, setSelected] = useState<string>();
+  const [nodeConfig, setNodeConfig] = useState('{}');
+  const [nodeLabel, setNodeLabel] = useState('');
+  const initialized = useRef<string | undefined>(undefined);
+  const [addForm] = Form.useForm<{ pluginId: string; label: string; config: string }>();
+  const selectedNode = nodes.find((node) => node.id === selected);
+  useEffect(() => {
+    if (!query.data || initialized.current === query.data.id) return;
+    initialized.current = query.data.id;
+    setName(query.data.name);
+    setDescription(query.data.description);
+    setNodes(
+      query.data.nodes.map((node) => ({
+        id: node.id,
+        position: node.position,
+        data: { label: node.label, pluginId: node.pluginId, config: node.config },
+      })),
+    );
+    setEdges(query.data.edges);
+    setDirty(false);
+  }, [query.data, setNodes, setEdges]);
+  useEffect(() => {
+    const handler = (event: BeforeUnloadEvent) => {
+      if (dirty) event.preventDefault();
+    };
+    window.addEventListener('beforeunload', handler);
+    return () => window.removeEventListener('beforeunload', handler);
+  }, [dirty]);
+  const serialize = (): Pipeline['nodes'] =>
+    nodes.map((node) => ({
+      id: node.id,
+      position: node.position,
+      pluginId: node.data.pluginId,
+      label: node.data.label,
+      config: node.data.config,
+    }));
+  const save = useMutation({
+    mutationFn: () => {
+      if (!name.trim()) throw new Error('请输入流水线名称。');
+      const serialized = serialize();
+      const issue = validateDag(serialized, edges);
+      if (issue) throw new Error(issue);
+      return api.savePipeline(projectId, pipelineId, {
+        name: name.trim(),
+        description,
+        nodes: serialized,
+        edges: edges.map(({ id, source, target }) => ({ id, source, target })),
+      });
+    },
+    onSuccess: (result) => {
+      setDirty(false);
+      void message.success('流水线已保存');
+      void client.invalidateQueries({ queryKey: ['project', projectId] });
+      if (!pipelineId)
+        void navigate(`/pipelines/${encodeURIComponent(result.id)}`, { replace: true });
+    },
+    onError: (error) => void message.error(errorMessage(error)),
+  });
+  const connect = useCallback(
+    (connection: Connection) => {
+      setEdges((current) => {
+        const next = addEdge({ ...connection, id: crypto.randomUUID() }, current);
+        const issue = validateDag(serialize(), next);
+        if (issue && !issue.includes('未连接')) {
+          void message.warning(issue);
+          return current;
+        }
+        setDirty(true);
+        return next;
+      });
+    },
+    [nodes, setEdges, message],
+  );
+  const editable = can('PIPELINE_WRITE') && !save.isPending;
+  const canvas = (
+    <>
+      <div className="pipeline-meta">
+        <Input
+          value={name}
+          onChange={(event) => {
+            setName(event.target.value);
+            setDirty(true);
+          }}
+          maxLength={80}
+          aria-label="流水线名称"
+          placeholder="输入流水线名称"
+          disabled={!editable}
+        />
+        <Input
+          value={description}
+          onChange={(event) => {
+            setDescription(event.target.value);
+            setDirty(true);
+          }}
+          maxLength={1000}
+          aria-label="流水线描述"
+          placeholder="描述这条流水线的用途"
+          disabled={!editable}
+        />
+      </div>
+      <div className="editor-layout">
+        <aside className="operator-panel">
+          <h3>算子编排</h3>
+          <p>从插件中心选择已注册的算子，连接输入与输出。</p>
+          <Button
+            block
+            icon={<Plus size={16} />}
+            disabled={!editable || !ready}
+            onClick={() => setAddOpen(true)}
+          >
+            添加算子
+          </Button>
+          <div className="editor-help">
+            <h4>画布操作</h4>
+            <p>拖动节点调整位置</p>
+            <p>从端口拖拽创建连接</p>
+            <p>双击节点编辑参数</p>
+            <p>选中连接后按退格删除</p>
+          </div>
+          <div className="form-hint">每次执行绑定已发布的数据版本，输出新的版本与血缘记录。</div>
+        </aside>
+        <div className="pipeline-canvas">
+          {!nodes.length && (
+            <div className="canvas-empty">
+              <Plus size={28} />
+              <h3>开始编排数据处理过程</h3>
+              <p>添加真实算子，并连接处理步骤</p>
+            </div>
+          )}
+          <ReactFlow
+            nodes={nodes}
+            edges={edges}
+            onNodesChange={(changes) => {
+              onNodesChange(changes);
+              if (changes.some((change) => change.type !== 'select')) setDirty(true);
+            }}
+            onEdgesChange={(changes) => {
+              onEdgesChange(changes);
+              if (changes.some((change) => change.type !== 'select')) setDirty(true);
+            }}
+            onConnect={connect}
+            onNodeDoubleClick={(_, node) => {
+              setSelected(node.id);
+              setNodeConfig(JSON.stringify(node.data.config, null, 2));
+              setNodeLabel(node.data.label);
+            }}
+            nodesDraggable={editable}
+            nodesConnectable={editable}
+            elementsSelectable
+            fitView
+            deleteKeyCode={editable ? ['Backspace', 'Delete'] : null}
+          >
+            <Background gap={22} color="#d9dfec" />
+            <Controls />
+          </ReactFlow>
+          <span className="canvas-status">
+            {nodes.length} 个算子 / {edges.length} 条连接{dirty ? ' · 未保存' : ''}
+          </span>
+        </div>
+      </div>
+    </>
+  );
+  return (
+    <>
+      <Link
+        to="/pipelines"
+        className="back-link"
+        onClick={(event) => {
+          if (dirty) {
+            event.preventDefault();
+            modal.confirm({
+              title: '离开未保存的流水线？',
+              content: '当前画布修改尚未保存。',
+              okText: '离开',
+              cancelText: '继续编辑',
+              onOk: () => void navigate('/pipelines'),
+            });
+          }
+        }}
+      >
+        返回流水线
+      </Link>
+      <PageHeader
+        title={pipelineId ? '编辑流水线' : '新建流水线'}
+        description="用可追溯的算子编排数据处理过程。"
+        action={
+          <>
+            <PermissionButton
+              permission="PIPELINE_WRITE"
+              icon={<Save size={16} />}
+              loading={save.isPending}
+              disabled={!!pipelineId && !query.data}
+              onClick={() => save.mutate()}
+            >
+              保存流水线
+            </PermissionButton>
+            <PermissionButton
+              permission="PIPELINE_WRITE"
+              type="primary"
+              icon={<Play size={16} />}
+              disabled={!pipelineId || dirty || !query.data}
+              onClick={() => setRunOpen(true)}
+            >
+              运行
+            </PermissionButton>
+          </>
+        }
+      />
+      {!ready ? (
+        <Alert type="info" message="连接控制面并选择项目后创建流水线。" />
+      ) : pipelineId ? (
+        <QueryState query={query}>{() => canvas}</QueryState>
+      ) : (
+        canvas
+      )}
+      {pipelineId && (
+        <section className="panel">
+          <div className="section-heading">
+            <h2>执行记录</h2>
+            <Button onClick={() => void runs.refetch()} loading={runs.isFetching}>
+              刷新
+            </Button>
+          </div>
+          <DataTable
+            query={runs}
+            page={runPage}
+            setPage={setRunPage}
+            rowKey="id"
+            scroll={{ x: 650 }}
+            columns={[
+              { title: '执行 ID', dataIndex: 'id' },
+              {
+                title: '状态',
+                dataIndex: 'status',
+                render: (status) => <StatusTag status={status} />,
+              },
+              { title: '进度', dataIndex: 'progress', render: (value) => `${value}%` },
+              {
+                title: '产出版本',
+                dataIndex: 'outputVersionId',
+                render: (value) => value || '—',
+              },
+              { title: '错误', dataIndex: 'error', render: (value) => value || '—' },
+              { title: '发起时间', dataIndex: 'createdAt', render: formatDate },
+            ]}
+          />
+        </section>
+      )}
+      <Modal
+        open={addOpen}
+        title="添加算子节点"
+        onCancel={() => {
+          setAddOpen(false);
+          addForm.resetFields();
+        }}
+        okText="添加节点"
+        cancelText="取消"
+        onOk={() => addForm.submit()}
+      >
+        <Form
+          form={addForm}
+          layout="vertical"
+          initialValues={{ config: '{}' }}
+          onFinish={(values) => {
+            try {
+              const config = parseObject(values.config);
+              setNodes((current) => [
+                ...current,
+                {
+                  id: crypto.randomUUID(),
+                  position: { x: current.length * 230, y: 100 },
+                  data: { label: values.label.trim(), pluginId: values.pluginId, config },
+                },
+              ]);
+              setDirty(true);
+              setAddOpen(false);
+              addForm.resetFields();
+            } catch (error) {
+              void message.error(errorMessage(error));
+            }
+          }}
+        >
+          <Form.Item name="pluginId" label="算子插件" rules={[{ required: true }]}>
+            <ResourceSelect kind="plugins" pluginKind="OPERATOR" />
+          </Form.Item>
+          <Form.Item name="label" label="节点名称" rules={[{ required: true, whitespace: true }]}>
+            <Input />
+          </Form.Item>
+          <JsonField />
+        </Form>
+      </Modal>
+      <Drawer
+        open={!!selectedNode}
+        title="编辑算子节点"
+        onClose={() => setSelected(undefined)}
+        width={400}
+      >
+        <Form layout="vertical">
+          <Form.Item label="节点名称">
+            <Input
+              value={nodeLabel}
+              onChange={(event) => setNodeLabel(event.target.value)}
+              disabled={!editable}
+            />
+          </Form.Item>
+          <Form.Item label="参数 JSON">
+            <Input.TextArea
+              rows={12}
+              className="code-input"
+              value={nodeConfig}
+              onChange={(event) => setNodeConfig(event.target.value)}
+              disabled={!editable}
+            />
+          </Form.Item>
+        </Form>
+        <div className="inline-actions">
+          <Button
+            type="primary"
+            disabled={!editable}
+            onClick={() => {
+              try {
+                if (!nodeLabel.trim()) throw new Error('请输入节点名称');
+                const config = parseObject(nodeConfig);
+                setNodes((current) =>
+                  current.map((node) =>
+                    node.id === selected
+                      ? { ...node, data: { ...node.data, label: nodeLabel.trim(), config } }
+                      : node,
+                  ),
+                );
+                setDirty(true);
+                setSelected(undefined);
+              } catch (error) {
+                void message.error(errorMessage(error));
+              }
+            }}
+          >
+            保存节点
+          </Button>
+          <Button
+            danger
+            disabled={!editable}
+            icon={<Trash2 size={15} />}
+            onClick={() => {
+              setNodes((current) => current.filter((node) => node.id !== selected));
+              setEdges((current) =>
+                current.filter((edge) => edge.source !== selected && edge.target !== selected),
+              );
+              setDirty(true);
+              setSelected(undefined);
+            }}
+          >
+            删除节点
+          </Button>
+        </div>
+      </Drawer>
+      <CreateModal<
+        { datasetId: string; versionId: string },
+        Awaited<ReturnType<typeof api.runPipeline>>
+      >
+        open={runOpen}
+        onClose={() => setRunOpen(false)}
+        title="运行流水线"
+        submitText="发起执行"
+        mutation={(values) =>
+          api.runPipeline(projectId, pipelineId!, values.datasetId, values.versionId)
+        }
+      >
+        {(form) => (
+          <>
+            <Form.Item name="datasetId" label="输入数据集" rules={[{ required: true }]}>
+              <ResourceSelect
+                kind="datasets"
+                onChange={() => form.setFieldValue('versionId', undefined)}
+              />
+            </Form.Item>
+            <Form.Item noStyle shouldUpdate={(prev, next) => prev.datasetId !== next.datasetId}>
+              {({ getFieldValue }) => (
+                <Form.Item name="versionId" label="输入版本" rules={[{ required: true }]}>
+                  <ResourceSelect
+                    key={getFieldValue('datasetId')}
+                    kind="versions"
+                    datasetId={getFieldValue('datasetId')}
+                  />
+                </Form.Item>
+              )}
+            </Form.Item>
+            <Alert
+              type="info"
+              showIcon
+              message="执行后将生成新的 DatasetVersion，不修改输入版本。"
+            />
+          </>
+        )}
+      </CreateModal>
+    </>
+  );
+}

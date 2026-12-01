@@ -1,0 +1,528 @@
+import { readFileSync, writeFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { z } from 'zod';
+import { schemas } from '../src/services/contracts';
+
+// 前端先行契约；不代表仓库内已存在后端实现。
+type Operation = {
+  method: 'get' | 'post' | 'put';
+  path: string;
+  summary: string;
+  response?: string;
+  paged?: boolean;
+  body?: string;
+  permission?: string;
+  anonymous?: boolean;
+  idempotent?: boolean;
+  query?: string[];
+  multipart?: boolean;
+};
+const operations: Operation[] = [
+  { method: 'get', path: '/auth/me', summary: '读取当前会话及组织权限', response: 'Session' },
+  {
+    method: 'post',
+    path: '/auth/login',
+    summary: '登录并设置 HttpOnly 会话 Cookie',
+    response: 'Session',
+    body: 'Login',
+    anonymous: true,
+  },
+  { method: 'post', path: '/auth/logout', summary: '结束当前会话' },
+  { method: 'get', path: '/health', summary: '读取服务健康状态', response: 'Health' },
+  {
+    method: 'get',
+    path: '/projects',
+    summary: '分页读取已授权项目',
+    response: 'Project',
+    paged: true,
+  },
+  {
+    method: 'post',
+    path: '/projects',
+    summary: '创建项目空间',
+    response: 'Project',
+    body: 'CreateProject',
+    permission: 'PROJECT_CREATE',
+  },
+  {
+    method: 'get',
+    path: '/projects/{projectId}/overview',
+    summary: '读取项目真实聚合与趋势',
+    response: 'Overview',
+  },
+  {
+    method: 'get',
+    path: '/projects/{projectId}/datasets',
+    summary: '分页读取数据资产',
+    response: 'Dataset',
+    paged: true,
+  },
+  {
+    method: 'post',
+    path: '/projects/{projectId}/datasets',
+    summary: '注册默认私有的数据集',
+    response: 'Dataset',
+    body: 'CreateDataset',
+    permission: 'DATASET_WRITE',
+  },
+  {
+    method: 'get',
+    path: '/projects/{projectId}/datasets/{datasetId}',
+    summary: '读取数据集元数据',
+    response: 'Dataset',
+  },
+  {
+    method: 'get',
+    path: '/projects/{projectId}/datasets/{datasetId}/versions',
+    summary: '分页读取不可变版本',
+    response: 'DatasetVersion',
+    paged: true,
+  },
+  {
+    method: 'post',
+    path: '/projects/{projectId}/datasets/{datasetId}/imports',
+    summary: '上传文件并创建异步导入任务',
+    response: 'Run',
+    permission: 'DATASET_WRITE',
+    multipart: true,
+  },
+  {
+    method: 'get',
+    path: '/projects/{projectId}/datasets/{datasetId}/imports/{runId}',
+    summary: '查询导入任务进度',
+    response: 'Run',
+  },
+  {
+    method: 'post',
+    path: '/projects/{projectId}/datasets/{datasetId}/versions/{versionId}/publish',
+    summary: '校验脱敏与防泄漏状态后发布版本',
+    response: 'DatasetVersion',
+    body: 'EmptyRequest',
+    permission: 'DATASET_WRITE',
+  },
+  {
+    method: 'get',
+    path: '/projects/{projectId}/datasets/{datasetId}/versions/{versionId}/samples',
+    summary: '分页读取授权样本',
+    response: 'Sample',
+    paged: true,
+  },
+  {
+    method: 'get',
+    path: '/projects/{projectId}/datasets/{datasetId}/lineage',
+    summary: '读取真实血缘节点与关系',
+    response: 'Lineage',
+  },
+  {
+    method: 'get',
+    path: '/projects/{projectId}/pipelines',
+    summary: '分页读取流水线',
+    response: 'Pipeline',
+    paged: true,
+  },
+  {
+    method: 'post',
+    path: '/projects/{projectId}/pipelines',
+    summary: '创建 DAG 流水线',
+    response: 'Pipeline',
+    body: 'SavePipeline',
+    permission: 'PIPELINE_WRITE',
+  },
+  {
+    method: 'get',
+    path: '/projects/{projectId}/pipelines/{pipelineId}',
+    summary: '读取流水线定义',
+    response: 'Pipeline',
+  },
+  {
+    method: 'put',
+    path: '/projects/{projectId}/pipelines/{pipelineId}',
+    summary: '保存流水线定义，不能覆盖历史执行绑定的定义',
+    response: 'Pipeline',
+    body: 'SavePipeline',
+    permission: 'PIPELINE_WRITE',
+  },
+  {
+    method: 'get',
+    path: '/projects/{projectId}/pipelines/{pipelineId}/runs',
+    summary: '分页读取执行记录',
+    response: 'Run',
+    paged: true,
+  },
+  {
+    method: 'post',
+    path: '/projects/{projectId}/pipelines/{pipelineId}/runs',
+    summary: '绑定输入版本并发起执行，产出新版本与血缘',
+    response: 'Run',
+    body: 'RunPipeline',
+    permission: 'PIPELINE_WRITE',
+    idempotent: true,
+  },
+  {
+    method: 'get',
+    path: '/projects/{projectId}/suts',
+    summary: '分页读取被测对象',
+    response: 'Sut',
+    paged: true,
+  },
+  {
+    method: 'post',
+    path: '/projects/{projectId}/suts',
+    summary: '通过已授权适配器注册被测服务与凭证引用',
+    response: 'Sut',
+    body: 'CreateSut',
+    permission: 'SUT_WRITE',
+  },
+  {
+    method: 'post',
+    path: '/projects/{projectId}/suts/{sutId}/test',
+    summary: '服务端测试被测对象连通性',
+    response: 'SutTest',
+    body: 'EmptyRequest',
+    permission: 'SUT_WRITE',
+  },
+  {
+    method: 'get',
+    path: '/projects/{projectId}/suites',
+    summary: '分页读取不可变评测套件',
+    response: 'Suite',
+    paged: true,
+  },
+  {
+    method: 'post',
+    path: '/projects/{projectId}/suites',
+    summary: '创建绑定已发布 Eval/Gold 版本的不可变套件',
+    response: 'Suite',
+    body: 'CreateSuite',
+    permission: 'EVAL_WRITE',
+  },
+  {
+    method: 'get',
+    path: '/projects/{projectId}/evaluations',
+    summary: '分页读取评测任务',
+    response: 'EvalTask',
+    paged: true,
+  },
+  {
+    method: 'post',
+    path: '/projects/{projectId}/evaluations',
+    summary: '创建可断点续评的评测任务',
+    response: 'EvalTask',
+    body: 'CreateEval',
+    permission: 'EVAL_WRITE',
+    idempotent: true,
+  },
+  {
+    method: 'get',
+    path: '/projects/{projectId}/evaluations/{taskId}',
+    summary: '读取真实任务进度',
+    response: 'EvalTask',
+  },
+  ...(['cancel', 'resume'] as const).map((action) => ({
+    method: 'post' as const,
+    path: `/projects/{projectId}/evaluations/{taskId}/${action}`,
+    summary: action === 'cancel' ? '取消任务' : '从已完成样本断点续评',
+    response: 'EvalTask',
+    body: 'EmptyRequest',
+    permission: 'EVAL_WRITE',
+    idempotent: true,
+  })),
+  {
+    method: 'get',
+    path: '/projects/{projectId}/evaluations/{taskId}/report',
+    summary: '读取服务端指标、置信区间、Token 与费用',
+    response: 'Report',
+  },
+  {
+    method: 'get',
+    path: '/projects/{projectId}/evaluations/{taskId}/badcases',
+    summary: '分页读取难例及真实错误归因',
+    response: 'Badcase',
+    paged: true,
+  },
+  {
+    method: 'post',
+    path: '/projects/{projectId}/evaluations/{taskId}/feedback',
+    summary: '将难例回流为新 DatasetVersion 并记录血缘',
+    response: 'DatasetVersion',
+    body: 'Feedback',
+    permission: 'DATASET_WRITE',
+    idempotent: true,
+  },
+  {
+    method: 'get',
+    path: '/projects/{projectId}/evaluations/{taskId}/comparison',
+    summary: '校验同套件与样本口径后返回完整差异，超限时返回错误而非截断',
+    response: 'Comparison',
+    query: ['baselineTaskId'],
+  },
+  {
+    method: 'get',
+    path: '/projects/{projectId}/leaderboard',
+    summary: '按同套件排名、按综合分降序返回；跨套件不计算总名次',
+    response: 'LeaderboardEntry',
+    paged: true,
+  },
+  {
+    method: 'get',
+    path: '/projects/{projectId}/gates',
+    summary: '分页读取门禁策略',
+    response: 'Gate',
+    paged: true,
+  },
+  {
+    method: 'post',
+    path: '/projects/{projectId}/gates',
+    summary: '创建绝对阈值、基线回归与一票否决策略',
+    response: 'Gate',
+    body: 'CreateGate',
+    permission: 'GATE_WRITE',
+  },
+  {
+    method: 'post',
+    path: '/projects/{projectId}/gates/{policyId}/evaluate',
+    summary: '执行确定性判定并保存逐条原因与触发来源',
+    response: 'GateResult',
+    body: 'EvaluateGate',
+    permission: 'GATE_WRITE',
+    idempotent: true,
+  },
+  {
+    method: 'get',
+    path: '/projects/{projectId}/gate-results',
+    summary: '分页读取门禁审计记录',
+    response: 'GateResult',
+    paged: true,
+  },
+  {
+    method: 'get',
+    path: '/projects/{projectId}/arena/next',
+    summary: '分配匿名左右随机样本；无样本返回 JSON null，禁止返回模型标识',
+    response: 'ArenaNext',
+    permission: 'ARENA_REVIEW',
+  },
+  {
+    method: 'post',
+    path: '/projects/{projectId}/arena/{pairId}/votes',
+    summary: '幂等提交未过期且属于当前评审员的盲测结果',
+    body: 'ArenaVote',
+    permission: 'ARENA_REVIEW',
+    idempotent: true,
+  },
+  {
+    method: 'get',
+    path: '/projects/{projectId}/plugins',
+    summary: '分页读取项目已授权插件及 JSON Schema',
+    response: 'Plugin',
+    paged: true,
+  },
+  {
+    method: 'get',
+    path: '/projects/{projectId}/members',
+    summary: '分页读取项目成员',
+    response: 'Member',
+    paged: true,
+  },
+  {
+    method: 'post',
+    path: '/projects/{projectId}/members',
+    summary: '添加组织成员及项目角色',
+    response: 'Member',
+    body: 'InviteMember',
+    permission: 'PROJECT_MANAGE',
+  },
+];
+
+const extras = {
+  Login: z.object({ username: z.string().min(1), password: z.string().min(1) }),
+  EmptyRequest: z.object({}),
+  RunPipeline: z.object({ datasetId: z.string().min(1), datasetVersionId: z.string().min(1) }),
+  SutTest: z.object({
+    reachable: z.boolean(),
+    latencyMs: z.number().nonnegative(),
+    message: z.string(),
+  }),
+  Feedback: z.object({
+    sampleIds: z.array(z.string().min(1)).min(1),
+    datasetId: z.string().min(1),
+  }),
+  EvaluateGate: z.object({
+    taskId: z.string().min(1),
+    commitSha: z.string().optional(),
+    mrId: z.string().optional(),
+    pipelineUrl: z.url().optional(),
+  }),
+  ArenaNext: schemas.ArenaPair.nullable(),
+  InviteMember: z.object({ email: z.email(), role: z.enum(['ADMIN', 'EDITOR', 'VIEWER']) }),
+  ImportDataset: z.object({ version: z.string().min(1), split: z.enum(['TRAIN', 'EVAL', 'GOLD']) }),
+};
+const components: Record<string, unknown> = {};
+for (const [name, schema] of Object.entries({ ...schemas, ...extras })) {
+  const { $schema, ...json } = z.toJSONSchema(schema, { io: 'input' });
+  components[name] = json;
+}
+const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` });
+const paths: Record<string, Record<string, unknown>> = {};
+for (const operation of operations) {
+  const parameters: unknown[] = [...operation.path.matchAll(/\{(\w+)\}/g)].map((match) => ({
+    in: 'path',
+    name: match[1],
+    required: true,
+    schema: { type: 'string', minLength: 1 },
+    description:
+      match[1] === 'projectId'
+        ? '服务端必须校验项目归属与 RBAC，禁止信任前端隐藏状态'
+        : '必须属于当前项目的资源 ID',
+  }));
+  if (operation.paged) {
+    for (const [name, value] of [
+      ['page', 1],
+      ['pageSize', 20],
+    ] as const)
+      parameters.push({
+        in: 'query',
+        name,
+        schema: {
+          type: 'integer',
+          minimum: 1,
+          ...(name === 'pageSize' ? { maximum: 100 } : {}),
+          default: value,
+        },
+      });
+    parameters.push({
+      in: 'query',
+      name: 'query',
+      schema: { type: 'string' },
+      description: '按名称或相关资源名搜索',
+    });
+  }
+  for (const name of operation.query || [])
+    parameters.push({
+      in: 'query',
+      name,
+      required: true,
+      schema: { type: 'string', minLength: 1 },
+    });
+  if (operation.idempotent)
+    parameters.push({
+      in: 'header',
+      name: 'Idempotency-Key',
+      required: true,
+      schema: { type: 'string', minLength: 1 },
+      description:
+        '以项目、当前主体、接口与请求体为作用域；重复请求返回相同结果；同键不同请求体返回 409',
+    });
+  const responseSchema = operation.response
+    ? operation.paged
+      ? {
+          type: 'object',
+          required: ['items', 'total', 'page', 'pageSize'],
+          properties: {
+            items: { type: 'array', items: ref(operation.response) },
+            total: { type: 'integer', minimum: 0 },
+            page: { type: 'integer', minimum: 1 },
+            pageSize: { type: 'integer', minimum: 1 },
+          },
+        }
+      : ref(operation.response)
+    : undefined;
+  const responses: Record<string, unknown> = {
+    [operation.response ? '200' : '204']: {
+      description: '成功。直接返回 JSON，不套额外 data/code 包装。',
+      ...(responseSchema ? { content: { 'application/json': { schema: responseSchema } } } : {}),
+    },
+  };
+  for (const [code, description] of Object.entries({
+    400: '请求无效',
+    401: '会话无效',
+    403: '权限不足',
+    404: '资源不存在',
+    409: '版本冲突或请求重复',
+    422: '领域约束校验失败',
+    429: '配额或速率限制',
+    500: '服务错误',
+    503: '依赖不可用',
+  }))
+    responses[code] = { description, content: { 'application/json': { schema: ref('ApiError') } } };
+  const entry: Record<string, unknown> = {
+    summary: operation.summary,
+    operationId: `${operation.method}_${operation.path.replace(/[^a-zA-Z0-9]+/g, '_')}`,
+    tags: [operation.path.split('/')[operation.path.startsWith('/projects/{') ? 3 : 1]],
+    security: operation.anonymous
+      ? [{ csrfHeader: [] }]
+      : [{ sessionCookie: [], ...(operation.method !== 'get' ? { csrfHeader: [] } : {}) }],
+    ...(operation.permission ? { 'x-required-permission': operation.permission } : {}),
+    parameters,
+    responses,
+  };
+  if (operation.body)
+    entry.requestBody = {
+      required: true,
+      content: { 'application/json': { schema: ref(operation.body) } },
+    };
+  if (operation.multipart)
+    entry.requestBody = {
+      required: true,
+      content: {
+        'multipart/form-data': {
+          schema: {
+            allOf: [
+              ref('ImportDataset'),
+              {
+                type: 'object',
+                required: ['file'],
+                properties: {
+                  file: {
+                    type: 'string',
+                    format: 'binary',
+                    description:
+                      '真实数据文件，最大 100 MiB；服务端必须验证内容、解压限额、文件类型及分区隔离。',
+                  },
+                },
+              },
+            ],
+          },
+        },
+      },
+    };
+  (paths[operation.path] ||= {})[operation.method] = entry;
+}
+const spec = {
+  openapi: '3.1.0',
+  info: {
+    title: '数据·评测中心控制面契约（前端先行）',
+    version: '0.1.0',
+    description:
+      '供后端实现与联调的目标契约。当前仓库尚无后端实现。所有项目资源读写必须在服务层验证项目归属与 RBAC。无数据返回空列表，未知统计返回显式 null；不得返回演示数据。',
+  },
+  servers: [{ url: '/api/v1' }],
+  paths,
+  components: {
+    schemas: components,
+    securitySchemes: {
+      sessionCookie: {
+        type: 'apiKey',
+        in: 'cookie',
+        name: 'HUB_SESSION',
+        description: 'Secure、HttpOnly、SameSite=Lax 会话；由登录接口设置。',
+      },
+      csrfHeader: {
+        type: 'apiKey',
+        in: 'header',
+        name: 'X-XSRF-TOKEN',
+        description:
+          '从同源 XSRF-TOKEN Cookie 获取，服务端校验；GET /auth/me 即使返回 401 也必须初始化 CSRF Cookie，登录同样校验。',
+      },
+    },
+  },
+};
+const target = fileURLToPath(new URL('../../docs/api/openapi.json', import.meta.url));
+const content = `${JSON.stringify(spec, null, 2)}\n`;
+if (process.argv.includes('--check')) {
+  if (readFileSync(target, 'utf8') !== content)
+    throw new Error('接口契约已变化，请运行 npm run api:export 并审阅变更。');
+  console.log('OpenAPI 与前端运行时契约一致。');
+} else {
+  writeFileSync(target, content);
+  console.log(`已生成 ${operations.length} 个接口的 OpenAPI 契约。`);
+}

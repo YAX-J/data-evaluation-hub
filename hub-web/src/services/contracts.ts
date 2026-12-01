@@ -1,0 +1,376 @@
+import { z } from 'zod';
+
+const id = z.string().min(1);
+const count = z.number().int().nonnegative();
+const timestamp = z.string().datetime({ offset: true });
+export const permissionSchema = z.enum([
+  'PROJECT_CREATE',
+  'PROJECT_MANAGE',
+  'DATASET_WRITE',
+  'PIPELINE_WRITE',
+  'EVAL_WRITE',
+  'ARENA_REVIEW',
+  'GATE_WRITE',
+  'SUT_WRITE',
+]);
+export const sessionSchema = z.object({
+  id,
+  name: z.string(),
+  email: z.string(),
+  permissions: z.array(permissionSchema),
+});
+export const projectSchema = z.object({
+  id,
+  name: z.string(),
+  description: z.string(),
+  role: z.string(),
+  permissions: z.array(permissionSchema),
+  createdAt: timestamp,
+});
+export const page = <T extends z.ZodType>(schema: T) =>
+  z.object({
+    items: z.array(schema),
+    total: count,
+    page: z.number().int().positive(),
+    pageSize: z.number().int().positive(),
+  });
+export const statusSchema = z.enum([
+  'DRAFT',
+  'PENDING',
+  'QUEUED',
+  'RUNNING',
+  'SUCCEEDED',
+  'FAILED',
+  'CANCELLED',
+  'PUBLISHED',
+  'PASSED',
+  'BLOCKED',
+  'ACTIVE',
+  'DISABLED',
+]);
+export const datasetSchema = z.object({
+  id,
+  name: z.string(),
+  description: z.string(),
+  modality: z.enum(['TEXT', 'CHAT', 'IMAGE', 'AUDIO', 'VIDEO', 'STRUCTURED']),
+  visibility: z.enum(['PRIVATE', 'SHARED', 'PUBLIC']),
+  latestVersion: z.string().nullable(),
+  sampleCount: count,
+  updatedAt: timestamp,
+});
+export const versionSchema = z.object({
+  id,
+  version: z.string(),
+  contentHash: z.string(),
+  status: statusSchema,
+  sampleCount: count,
+  splits: z.object({ TRAIN: count, EVAL: count, GOLD: count }),
+  parentVersionIds: z.array(id),
+  createdAt: timestamp,
+  privacyStatus: z.enum(['PENDING', 'PASSED', 'FAILED']),
+  leakageStatus: z.enum(['PENDING', 'PASSED', 'FAILED']),
+});
+export const sampleSchema = z.object({
+  id,
+  modality: z.string(),
+  split: z.enum(['TRAIN', 'EVAL', 'GOLD']),
+  payload: z.record(z.string(), z.unknown()),
+  tags: z.array(z.string()),
+});
+export const lineageSchema = z.object({
+  nodes: z.array(
+    z.object({
+      id,
+      label: z.string(),
+      type: z.enum(['SOURCE', 'VERSION', 'PIPELINE', 'EVALUATION']),
+    }),
+  ),
+  edges: z.array(z.object({ id, source: id, target: id })),
+});
+export const pluginSchema = z.object({
+  id,
+  name: z.string(),
+  description: z.string(),
+  version: z.string(),
+  kind: z.enum(['OPERATOR', 'EVALUATOR', 'ADAPTER']),
+  configSchema: z.record(z.string(), z.unknown()),
+  status: statusSchema,
+});
+export const pipelineNodeSchema = z.object({
+  id,
+  pluginId: id,
+  label: z.string(),
+  position: z.object({ x: z.number(), y: z.number() }),
+  config: z.record(z.string(), z.unknown()),
+});
+export const pipelineEdgeSchema = z.object({ id, source: id, target: id });
+export const pipelineSchema = z.object({
+  id,
+  name: z.string(),
+  description: z.string(),
+  nodes: z.array(pipelineNodeSchema),
+  edges: z.array(pipelineEdgeSchema),
+  updatedAt: timestamp,
+});
+export const runSchema = z.object({
+  id,
+  name: z.string(),
+  status: statusSchema,
+  progress: z.number().min(0).max(100),
+  createdAt: timestamp,
+  error: z.string().nullable(),
+  outputVersionId: id.nullable(),
+});
+export const sutSchema = z.object({
+  id,
+  name: z.string(),
+  version: z.string(),
+  adapterId: id,
+  endpoint: z.string(),
+  credentialRef: z.string(),
+  config: z.record(z.string(), z.unknown()),
+  status: statusSchema,
+  createdAt: timestamp,
+});
+export const suiteSchema = z.object({
+  id,
+  name: z.string(),
+  datasetId: id,
+  datasetVersionId: id,
+  evaluatorIds: z.array(id),
+  config: z.record(z.string(), z.unknown()),
+  createdAt: timestamp,
+});
+export const evalTaskSchema = runSchema.extend({
+  suiteId: id,
+  sutIds: z.array(id),
+  completedSamples: count,
+  totalSamples: count,
+});
+export const reportSchema = z.object({
+  taskId: id,
+  name: z.string(),
+  generatedAt: timestamp,
+  metrics: z.array(
+    z.object({
+      key: z.string(),
+      name: z.string(),
+      unit: z.string(),
+      higherIsBetter: z.boolean(),
+      values: z.array(
+        z.object({
+          sutId: id,
+          sutName: z.string(),
+          value: z.number(),
+          ciLow: z.number().nullable(),
+          ciHigh: z.number().nullable(),
+        }),
+      ),
+    }),
+  ),
+  usage: z.object({
+    inputTokens: count,
+    outputTokens: count,
+    cacheHitRate: z.number().min(0).max(1),
+    cost: z.number().nonnegative(),
+    currency: z.string(),
+  }),
+});
+export const badcaseSchema = z.object({
+  id,
+  sampleId: id,
+  input: z.string(),
+  expected: z.string().nullable(),
+  actual: z.string(),
+  reason: z.string(),
+  score: z.number().nullable(),
+  feedbackDatasetVersionId: id.nullable(),
+});
+export const comparisonSchema = z.object({
+  improved: count,
+  unchanged: count,
+  regressed: count,
+  items: z.array(
+    z.object({ sampleId: id, baseline: z.string(), candidate: z.string(), delta: z.number() }),
+  ),
+});
+export const leaderboardSchema = z.object({
+  sutId: id,
+  sutName: z.string(),
+  version: z.string(),
+  suiteName: z.string(),
+  score: z.number(),
+  cost: z.number().nonnegative(),
+  currency: z.string(),
+  evaluatedAt: timestamp,
+});
+export const gateRuleSchema = z.object({
+  metric: z.string().min(1),
+  operator: z.enum(['GTE', 'LTE', 'EQ']),
+  threshold: z.number(),
+  maxRegression: z.number().nonnegative().nullable(),
+  maxRegressionRatio: z.number().nonnegative().nullable(),
+  hardBlocker: z.boolean(),
+});
+export const gateSchema = z.object({
+  id,
+  name: z.string(),
+  suiteId: id,
+  baselineTaskId: id.nullable(),
+  baselineMissingBehavior: z.enum(['ABSOLUTE_ONLY_WITH_WARNING', 'BLOCK']),
+  rules: z.array(gateRuleSchema).min(1),
+  enabled: z.boolean(),
+  updatedAt: timestamp,
+});
+export const gateResultSchema = z.object({
+  id,
+  policyId: id,
+  taskId: id,
+  status: z.enum(['PASS', 'FAIL', 'WARN']),
+  evaluatedAt: timestamp,
+  reasons: z.array(z.string()),
+  commitSha: z.string().nullable(),
+  mrId: z.string().nullable(),
+  pipelineUrl: z.string().nullable(),
+});
+export const arenaSchema = z.object({
+  id,
+  prompt: z.string(),
+  left: z.string(),
+  right: z.string(),
+  dimensions: z.array(z.string()),
+  expiresAt: timestamp,
+});
+export const activitySchema = z.object({
+  id,
+  title: z.string(),
+  type: z.string(),
+  status: statusSchema,
+  createdAt: timestamp,
+});
+export const overviewSchema = z.object({
+  datasetCount: count,
+  sampleCount: count,
+  runningTaskCount: count,
+  completedTaskCount: count,
+  gatePassRate: z.number().min(0).max(1).nullable(),
+  recentTasks: z.array(evalTaskSchema),
+  activities: z.array(activitySchema),
+  trend: z.array(z.object({ date: z.string(), completed: count, failed: count })),
+});
+export const healthSchema = z.object({
+  status: z.enum(['UP', 'DEGRADED', 'DOWN']),
+  version: z.string(),
+  components: z.array(
+    z.object({
+      name: z.string(),
+      status: z.enum(['UP', 'DOWN', 'UNKNOWN']),
+      detail: z.string().nullable(),
+    }),
+  ),
+});
+export const memberSchema = z.object({
+  id,
+  name: z.string(),
+  email: z.string(),
+  role: z.enum(['ADMIN', 'EDITOR', 'VIEWER']),
+});
+export const errorSchema = z.object({
+  code: z.string(),
+  message: z.string(),
+  traceId: z.string().optional(),
+});
+
+export const createProjectSchema = z.object({
+  name: z.string().trim().min(1).max(80),
+  description: z.string().max(1000),
+});
+export const createDatasetSchema = z.object({
+  name: z.string().trim().min(1).max(80),
+  description: z.string().max(1000),
+  modality: datasetSchema.shape.modality,
+});
+export const createSutSchema = sutSchema
+  .pick({
+    name: true,
+    version: true,
+    adapterId: true,
+    endpoint: true,
+    credentialRef: true,
+    config: true,
+  })
+  .extend({
+    name: z.string().trim().min(1),
+    version: id,
+    endpoint: z.url().refine((v) => /^https?:/.test(v), '服务地址必须使用 HTTP 或 HTTPS'),
+    credentialRef: z.string().trim().min(1),
+  });
+export const createSuiteSchema = suiteSchema
+  .omit({ id: true, createdAt: true })
+  .extend({ name: z.string().trim().min(1), evaluatorIds: z.array(id).min(1) });
+export const createPipelineSchema = pipelineSchema
+  .omit({ id: true, updatedAt: true })
+  .extend({ name: z.string().trim().min(1), nodes: z.array(pipelineNodeSchema).min(1) });
+export const createGateSchema = gateSchema
+  .omit({ id: true, updatedAt: true })
+  .extend({ name: z.string().trim().min(1) });
+export const createEvalSchema = z.object({
+  name: z.string().trim().min(1),
+  suiteId: id,
+  sutIds: z.array(id).min(1),
+  concurrency: z.number().int().min(1).max(256),
+  samplingRate: z.number().min(0.01).max(1),
+});
+export const voteSchema = z.object({
+  preference: z.enum(['LEFT', 'RIGHT', 'TIE', 'BOTH_BAD']),
+  reason: z.string().max(4000),
+  scores: z.record(z.string(), z.number().int().min(1).max(5)),
+});
+
+export type Permission = z.infer<typeof permissionSchema>;
+export type Project = z.infer<typeof projectSchema>;
+export type Dataset = z.infer<typeof datasetSchema>;
+export type DatasetVersion = z.infer<typeof versionSchema>;
+export type Pipeline = z.infer<typeof pipelineSchema>;
+export type Sut = z.infer<typeof sutSchema>;
+export type Suite = z.infer<typeof suiteSchema>;
+export type EvalTask = z.infer<typeof evalTaskSchema>;
+export type Report = z.infer<typeof reportSchema>;
+export type Gate = z.infer<typeof gateSchema>;
+export type Plugin = z.infer<typeof pluginSchema>;
+export type Status = z.infer<typeof statusSchema>;
+export type Page<T> = { items: T[]; total: number; page: number; pageSize: number };
+
+export const schemas = {
+  Session: sessionSchema,
+  Project: projectSchema,
+  Dataset: datasetSchema,
+  DatasetVersion: versionSchema,
+  Sample: sampleSchema,
+  Lineage: lineageSchema,
+  Plugin: pluginSchema,
+  Pipeline: pipelineSchema,
+  Run: runSchema,
+  Sut: sutSchema,
+  Suite: suiteSchema,
+  EvalTask: evalTaskSchema,
+  Report: reportSchema,
+  Badcase: badcaseSchema,
+  Comparison: comparisonSchema,
+  LeaderboardEntry: leaderboardSchema,
+  Gate: gateSchema,
+  GateResult: gateResultSchema,
+  ArenaPair: arenaSchema,
+  Overview: overviewSchema,
+  Health: healthSchema,
+  Member: memberSchema,
+  ApiError: errorSchema,
+  CreateProject: createProjectSchema,
+  CreateDataset: createDatasetSchema,
+  CreateSut: createSutSchema,
+  CreateSuite: createSuiteSchema,
+  SavePipeline: createPipelineSchema,
+  CreateGate: createGateSchema,
+  CreateEval: createEvalSchema,
+  ArenaVote: voteSchema,
+};

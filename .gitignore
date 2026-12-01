@@ -1,0 +1,9 @@
+hub-web/node_modules/
+hub-web/dist/
+hub-web/coverage/
+hub-web/.env.local
+hub-web/.env.*.local
+hub-web/test-results/
+hub-web/.qa/
+*.log
+*.tsbuildinfo

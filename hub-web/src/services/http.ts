@@ -1,0 +1,147 @@
+import { z } from 'zod';
+import { errorSchema } from './contracts';
+
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    public status: number,
+    public code: string,
+    public traceId?: string,
+  ) {
+    super(message);
+    this.name = 'ApiError';
+  }
+}
+
+export const API_BASE = (import.meta.env.VITE_API_BASE_URL || '/api/v1').replace(/\/$/, '');
+const TIMEOUT = 30_000;
+const pendingOperations = new Map<string, { key: string; createdAt: number }>();
+export function clearPendingOperations() {
+  pendingOperations.clear();
+}
+function csrfToken(): string | undefined {
+  const value = document.cookie
+    .split('; ')
+    .find((item) => item.startsWith('XSRF-TOKEN='))
+    ?.slice(11);
+  return value ? decodeURIComponent(value) : undefined;
+}
+
+export async function request<T>(
+  path: string,
+  schema: z.ZodType<T>,
+  init: RequestInit = {},
+): Promise<T> {
+  const headers = new Headers(init.headers);
+  headers.set('Accept', 'application/json');
+  if (init.body && !(init.body instanceof FormData))
+    headers.set('Content-Type', 'application/json');
+  if (init.method && !['GET', 'HEAD'].includes(init.method)) {
+    const token = csrfToken();
+    if (token) headers.set('X-XSRF-TOKEN', token);
+  }
+  // Reuse a submission key when the prior response was lost. A new successful
+  // submission can use a new key even if its input happens to be identical.
+  const operation = headers.has('Idempotency-Key')
+    ? `${init.method}:${path}:${String(init.body)}`
+    : undefined;
+  if (operation) {
+    const previous = pendingOperations.get(operation);
+    if (previous && Date.now() - previous.createdAt < 10 * 60_000)
+      headers.set('Idempotency-Key', previous.key);
+    else {
+      if (pendingOperations.size >= 64)
+        pendingOperations.delete(pendingOperations.keys().next().value!);
+      pendingOperations.set(operation, {
+        key: headers.get('Idempotency-Key')!,
+        createdAt: Date.now(),
+      });
+    }
+  }
+  const signal = init.signal
+    ? AbortSignal.any([init.signal, AbortSignal.timeout(TIMEOUT)])
+    : AbortSignal.timeout(TIMEOUT);
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE}${path}`, {
+      ...init,
+      headers,
+      credentials: 'same-origin',
+      signal,
+    });
+  } catch (error) {
+    if (init.signal?.aborted) throw error;
+    throw new ApiError(
+      signal.aborted ? '请求超时，请稍后重试。' : '无法连接控制面服务，请检查后端服务与代理配置。',
+      0,
+      signal.aborted ? 'TIMEOUT' : 'NETWORK_ERROR',
+    );
+  }
+  if (response.status === 401) window.dispatchEvent(new Event('hub:unauthorized'));
+  if (
+    operation &&
+    response.status >= 400 &&
+    response.status < 500 &&
+    ![408, 429].includes(response.status)
+  )
+    pendingOperations.delete(operation);
+  if (response.status === 204) {
+    const empty = schema.safeParse(undefined);
+    if (empty.success) {
+      if (operation) pendingOperations.delete(operation);
+      return empty.data;
+    }
+    throw new ApiError('接口返回了空响应，请检查接口契约。', 204, 'INVALID_RESPONSE');
+  }
+  let payload: unknown;
+  try {
+    payload = await response.json();
+  } catch {
+    throw new ApiError(
+      response.ok
+        ? '接口返回的不是 JSON，请检查 API 地址与网关配置。'
+        : `服务返回 HTTP ${response.status}，请检查后端服务。`,
+      response.status,
+      'INVALID_RESPONSE',
+    );
+  }
+  if (!response.ok) {
+    const parsed = errorSchema.safeParse(payload);
+    const fallback =
+      response.status === 401
+        ? '会话已过期，请重新登录。'
+        : response.status === 403
+          ? '没有访问此资源的权限。'
+          : `请求失败（HTTP ${response.status}）。`;
+    throw new ApiError(
+      parsed.success ? parsed.data.message : fallback,
+      response.status,
+      parsed.success ? parsed.data.code : 'HTTP_ERROR',
+      parsed.success ? parsed.data.traceId : undefined,
+    );
+  }
+  const parsed = schema.safeParse(payload);
+  if (!parsed.success)
+    throw new ApiError(
+      '接口响应与约定的数据结构不一致，请联系平台管理员。',
+      response.status,
+      'INVALID_RESPONSE',
+    );
+  if (operation) pendingOperations.delete(operation);
+  return parsed.data;
+}
+
+export const json = (body: unknown, method = 'POST'): RequestInit => ({
+  method,
+  body: JSON.stringify(body),
+});
+export const segment = (value: string) => encodeURIComponent(value);
+export const projectPath = (projectId: string, path: string) =>
+  `/projects/${segment(projectId)}${path}`;
+export function search(params: Record<string, string | number | undefined>) {
+  const query = new URLSearchParams();
+  Object.entries(params).forEach(([key, value]) => {
+    if (value !== undefined && value !== '') query.set(key, String(value));
+  });
+  return query.size ? `?${query}` : '';
+}

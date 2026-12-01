@@ -1,0 +1,85 @@
+# AGENTS.md — 数据·评测中心（data-evaluation-hub）工程协作规范
+
+本文件定义了在 `data-evaluation-hub` 仓库中开发、扩展与维护代码的全局规范与架构约束。在编写代码、设计接口或调整配置前，请先遵循本规范。
+
+> 完整产品与架构规划参见：[数据评测中心综合建设规划方案.md](./docs/%E6%95%B0%E6%8D%AE%E8%AF%84%E6%B5%8B%E4%B8%AD%E5%BF%83%E7%BB%BC%E5%90%88%E5%BB%BA%E8%AE%BE%E8%A7%84%E5%88%92%E6%96%B9%E6%A1%88.md)
+
+---
+
+## 1. 项目定位与目标工程结构
+
+`data-evaluation-hub` 是面向全组织多项目通用的 **Java 企业级数据工程与自动化评测底座**，核心理念为：**跨项目通用、插件化扩展、数据驱动评测、评测反哺数据**。
+
+### 规划多模块结构（Maven / Gradle）
+
+```text
+data-evaluation-hub/
+├── docs/                           # 架构与建设规划文档
+├── hub-core/                       # 核心领域契约（DataContract/EvalSample/SUT/SPI接口）
+├── hub-control-plane/              # Spring Boot 3 控制面（项目空间/RBAC/版本血缘/任务编排）
+├── hub-pipeline/                   # 数据加工、去重、PII脱敏与合成数据算子引擎
+├── hub-eval-engine/                # 多维度自动化评测引擎、裁判消偏与质量门禁判定
+├── hub-sdk/                        # 业务项目接入 Java SDK（Maven Starter）与 CLI
+└── .agents/skills/                 # 项目专属 Agent Skills
+```
+
+**模块依赖方向约束**（严禁循环依赖）：
+- `hub-core` 不得依赖其他业务模块，保持零框架重耦合（仅允许基础注解与校验 API）。
+- `hub-control-plane`、`hub-pipeline`、`hub-eval-engine`、`hub-sdk` 均可依赖 `hub-core`。
+- `hub-pipeline` 与 `hub-eval-engine` 之间通过 `hub-core` 定义的事件/契约及控制面调度交互，禁止直接耦合彼此内部实现。
+
+---
+
+## 2. 技术栈基准
+
+- **语言与运行时**：Java 21 (LTS)，高并发 I/O 场景（如批量 LLM API 推理与裁判）优先使用虚拟线程（Virtual Threads）。
+- **核心框架**：Spring Boot 3.x、Spring AI / LangChain4j、OpenAPI 3 (SpringDoc)、Jakarta Validation、MapStruct。
+- **计算与编排**：Apache Spark / Flink（海量数据清洗与去重）、Temporal Java SDK / DolphinScheduler（长周期 DAG 与状态机）。
+- **存储与中间件**：PostgreSQL 16（资产/版本/权限/血缘元数据）、ClickHouse（亿级样本评测明细与聚合分析）、MinIO / S3 + `parquet-java`（多模态与数据分片）、Milvus / Qdrant / pgvector（语义去重与难例检索）、Redis (Redisson) + Apache Kafka。
+- **沙箱与可观测**：Docker / GraalVM 沙箱、Micrometer + Prometheus + OpenTelemetry。
+
+---
+
+## 3. 不可违背的架构红线
+
+1. **多租户（Project / Workspace）强制隔离**
+   - 所有数据集、流水线、评测任务、榜单与门禁查询及写入接口，必须在服务层显式校验 `projectId` 归属与 RBAC 权限。
+   - 跨项目仅允许只读引用已脱敏且状态为 `SHARED` / `PUBLIC` 的资产，严禁越权读取私有项目原始样本或模型凭证。
+2. **数据版本不可变（Immutable Snapshot）**
+   - 已发布的 `DatasetVersion` 与 `EvalSuite` 一旦生成即不可变，禁止原地覆盖数据分片或篡改样本内容。
+   - 任何清洗、脱敏、合成或难例回流均必须生成新的 `DatasetVersion` 并显式记录父血缘边（Lineage）。
+3. **被测对象（SUT）与评测引擎解耦**
+   - 评测指标与裁判逻辑严禁硬编码特定大模型厂商 SDK 或单一业务 HTTP 接口。
+   - 所有待测模型、RAG、Agent 或业务算法服务必须通过统一的 `SutAdapter` 契约接入。
+4. **插件化优先与沙箱安全**
+   - 特定业务的数据清洗算子与评测指标，必须通过 Java SPI（`ServiceLoader`）或 Spring 插件规范挂载，严禁将单一业务的私有规则硬编码进 `hub-core` 或通用引擎主流程。
+   - 任何用户提交的代码评测（如 `pass@k`）或自定义动态脚本必须在无外网、资源受限的容器/GraalVM 沙箱中执行，禁止直接在控制面 JVM 中执行不可信代码。
+5. **防泄漏与合规脱敏**
+   - `Train` 与 `Eval / Gold` 分区必须严格隔离，发布评测集前需支持指纹/相似度防泄漏校验。
+   - 含 PII 敏感信息的数据集在通过脱敏算子校验并经审批前，禁止公开或跨项目共享。
+
+---
+
+## 4. Java 编码与测试规范
+
+- **领域对象风格**：跨层 DTO、事件载荷与契约模型优先使用 Java `record` 确保不可变性；状态枚举与有限多态结果使用 `sealed interface` 建模。
+- **依赖注入**：统一使用构造函数注入（禁止字段 `@Autowired`），配置项通过 `@ConfigurationProperties` 强类型绑定并附带 `@Validated`。
+- **异常与幂等**：领域异常继承统一基类并携带可读错误码；分布式任务节点、推理缓存与门禁执行必须保证幂等性，支持断点续跑。
+- **推理缓存与成本意识**：评测调用默认以 `(sutVersion, configHash, sampleHash)` 作为内容寻址缓存键，避免重复消耗推理 Token。
+- **测试要求**：
+  - 核心契约、算子、评测指标与门禁判定变更必须附带 JUnit 5 单元测试（覆盖正常路径、边界空值与异常分支）。
+  - 代码修改完成后，必须在仓库根目录执行构建与测试验证（例如 `./mvnw test` 或 `mvn test`），确认全部通过后再交付。
+
+---
+
+## 5. 本项目专属 Skills 索引
+
+当遇到以下专项任务时，请优先读取并按对应 `.agents/skills/` 中的操作指南执行：
+
+| Skill 名称 | 适用场景 | 路径 |
+| :--- | :--- | :--- |
+| `init-java-hub-scaffold` | 初始化或扩展 Java 21 多模块 Maven 工程骨架与本地中间件环境 | [.agents/skills/init-java-hub-scaffold/SKILL.md](./.agents/skills/init-java-hub-scaffold/SKILL.md) |
+| `create-sut-adapter` | 新增被测对象（LLM/RAG/Agent/gRPC/HTTP服务）`SutAdapter` SPI 适配器 | [.agents/skills/create-sut-adapter/SKILL.md](./.agents/skills/create-sut-adapter/SKILL.md) |
+| `develop-data-operator` | 开发或修改数据清洗、去重、PII脱敏、合成数据算子 | [.agents/skills/develop-data-operator/SKILL.md](./.agents/skills/develop-data-operator/SKILL.md) |
+| `create-evaluator-plugin` | 新增客观规则指标、Benchmark 或 LLM-as-a-Judge 评测器插件 | [.agents/skills/create-evaluator-plugin/SKILL.md](./.agents/skills/create-evaluator-plugin/SKILL.md) |
+| `configure-quality-gate` | 设计与实现 CI/CD 质量门禁策略、基线回归比对与流水线卡点 | [.agents/skills/configure-quality-gate/SKILL.md](./.agents/skills/configure-quality-gate/SKILL.md) |
