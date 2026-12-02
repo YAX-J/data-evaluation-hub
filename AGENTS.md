@@ -66,6 +66,9 @@ data-evaluation-hub/
 
 ## 4. Java 编码与测试规范
 
+- **分支管理**：每个功能点只维护一个开发分支，先检查并复用该功能点已有分支；开发、修复、测试和代码整理等阶段不得重复创建分支。用户要求归并分支时保留全部代码改动。
+- **提交授权**：仅在用户明确要求提交当前改动时执行 `git commit`（包括 amend 或会生成提交的合并操作）。开发完成、测试通过或用户要求“下一步”均不代表提交授权；此前某次提交授权不自动适用于后续功能。未获当前提交指令时，将改动保留在工作区，等待用户说“提交”。
+- **中文注释**：开发和修改代码时必须编写并同步维护中文注释。Java 类、接口、枚举、显式声明的方法和构造函数使用中文 Javadoc，说明职责或方法作用；有参数、返回值时补充中文 `@param`、`@return`，重要异常和使用前提用 `@throws` 或正文说明。领域字段、枚举值及关键算法、边界分支说明含义和设计原因；测试类与测试方法说明验证场景。注释应准确、简洁，避免逐行复述代码；Lombok 自动生成的方法通过字段及类注释说明，不手写重复方法。
 - **统一开发方式**：所有后端模块采用 **Spring Boot 注解开发**。启动入口使用 `@SpringBootApplication`，接口使用 `@RestController`，业务服务使用 `@Service`，持久化组件使用 `@Repository`，配置使用 `@Configuration` / `@AutoConfiguration` 与 `@Bean`，按职责选择注解。
 - **core 包组织**：按类型组织公共定义：`model` 放领域模型，`dto` 放请求与传输对象，`vo` 放响应视图对象，`bo` 放业务过程的数据载体，`contract` 放共享数据契约，`enums` 放枚举及错误码，`spi` 放接口规范，`exception` 放异常，`util` 放字段检查与不可变复制等模型辅助工具。DTO、VO、BO 统一放在 `hub-core`，可继续按 dataset、project、eval 等能力划分子包；DO/PO 等纯数据定义也可按类型集中管理，ORM 映射、持久化操作、对象转换及业务实现保留在对应业务模块。业务算法及业务工具不得放入 core 的 `util`。
 - **Lombok 依赖**：父 POM 统一声明 `org.projectlombok:lombok`（`provided`、`optional`），所有 Java 子模块继承；依赖与 `maven-compiler-plugin` 注解处理器使用同一个 `lombok.version`，不在各模块重复声明或手写可由 Lombok 生成的样板代码。

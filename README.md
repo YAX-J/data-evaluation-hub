@@ -36,7 +36,7 @@ npm run dev
 
 访问 `http://127.0.0.1:5173`。前端命令与依赖统一维护在 `hub-web/package.json`，仓库根目录不提供 npm 命令入口。在 `hub-web` 中运行 `npm run check` 可完成类型检查、接口契约检查、测试与生产构建。
 
-后端已完成 F1.1 统一数据契约与不可变领域模型，提供 Java 21 五模块 Maven 构建；控制面 API 尚未实现，前端在未启动真实控制面时会显示连接失败。详细连接配置见 [hub-web/README.md](./hub-web/README.md)。
+后端已完成 F1.1 统一数据契约与不可变领域模型，以及 F1.2 插件化 SPI 抽象体系，提供 Java 21 五模块 Maven 构建；控制面 API 尚未实现，前端在未启动真实控制面时会显示连接失败。详细连接配置见 [hub-web/README.md](./hub-web/README.md)。
 
 ## 后端构建与首个功能
 
@@ -49,7 +49,7 @@ mvn dependency:tree -Dverbose
 
 后端统一采用 **Spring Boot 注解开发**，模型使用 Lombok `@Data`。`hub-core` 集中定义领域模型、DTO、VO、BO、数据契约和接口规范，模型仅检查字段约束并维护集合不可变性；其他四个 Java 模块直接依赖 core 复用。`hub-pipeline` 的 `DataSampleService`、`DataContractService` 实现样本指纹和字段映射；`hub-control-plane` 的 `DatasetVersionService` 校验版本血缘与存储地址。业务服务使用 `@Service` / `@Validated`，自动配置位于各业务模块。
 
-创建和恢复模型不会自动计算或验证内容指纹，使用前须通过 `DataSampleFactory.create` / `verify`；字段提取通过 `DataContractMapper` 接口调用。详见 [hub-core/README.md](./hub-core/README.md)、[hub-pipeline/README.md](./hub-pipeline/README.md) 与 [hub-control-plane/README.md](./hub-control-plane/README.md)。各业务模块仅单向依赖 core；SPI（F1.2）、中间件及数据库（F1.3）按后续功能开发。
+创建和恢复模型不会自动计算或验证内容指纹，使用前须通过 `DataSampleFactory.create` / `verify`；字段提取通过 `DataContractMapper` 接口调用。F1.2 提供 SUT、逐条/批量算子、单点/成对评测接口及门禁规则契约，插件发现和校验测试已落地；实际执行、厂商接入与门禁判断由后续业务功能实现。详见 [hub-core/README.md](./hub-core/README.md)、[插件 SPI 契约](./docs/api/plugin-spi.md)、[hub-pipeline/README.md](./hub-pipeline/README.md) 与 [hub-control-plane/README.md](./hub-control-plane/README.md)。各业务模块仅单向依赖 core；下一功能为 F1.3 中间件及数据库基线。
 
 ## 核心文档与扩展指南
 

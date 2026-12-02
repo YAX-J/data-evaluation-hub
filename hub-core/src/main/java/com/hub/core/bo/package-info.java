@@ -1,7 +1,5 @@
 /**
- * Shared business-process data carriers, containing data definitions and field constraints.
- *
- * <p>Define BOs here when a business operation needs a distinct data structure. Services,
- * algorithms, persistence, conversion and external calls belong to business modules.
+ * 共享业务过程数据载体的集中定义，仅保存数据及字段约束。
+ * 服务、算法、持久化、对象转换和外部调用放在业务模块；需要独立数据结构时再按能力细分子包。
  */
 package com.hub.core.bo;

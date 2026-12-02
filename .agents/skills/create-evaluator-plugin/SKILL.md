@@ -21,7 +21,7 @@ description: >-
 
 ### 步骤一：实现 `Evaluator` SPI
 
-1. 实现 `hub-core` 的 `Evaluator` 接口，明确声明 `id()`、`version()`、`evalMode()`（`POINTWISE` / `PAIRWISE`）及所需输入字段契约（如 `reference`、`context_chunks`、`prediction`）。
+1. 实现 `hub-core` 的 `spi.eval.PointwiseEvaluator` 或 `PairwiseEvaluator` 接口，明确声明 `id()`、`version()`、`evalMode()`（`POINTWISE` / `PAIRWISE`）及所需输入字段契约（如 `reference`、`context_chunks`、`prediction`）。输入上下文在 `core.bo.eval`，单点和成对结果在 `core.vo.eval`；业务实现留在评测引擎。
 2. 输出标准 `MetricScore`：包含归一化分数（建议统一映射到 `[0.0, 1.0]` 便于多维雷达图与门禁对比）、原始分值、是否通过布尔标记及可解释的 `reason`（裁判理由 / 失败定位）。
 
 ### 步骤二：LLM-as-a-Judge 强制消偏与稳定性规范
@@ -39,7 +39,7 @@ description: >-
 
 ### 步骤四：注册与 ClickHouse 写入兼容
 
-- 在 `META-INF/services/com.hub.core.eval.Evaluator` 注册插件；
+- 在 `META-INF/services/com.hub.core.spi.eval.Evaluator` 注册插件；
 - 确保输出指标键值对兼容 `eval_sample_results` 表的 `scores Map(String, Float64)` 与 `reasons Map(String, String)` 结构，避免修改表结构。
 
 ## 3. 验证步骤

@@ -13,17 +13,33 @@ import java.util.List;
 import lombok.Builder;
 import lombok.Data;
 
-/** Immutable mapping declaration; implementations of DataContractMapper execute it. */
+/**
+ * 声明不同业务字段到标准评测字段的映射契约，仅保存规则而不执行提取。
+ */
 @Data
 public final class DataContract {
+
+    /** 字段映射契约的名称。 */
     @NotBlank
     private final String name;
+
+    /** 用于复现的版本名称。 */
     @NotBlank
     private final String version;
+
+    /** 按声明顺序保存的映射规则，执行与重复目标检查由映射服务负责。 */
     @NotEmpty
     @Valid
     private final List<@NotNull FieldMapping> fieldMappings;
 
+    /**
+     * 构建不可变字段映射契约，检查名称、版本及规则列表的字段约束。
+     *
+     * @param name 字段映射契约的名称。
+     * @param version 用于复现的版本名称。
+     * @param fieldMappings 按声明顺序保存的映射规则，执行与重复目标检查由映射服务负责。
+     * @throws com.hub.core.exception.HubException 字段不满足构造约束时抛出。
+     */
     @Builder
     @JsonCreator
     public DataContract(@JsonProperty("name") String name,

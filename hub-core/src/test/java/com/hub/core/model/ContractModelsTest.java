@@ -15,9 +15,19 @@ import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+/**
+ * 核心模型测试，验证字段约束、JSON 恢复、深层不可变性及业务职责边界。
+ */
 class ContractModelsTest {
+
+    /** 用于验证 JSON 序列化与恢复行为的对象映射器。 */
     private final ObjectMapper mapper = new ObjectMapper();
 
+    /**
+     * 验证样本草稿构造和 JSON 恢复只承载数据，不自动计算内容指纹。
+     *
+     * @throws Exception 测试对象的 JSON 序列化或恢复失败时抛出。
+     */
     @Test
     void draftsRemainDataAndDoNotCalculateFingerprintsDuringConstructionOrJsonRestoration() throws Exception {
         var draft = new DataSample("s", Modality.TEXT, DataSplit.EVAL, List.of(), List.of(), Map.of("x", 1));
@@ -29,6 +39,9 @@ class ContractModelsTest {
         assertEquals(declared, mapper.readValue(mapper.writeValueAsString(declared), DataSample.class));
     }
 
+    /**
+     * 验证构造器和 Builder 对嵌套载荷及标签进行深层防御性复制。
+     */
     @Test
     void builderAndConstructorFreezeNestedPayloadAndMetadata() {
         var nested = new HashMap<String, Object>();
@@ -52,6 +65,11 @@ class ContractModelsTest {
         assertThrows(UnsupportedOperationException.class, () -> sample.getTags().clear());
     }
 
+    /**
+     * 验证映射声明可往返序列化且复制规则列表，构造时不执行映射业务。
+     *
+     * @throws Exception 测试对象的 JSON 序列化或恢复失败时抛出。
+     */
     @Test
     void mappingDeclarationsRoundTripAndCopyDefinitionsWithoutExecutingThem() throws Exception {
         var mapping = new FieldMapping("/question", "prompt", true);
@@ -63,6 +81,11 @@ class ContractModelsTest {
         assertThrows(UnsupportedOperationException.class, () -> contract.getFieldMappings().clear());
     }
 
+    /**
+     * 验证版本和血缘模型仅保存元数据，关系是否合法交由业务服务判断。
+     *
+     * @throws Exception 测试对象的 JSON 序列化或恢复失败时抛出。
+     */
     @Test
     void versionModelsCarryMetadataWhileBusinessServicesDecideLineageValidity() throws Exception {
         var parents = new ArrayList<>(List.of("v2", "v2"));
@@ -75,6 +98,9 @@ class ContractModelsTest {
         assertThrows(UnsupportedOperationException.class, () -> version.getParentVersionIds().clear());
     }
 
+    /**
+     * 验证模型脱离 Spring 容器后仍通过构造入口执行基本字段约束。
+     */
     @Test
     void fieldConstraintsRemainEnforcedWithoutSpring() {
         assertThrows(HubException.class, () -> DataSample.builder().build());

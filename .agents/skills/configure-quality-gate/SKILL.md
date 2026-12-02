@@ -11,6 +11,8 @@ description: >-
 
 ## 1. 门禁规则模型（`GatePolicy`）
 
+现有 `core.contract.gate.GatePolicy` 为单条规则的密封契约，包含绝对阈值、相对回归和安全红线三种声明；`core.vo.gate.GateExecutionResult` / `GateRuleResult` 仅承载判定结果。策略聚合配置按需定义在 core 的 DTO 包中，规则执行与结果聚合必须在 `hub-eval-engine` 实现。
+
 一个完整的项目质量门禁策略应同时包含三类卡点规则：
 
 1. **绝对阈值卡点（Absolute Threshold）**：如核心黄金集准确率 >= `0.92`、JSON 合法率 >= `0.99`。

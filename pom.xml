@@ -6,6 +6,7 @@
   <artifactId>data-evaluation-hub</artifactId>
   <version>0.1.0-SNAPSHOT</version>
   <packaging>pom</packaging>
+  <!-- 统一聚合五个 Java 模块；业务模块通过 core 的共享契约交互。 -->
   <modules>
     <module>hub-core</module>
     <module>hub-control-plane</module>
@@ -23,6 +24,7 @@
     <lombok.version>1.18.36</lombok.version>
   </properties>
   <dependencyManagement>
+    <!-- BOM 只统一版本，不会自动为 core 引入 Spring 等运行时依赖。 -->
     <dependencies>
       <dependency>
         <groupId>org.springframework.boot</groupId>
@@ -46,6 +48,7 @@
     </dependencies>
   </dependencyManagement>
   <dependencies>
+    <!-- 所有子模块继承 Lombok；仅在编译期使用，不作为下游运行时依赖传播。 -->
     <dependency>
       <groupId>org.projectlombok</groupId>
       <artifactId>lombok</artifactId>
@@ -63,6 +66,7 @@
         <configuration>
           <parameters>true</parameters>
           <annotationProcessorPaths>
+            <!-- 注解处理器与 Lombok 依赖共用版本，保证自动生成方法和 Builder 的编译行为一致。 -->
             <path>
               <groupId>org.projectlombok</groupId><artifactId>lombok</artifactId><version>${lombok.version}</version>
             </path>

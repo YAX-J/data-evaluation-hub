@@ -7,6 +7,7 @@
   </parent>
   <artifactId>hub-pipeline</artifactId>
   <dependencies>
+    <!-- 通过 core 共享契约实现数据处理，不直接依赖评测引擎内部实现。 -->
     <dependency><groupId>com.hub</groupId><artifactId>hub-core</artifactId></dependency>
     <dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-json</artifactId></dependency>
     <dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-validation</artifactId></dependency>

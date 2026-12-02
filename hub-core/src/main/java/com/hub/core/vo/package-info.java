@@ -1,7 +1,5 @@
 /**
- * Shared response view objects consumed by APIs, clients and user interfaces.
- *
- * <p>Define response fields here and subdivide by capability as needed. Mapping from domain
- * models, permission-dependent field selection and response assembly belong to business modules.
+ * 共享响应视图对象的集中定义，供接口、客户端及用户界面使用。
+ * 按实际响应定义字段；模型映射、按权限选择字段和响应组装放在业务模块。
  */
 package com.hub.core.vo;

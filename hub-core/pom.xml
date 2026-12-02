@@ -7,17 +7,22 @@
   </parent>
   <artifactId>hub-core</artifactId>
   <dependencies>
+    <!-- 生产代码仅依赖数据定义所需注解和校验 API；不承载 Spring 业务组件。 -->
     <dependency>
       <groupId>com.fasterxml.jackson.core</groupId><artifactId>jackson-annotations</artifactId>
     </dependency>
     <dependency>
       <groupId>jakarta.validation</groupId><artifactId>jakarta.validation-api</artifactId>
     </dependency>
+    <!-- JSON 恢复、插件发现和方法校验所需实现仅用于测试，不进入生产依赖。 -->
     <dependency>
       <groupId>com.fasterxml.jackson.core</groupId><artifactId>jackson-databind</artifactId><scope>test</scope>
     </dependency>
     <dependency>
       <groupId>org.junit.jupiter</groupId><artifactId>junit-jupiter</artifactId><scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.hibernate.validator</groupId><artifactId>hibernate-validator</artifactId><scope>test</scope>
     </dependency>
   </dependencies>
 </project>

@@ -21,7 +21,7 @@ description: >-
 
 ### 步骤一：定义算子参数 Schema 与 SPI 实现
 
-1. 在 `hub-pipeline` 创建普通 Java 算子配置类，统一采用 Lombok、Jackson 与 Jakarta Validation 注解（如 `@NotBlank`、`@Min`、`@Max`）定义前端表单可渲染的参数契约；按根目录 `AGENTS.md` 使用 JavaBean getter，不使用 `record`，算子实现使用 Spring 组件注解注册。
+1. 在 `hub-core` 的 `dto.pipeline` 子包创建普通 Java 算子配置类，统一采用 Lombok、Jackson 与 Jakarta Validation 注解（如 `@NotBlank`、`@Min`、`@Max`）定义前端表单可渲染的参数契约；按根目录 `AGENTS.md` 使用 JavaBean getter，不使用 `record`。算子业务实现在 `hub-pipeline`，使用 Spring 组件注解注册。
 2. 实现 `hub-core` 定义的算子 SPI（例如 `RowOperator` 用于逐条清洗/脱敏/过滤，或 `BatchOperator` 用于 MinHash 去重/文档切片生成 QA）。
 3. **合规算子特别要求（PII 脱敏）**：
    - 必须覆盖手机号、身份证号、邮箱、银行卡、内网 IP 与常见 API Key / Secret 模式；
@@ -31,7 +31,7 @@ description: >-
 
 ### 步骤二：注册与指标埋点
 
-- 在 `META-INF/services/com.hub.core.pipeline.DataOperator` 注册算子；
+- 在 `META-INF/services/com.hub.core.spi.pipeline.DataOperator` 注册算子，实现 `spi.pipeline.RowOperator` 或 `BatchOperator`；
 - 通过统一统计上下文输出处理计数：`inputCount`、`outputCount`、`filteredCount`、`errorCount` 与处理耗时，用于写入 `PipelineRun` 运行报告。
 
 ## 3. 验证步骤

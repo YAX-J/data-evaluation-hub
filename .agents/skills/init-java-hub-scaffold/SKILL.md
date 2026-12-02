@@ -41,9 +41,10 @@ data-evaluation-hub/
 
 - `com.hub.core.model.DataSample`：`sampleId`、`modality`、`split`（`TRAIN` / `EVAL` / `GOLD`）、`sourceLineage`、`tags`、`payload`（`Map<String, Object>`）
 - `com.hub.core.model.DatasetVersion`：`datasetId`、`version`、`contentHash`、`storageUri`、`schemaJson`、`parentVersionIds`
-- `com.hub.core.sut.SutAdapter`：`PredictionResult predict(DataSample sample, SutConfig config)`
-- `com.hub.core.pipeline.DataOperator`：数据清洗/合成算子 SPI
-- `com.hub.core.eval.Evaluator`：评测指标/裁判 SPI
+- `com.hub.core.spi.sut.SutAdapter`：`PredictionResult predict(DataSample sample, SutConfig config)`，配置在 `core.dto.sut`、结果在 `core.vo.sut`
+- `com.hub.core.spi.pipeline.DataOperator`：数据清洗/合成算子 SPI，逐条和批量子接口及 `core.bo.pipeline` / `core.vo.pipeline` 承载上下文和观测
+- `com.hub.core.spi.eval.Evaluator`：评测指标/裁判 SPI，单点和成对子接口及 `core.bo.eval` / `core.vo.eval` 承载上下文和输出
+- `com.hub.core.contract.gate.GatePolicy`：门禁规则密封契约，判定输出在 `core.vo.gate`；core 中禁止实现门禁计算
 
 ## 3. 本地开发环境配置（`docker/docker-compose.yml`）
 

@@ -4,23 +4,23 @@
 
 DTO、VO、BO 等数据对象（包括接口专用对象）统一在本模块定义；其他 Java 模块通过 Maven 依赖直接复用。对象转换、业务处理、ORM 映射与持久化操作放在各业务模块。
 
-## 已实现：F1.1 核心契约
+## 已实现：F1.1 核心契约与 F1.2 插件 SPI
 
 按类型组织源码包：
 
 | 包 | 类型 | 文件 |
 | :--- | :--- | :--- |
 | `com.hub.core.model` | 领域模型 | `DataSample`、`DatasetVersion`、`LineageEdge` |
-| `com.hub.core.dto` | 请求与传输对象 | `package-info.java`，对象类随接口需求补充 |
-| `com.hub.core.vo` | 响应视图对象 | `package-info.java`，对象类随接口需求补充 |
-| `com.hub.core.bo` | 业务过程的数据载体 | `package-info.java`，对象类随业务需求补充 |
-| `com.hub.core.contract` | 共享数据契约 | `DataContract`、`FieldMapping` |
-| `com.hub.core.enums` | 枚举 | `DataSplit`、`Modality`、`ErrorCode` |
-| `com.hub.core.spi` | 接口规范 | `DataSampleFactory`、`DataContractMapper` |
+| `com.hub.core.dto` | 请求与传输对象 | `sut.SutConfig` |
+| `com.hub.core.vo` | 结果与视图对象 | `sut.PredictionResult`、`pipeline.OperatorMetrics`、`eval.MetricScore` / `PairwiseResult`、`gate.GateRuleResult` / `GateExecutionResult` |
+| `com.hub.core.bo` | 业务过程的数据载体 | `pipeline.PipelineContext`、`eval.EvaluationContext` |
+| `com.hub.core.contract` | 共享数据契约 | `DataContract`、`FieldMapping`、`gate.GatePolicy` 及三种规则声明 |
+| `com.hub.core.enums` | 枚举 | 数据分区、模态、评测模式、Pairwise 结果、门禁状态、比较运算及回归单位 |
+| `com.hub.core.spi` | 接口规范 | `DataSampleFactory`、`DataContractMapper`，以及 `sut`、`pipeline`、`eval` 子包中的插件接口 |
 | `com.hub.core.exception` | 异常 | `HubException` |
 | `com.hub.core.util` | 模型辅助工具 | `ContractChecks`、`PayloadSnapshot` |
 
-`DataSampleFactory` 定义样本规范化、指纹生成和验证的接口；`DataContractMapper` 定义声明式字段映射的执行接口。领域模型承载共享概念，DTO、VO、BO 按用途区分数据结构，均不承载业务执行逻辑。相关包可按 dataset、project、eval 等能力细分，目前没有需要迁移或新增的具体 DTO、VO、BO 类。
+`DataSampleFactory` 定义样本规范化、指纹生成和验证的接口；`DataContractMapper` 定义声明式字段映射的执行接口。领域模型承载共享概念，DTO、VO、BO 按用途区分数据结构，均不承载业务执行逻辑。
 
 `hub-control-plane`、`hub-pipeline`、`hub-eval-engine`、`hub-sdk` 已直接声明以下依赖，版本由父 POM 管理：
 
@@ -31,7 +31,14 @@ DTO、VO、BO 等数据对象（包括接口专用对象）统一在本模块定
 </dependency>
 ```
 
-其余 SUT、算子、评测器与门禁 SPI 按 F1.2 继续开发。
+## 插件契约
+
+- `spi.sut.SutAdapter`：插件类型、预测调用与规范化配置哈希接口；`SutConfig` 保存项目、服务版本、可选 endpoint、凭证引用和参数，`PredictionResult` 保存输出、轨迹、耗时及 Token 观测。
+- `spi.pipeline.DataOperator`：算子 ID、版本；`RowOperator` 支持逐条转换/过滤/扩展，`BatchOperator` 支持批量处理。输出为空列表表示无输出，不能返回 null。编排器按项目、输入版本及分区绑定 `PipelineContext`，并采集 `OperatorMetrics`。
+- `spi.eval.Evaluator`：指标 ID、版本和评测模式；`PointwiseEvaluator` 输出归一化 `MetricScore`，`PairwiseEvaluator` 输出包含明确胜负/平局/待复核状态的 `PairwiseResult`。
+- `contract.gate.GatePolicy`：密封规则声明，包含 `AbsoluteThresholdPolicy`、`RelativeRegressionPolicy`、`HardBlockerPolicy`。结果使用 `GateExecutionResult` 与 `GateRuleResult`；core 不比较指标、不聚合门禁结论。
+
+完整字段、注册路径、调用方义务与示例见 [插件 SPI 契约说明](../docs/api/plugin-spi.md)。F1.2 已通过测试资源注册 5 个测试桩验证 ServiceLoader；生产插件及注册中心按 F2.2、F4、F5、F6 后续功能实现，core 中没有生产插件实现或 Spring 业务 Bean。
 
 ## 模型写法
 
@@ -65,7 +72,7 @@ var draft = DataSample.builder()
 
 ## JSON 与验证
 
-core 的生产依赖为 Jackson 注解、Jakarta Validation API 和 Lombok，不引入 Spring Boot Starter、Spring Context 或 Jackson Databind。Databind 和 JUnit 5 仅用于测试。
+core 的生产依赖为 Jackson 注解、Jakarta Validation API 和 Lombok，不引入 Spring Boot Starter、Spring Context 或 Jackson Databind。Databind、JUnit 5 和 Hibernate Validator 仅用于测试。普通 Java 调用及 ServiceLoader 不会自动执行 Jakarta 方法校验；业务模块应使用 `@Validated` 或显式的 `ExecutableValidator`。
 
 JSON 边界应启用 Jackson `USE_BIG_DECIMAL_FOR_FLOATS`，避免十进制精度损失；JSON 整数恢复后的 Java 数值类型可能与输入不同。`DataSampleFactory.create` 统一数值表示，`verify` 按内容检查指纹。core 自身不注册 `ObjectMapper`。
 

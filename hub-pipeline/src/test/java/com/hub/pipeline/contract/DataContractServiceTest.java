@@ -18,9 +18,19 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+/**
+ * 字段映射服务测试，覆盖嵌套路径、数组、转义、必填和不可变结果。
+ */
 class DataContractServiceTest {
+
+    /** 待测或由测试容器注入的字段映射服务。 */
     private final DataContractService service = new DataContractService();
 
+    /**
+     * 验证嵌套对象、数组和转义字段的提取结果，以及契约自身的 JSON 恢复。
+     *
+     * @throws Exception 测试对象的 JSON 序列化或恢复失败时抛出。
+     */
     @Test
     void extractsNestedArrayAndEscapedFieldsAndRoundTripsContract() throws Exception {
         var contract = new DataContract("qa", "1", List.of(
@@ -38,6 +48,9 @@ class DataContractServiceTest {
         assertEquals(contract, mapper.readValue(mapper.writeValueAsString(contract), DataContract.class));
     }
 
+    /**
+     * 验证空指针读取整个载荷，单斜杠指针读取空字符串键。
+     */
     @Test
     void handlesRootAndEmptyKeyPointers() {
         var root = new DataContract("root", "1", List.of(new FieldMapping("", "context", true)));
@@ -46,6 +59,9 @@ class DataContractServiceTest {
         assertEquals(Map.of("prompt", "value"), service.extract(emptyKey, Map.of("", "value")));
     }
 
+    /**
+     * 验证缺失或空引用的可选字段被省略，同时保留 false 和空字符串。
+     */
     @Test
     void omitsOptionalMissingOrNullValuesButPreservesFalseAndEmptyValues() {
         var contract = new DataContract("qa", "1", List.of(
@@ -60,6 +76,11 @@ class DataContractServiceTest {
         assertEquals(Map.of("label", false, "prompt", ""), service.extract(contract, payload));
     }
 
+    /**
+     * 验证必填路径缺失、值为空或数组访问无效时返回统一领域错误。
+     *
+     * @param pointer 需要验证的来源字段路径。
+     */
     @ParameterizedTest
     @ValueSource(strings = {"/absent", "/missing/nested", "/messages/1", "/messages/-", "/messages/01",
             "/messages/99999999999999999999999999999", "/messages/0/nope", "/null"})
@@ -72,6 +93,11 @@ class DataContractServiceTest {
                 assertThrows(HubException.class, () -> service.extract(contract, payload)).getErrorCode());
     }
 
+    /**
+     * 验证字段映射拒绝错误路径前缀及非法转义。
+     *
+     * @param pointer 需要验证的来源字段路径。
+     */
     @ParameterizedTest
     @ValueSource(strings = {"prompt", "$.prompt", "/bad~", "/bad~2", "/line\n~2"})
     void rejectsInvalidJsonPointers(String pointer) {
@@ -79,6 +105,11 @@ class DataContractServiceTest {
                 assertThrows(HubException.class, () -> new FieldMapping(pointer, "prompt", true)).getErrorCode());
     }
 
+    /**
+     * 验证字段映射拒绝未定义或空白的标准目标字段。
+     *
+     * @param target 需要验证的标准目标字段。
+     */
     @ParameterizedTest
     @NullAndEmptySource
     @ValueSource(strings = {"answer", "PROMPT", " "})
@@ -87,6 +118,9 @@ class DataContractServiceTest {
                 assertThrows(HubException.class, () -> new FieldMapping("/x", target, true)).getErrorCode());
     }
 
+    /**
+     * 验证拒绝不完整契约、空规则和重复目标，并明确处理空载荷。
+     */
     @Test
     void rejectsIncompleteContractsNullMappingsAndDuplicateTargets() {
         var mapping = new FieldMapping("/x", "prompt", true);
@@ -107,6 +141,9 @@ class DataContractServiceTest {
         assertThrows(HubException.class, () -> service.extract(contract, null));
     }
 
+    /**
+     * 验证契约规则与提取结果均为独立的不可修改快照。
+     */
     @Test
     void snapshotsMappingDefinitionsAndExtractedCollections() {
         var mappings = new ArrayList<>(List.of(new FieldMapping("/docs", "context", true)));

@@ -7,6 +7,7 @@
   </parent>
   <artifactId>hub-sdk</artifactId>
   <dependencies>
+    <!-- SDK 直接复用 core 的共享数据对象和接口规范，避免重复定义接入契约。 -->
     <dependency><groupId>com.hub</groupId><artifactId>hub-core</artifactId></dependency>
   </dependencies>
 </project>

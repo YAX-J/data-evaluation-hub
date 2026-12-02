@@ -7,6 +7,7 @@
   </parent>
   <artifactId>hub-eval-engine</artifactId>
   <dependencies>
+    <!-- 复用 core 的 SUT、评测和门禁契约，后续业务实现留在本模块。 -->
     <dependency><groupId>com.hub</groupId><artifactId>hub-core</artifactId></dependency>
   </dependencies>
 </project>

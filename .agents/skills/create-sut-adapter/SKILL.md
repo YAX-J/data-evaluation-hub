@@ -11,7 +11,7 @@ description: >-
 
 ## 1. 设计约束
 
-- **统一契约**：所有被测对象必须实现 `hub-core` 中的 `SutAdapter` 接口，禁止在评测引擎主流程中写 `if (sutType == ...)` 分支调用具体客户端。
+- **统一契约**：所有被测对象必须实现 `hub-core` 中的 `com.hub.core.spi.sut.SutAdapter` 接口，配置使用 `core.dto.sut.SutConfig`，结果使用 `core.vo.sut.PredictionResult`，禁止在评测引擎主流程中写 `if (sutType == ...)` 分支调用具体客户端。
 - **指标观测内建**：每次调用必须记录端到端耗时（`latencyMs`）、首字延迟（`ttftMs`，流式场景）、输入/输出 Token 数以及中间调用轨迹（`trace`，供 Agent/RAG 评测使用）。
 - **幂等缓存友好**：适配器必须提供 `canonicalConfigHash()`，保证评测引擎可基于 `(sutVersion, configHash, sampleHash)` 命中 Redis 推理缓存。
 
@@ -29,7 +29,7 @@ description: >-
 
 ### 步骤二：注册 Java SPI
 
-在模块的 `src/main/resources/META-INF/services/com.hub.core.sut.SutAdapter` 文件中追加实现类的全限定类名，确保平台通过 `ServiceLoader` 或插件目录自动发现。
+在模块的 `src/main/resources/META-INF/services/com.hub.core.spi.sut.SutAdapter` 文件中追加实现类的全限定类名，确保平台通过 `ServiceLoader` 或插件目录自动发现。普通 ServiceLoader 不执行校验注解，调用方需使用 Spring `@Validated` 或显式方法校验；构造器注入的 Spring 插件应由业务模块配置注册。
 
 ### 步骤三：脱敏与异常映射
 
