@@ -16,6 +16,8 @@
 data-evaluation-hub/
 ├── docs/                           # 架构与建设规划文档
 ├── hub-core/                       # 核心领域契约（DataContract/EvalSample/SUT/SPI接口）
+├── hub-clients/                    # 内部 OpenFeign 客户端，不依赖服务实现
+├── hub-gateway/                    # 独立 Spring Cloud Gateway 入口
 ├── hub-control-plane/              # Spring Boot 3 控制面（项目空间/RBAC/版本血缘/任务编排）
 ├── hub-pipeline/                   # 数据加工、去重、PII脱敏与合成数据算子引擎
 ├── hub-eval-engine/                # 多维度自动化评测引擎、裁判消偏与质量门禁判定
@@ -27,6 +29,8 @@ data-evaluation-hub/
 - `hub-core` 不得依赖其他业务模块，**只写领域模型、数据契约和接口规范，不写业务逻辑**。模型使用 Lombok、Jackson 与 Jakarta Validation 注解；业务实现按职责放在其他模块。
 - `hub-control-plane`、`hub-pipeline`、`hub-eval-engine`、`hub-sdk` 均直接依赖 `hub-core`，复用其中的领域模型、DTO、VO、BO 与接口规范，不在各业务模块重复定义同名或同职责的数据对象。
 - `hub-pipeline` 与 `hub-eval-engine` 之间通过 `hub-core` 定义的事件/契约及控制面调度交互，禁止直接耦合彼此内部实现。
+- 网关、控制面、加工与评测引擎是四个独立部署的 Spring Boot 应用，业务服务之间禁止添加实现模块的 Maven 依赖。内部同步调用通过 `hub-clients`，长任务通过异步任务与事件契约交互。
+- `hub-clients` 仅依赖 `hub-core` 和调用框架，Feign 注解及客户端自动配置放在该模块；`hub-sdk` 面向外部调用方，不能依赖可部署服务实现。网关只负责入口治理，不引入业务实现。
 
 ---
 
@@ -34,6 +38,7 @@ data-evaluation-hub/
 
 - **语言与运行时**：Java 21 (LTS)，高并发 I/O 场景（如批量 LLM API 推理与裁判）优先使用虚拟线程（Virtual Threads）。
 - **核心框架**：统一采用 **Spring Boot 3.x 注解开发**，配合 Lombok、Jackson、Jakarta Validation、Spring AI / LangChain4j、OpenAPI 3 (SpringDoc)、MapStruct。
+- **微服务框架**：Spring Cloud Gateway、OpenFeign、LoadBalancer，使用 Spring Cloud Alibaba 接入 Nacos 注册与配置中心。版本由根 POM 的配套 BOM 锁定；默认 `local` 模式直连调试，`nacos` 模式显式导入远程配置并按服务名发现实例。
 - **计算与编排**：Apache Spark / Flink（海量数据清洗与去重）、Temporal Java SDK / DolphinScheduler（长周期 DAG 与状态机）。
 - **存储与中间件**：PostgreSQL 16（资产/版本/权限/血缘元数据）、ClickHouse（亿级样本评测明细与聚合分析）、MinIO / S3 + `parquet-java`（多模态与数据分片）、Milvus / Qdrant / pgvector（语义去重与难例检索）、Redis (Redisson) + Apache Kafka。
 - **沙箱与可观测**：Docker / GraalVM 沙箱、Micrometer + Prometheus + OpenTelemetry。
@@ -66,6 +71,8 @@ data-evaluation-hub/
 
 ## 4. Java 编码与测试规范
 
+- **服务分层**：业务模块按职责使用 `controller/<业务>`、`service/<业务>`、`service/impl/<业务>`、`mapper/<业务>`、`converter/<业务>` 包。Controller 接收与校验请求，Service 声明本服务业务能力，Impl 执行业务、事务及权限校验，Mapper 只访问本服务拥有的数据，Converter 负责对象转换。业务接口和数据库 Mapper 不放入 core；按实际功能创建类，不生成空壳层次。
+- **微服务数据与调用边界**：各服务拥有独立数据库或 Schema、账号与迁移脚本，禁止跨服务直接操作表、共享 Mapper 或跨服务数据库事务。公开 API 保留 `/api/v1/projects/{projectId}/...` 项目边界；网关路由不代替业务服务的身份验证与 RBAC。不得相信外部传入的用户、角色或内部身份头；未开发的认证、异步执行和业务 API 不能以模拟成功响应代替。
 - **分支管理**：每个功能点只维护一个开发分支，先检查并复用该功能点已有分支；开发、修复、测试和代码整理等阶段不得重复创建分支。用户要求归并分支时保留全部代码改动。
 - **提交授权**：仅在用户明确要求提交当前改动时执行 `git commit`（包括 amend 或会生成提交的合并操作）。开发完成、测试通过或用户要求“下一步”均不代表提交授权；此前某次提交授权不自动适用于后续功能。未获当前提交指令时，将改动保留在工作区，等待用户说“提交”。
 - **中文注释**：开发和修改代码时必须编写并同步维护中文注释。Java 类、接口、枚举、显式声明的方法和构造函数使用中文 Javadoc，说明职责或方法作用；有参数、返回值时补充中文 `@param`、`@return`，重要异常和使用前提用 `@throws` 或正文说明。领域字段、枚举值及关键算法、边界分支说明含义和设计原因；测试类与测试方法说明验证场景。注释应准确、简洁，避免逐行复述代码；Lombok 自动生成的方法通过字段及类注释说明，不手写重复方法。

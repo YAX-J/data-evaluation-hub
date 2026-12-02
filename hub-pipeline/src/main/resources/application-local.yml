@@ -1,0 +1,6 @@
+# 直连地址只用于本机调试，不会注册到 Nacos。
+hub:
+  services:
+    control-plane-url: ${HUB_CONTROL_PLANE_URL:http://127.0.0.1:8081}
+    pipeline-url: ${HUB_PIPELINE_URL:http://127.0.0.1:8082}
+    eval-engine-url: ${HUB_EVAL_ENGINE_URL:http://127.0.0.1:8083}

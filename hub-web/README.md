@@ -2,7 +2,7 @@
 
 React 19 + TypeScript + Vite + Ant Design + TanStack Query + React Flow + ECharts。
 
-当前仓库后端仍为目录骨架，没有 Java 实现、数据库或可用接口。此前端直接请求真实 API，不包含业务模拟数据、假进度、随机指标、演示账号或本地伪持久化。后端不可达时显示连接失败，空列表显示空态，未获取的统计显示 `—`。
+后端现有 Java 契约、业务规则和四个独立 Spring Cloud 应用，业务认证、数据库和页面所需 API 尚未实现。此前端直接请求真实 API，不包含业务模拟数据、假进度、随机指标、演示账号或本地伪持久化。后端不可达时显示连接失败，空列表显示空态，未获取的统计显示 `—`。
 
 ## 启动
 
@@ -15,7 +15,7 @@ Copy-Item .env.example .env.local
 npm run dev
 ```
 
-访问 `http://127.0.0.1:5173`。默认将 `/api` 代理至 `http://127.0.0.1:8080`，通过 `.env.local` 的 `HUB_API_PROXY_TARGET` 更改。默认 API 前缀 `/api/v1`；`VITE_API_BASE_URL` 在构建时生效。前端环境变量不能存储密钥。
+访问 `http://127.0.0.1:5173`。默认将 `/api` 代理至 Spring Cloud Gateway `http://127.0.0.1:8080`，通过 `.env.local` 的 `HUB_API_PROXY_TARGET` 更改。默认 API 前缀 `/api/v1`；`VITE_API_BASE_URL` 在构建时生效。前端环境变量不能存储密钥。
 
 ## 页面与交互
 
@@ -91,3 +91,5 @@ docker build -t data-evaluation-hub-web .
 ```
 
 镜像监听 8080，上游默认为 `hub-control-plane:8080`，按实际 DNS 调整。TLS/安全 Cookie 由入口网关和后端配置。Dockerfile 是部署准备，尚未在本环境构建验证；仓库尚无可启动的 Java 后端。
+
+生产 Nginx 已统一代理 `/api/` 到 `hub-gateway:8080`，通过网关保持原 API 路径和会话约定。微服务启动见 [架构方案](../docs/architecture/微服务架构方案.md)。

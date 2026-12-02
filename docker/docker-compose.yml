@@ -1,0 +1,66 @@
+# 本地微服务环境：先在仓库根目录执行 mvn package，再构建各服务镜像。
+name: data-evaluation-hub
+services:
+  nacos:
+    image: nacos/nacos-server:v3.0.3
+    profiles: [discovery]
+    environment:
+      MODE: standalone
+      # 本地单机仅绑定回环地址；生产配置由部署平台提供。
+      NACOS_AUTH_ENABLE: "false"
+      NACOS_AUTH_TOKEN: ${NACOS_AUTH_TOKEN:-bG9jYWwtb25seS1kYXRhLWV2YWx1YXRpb24taHViLXNlY3JldC1rZXk=}
+      NACOS_AUTH_IDENTITY_KEY: local-hub
+      NACOS_AUTH_IDENTITY_VALUE: local-development
+      JVM_XMS: 256m
+      JVM_XMX: 512m
+      JVM_XMN: 128m
+    ports:
+      - "127.0.0.1:8848:8848"
+      - "127.0.0.1:9848:9848"
+      - "127.0.0.1:8849:8080"
+    volumes:
+      - nacos-data:/home/nacos/data
+    healthcheck:
+      test: [CMD-SHELL, "curl -fsS http://127.0.0.1:8848/nacos/v3/admin/core/state/readiness || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
+  hub-control-plane:
+    build:
+      context: ..
+      dockerfile: hub-control-plane/Dockerfile
+    image: data-evaluation-hub/hub-control-plane:local
+    environment: &business-environment
+      SPRING_PROFILES_ACTIVE: local
+      HUB_CONTROL_PLANE_URL: http://hub-control-plane:8081
+      HUB_PIPELINE_URL: http://hub-pipeline:8082
+      HUB_EVAL_ENGINE_URL: http://hub-eval-engine:8083
+    expose: ["8081"]
+  hub-pipeline:
+    build:
+      context: ..
+      dockerfile: hub-pipeline/Dockerfile
+    image: data-evaluation-hub/hub-pipeline:local
+    environment: *business-environment
+    expose: ["8082"]
+  hub-eval-engine:
+    build:
+      context: ..
+      dockerfile: hub-eval-engine/Dockerfile
+    image: data-evaluation-hub/hub-eval-engine:local
+    environment: *business-environment
+    expose: ["8083"]
+  hub-gateway:
+    build:
+      context: ..
+      dockerfile: hub-gateway/Dockerfile
+    image: data-evaluation-hub/hub-gateway:local
+    environment: *business-environment
+    ports: ["127.0.0.1:8080:8080"]
+    depends_on:
+      - hub-control-plane
+      - hub-pipeline
+      - hub-eval-engine
+volumes:
+  nacos-data:

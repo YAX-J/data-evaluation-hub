@@ -1,0 +1,4 @@
+# 按文件名作为 Data ID，在 DATA_EVALUATION_HUB 分组发布。
+logging:
+  level:
+    com.hub: INFO

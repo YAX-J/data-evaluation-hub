@@ -1,0 +1,43 @@
+# 默认使用本地直连模式，测试和单服务调试不要求外部注册中心。
+server:
+  port: ${SERVER_PORT:8082}
+  shutdown: graceful
+spring:
+  application:
+    name: hub-pipeline
+  profiles:
+    default: local
+  threads:
+    virtual:
+      enabled: true
+  cloud:
+    nacos:
+      discovery:
+        enabled: false
+      config:
+        enabled: false
+        import-check:
+          enabled: false
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      show-details: never
+      probes:
+        enabled: true
+logging:
+  pattern:
+    level: "%5p [${spring.application.name},%X{traceId:-},%X{spanId:-}]"
+hub:
+  clients:
+    enabled: true
+springdoc:
+  swagger-ui:
+    enabled: false
+# 内部调用设置显式超时，Feign 默认不重试，避免未来写操作被重复提交。
+spring.cloud.openfeign.client.config.default:
+  connectTimeout: 3000
+  readTimeout: 10000

@@ -72,6 +72,8 @@ var draft = DataSample.builder()
 
 ## JSON 与验证
 
+新增 `vo.system.ServiceHealthVO` 只描述 Actuator 探活状态，供内部客户端使用，不代替前端平台健康聚合接口。Feign 注解及自动配置放在 hub-clients，core 不包含远程调用实现。
+
 core 的生产依赖为 Jackson 注解、Jakarta Validation API 和 Lombok，不引入 Spring Boot Starter、Spring Context 或 Jackson Databind。Databind、JUnit 5 和 Hibernate Validator 仅用于测试。普通 Java 调用及 ServiceLoader 不会自动执行 Jakarta 方法校验；业务模块应使用 `@Validated` 或显式的 `ExecutableValidator`。
 
 JSON 边界应启用 Jackson `USE_BIG_DECIMAL_FOR_FLOATS`，避免十进制精度损失；JSON 整数恢复后的 Java 数值类型可能与输入不同。`DataSampleFactory.create` 统一数值表示，`verify` 按内容检查指纹。core 自身不注册 `ObjectMapper`。

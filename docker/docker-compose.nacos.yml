@@ -1,0 +1,31 @@
+# 与主 Compose 文件叠加，应用通过 Nacos 配置导入和服务名寻址。
+# 启动前须在 DATA_EVALUATION_HUB 分组发布 nacos/ 目录中的四份配置。
+services:
+  hub-control-plane:
+    environment: &nacos-environment
+      SPRING_PROFILES_ACTIVE: nacos
+      NACOS_SERVER_ADDR: nacos:8848
+      NACOS_GROUP: DATA_EVALUATION_HUB
+      NACOS_NAMESPACE: ${NACOS_NAMESPACE:-}
+      NACOS_USERNAME: ${NACOS_USERNAME:-}
+      NACOS_PASSWORD: ${NACOS_PASSWORD:-}
+    depends_on: &nacos-dependency
+      nacos:
+        condition: service_healthy
+  hub-pipeline:
+    environment: *nacos-environment
+    depends_on: *nacos-dependency
+  hub-eval-engine:
+    environment: *nacos-environment
+    depends_on: *nacos-dependency
+  hub-gateway:
+    environment: *nacos-environment
+    depends_on:
+      nacos:
+        condition: service_healthy
+      hub-control-plane:
+        condition: service_started
+      hub-pipeline:
+        condition: service_started
+      hub-eval-engine:
+        condition: service_started

@@ -8,3 +8,5 @@
 - `com.hub.sdk.starter`：Spring Boot AutoConfiguration 自动装配与注解式本地快速接入支持
 - `com.hub.sdk.cli`：基于 Picocli 的 CLI 工具，用于本地调试与 GitLab CI / Jenkins 质量门禁卡点（标准化退出码 `0/1/2`）
 - `resources/META-INF/spring`：Spring Boot 自动装配配置文件目录
+
+本模块是面向外部项目的普通依赖库，不作为微服务部署，不依赖内部服务实现。外部请求通过统一网关进入，内部 OpenFeign 客户端另由 hub-clients 提供。

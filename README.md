@@ -15,6 +15,8 @@ data-evaluation-hub/
 │   └── api/                        # OpenAPI 规范与外部集成契约文档
 ├── docker/                         # 本地开发中间件编排（PostgreSQL/ClickHouse/MinIO/Redis/Kafka）
 ├── deploy/                         # 生产部署规划目录（K8s/Helm/可观测），按需创建
+├── hub-gateway/                    # Spring Cloud Gateway 独立网关
+├── hub-clients/                    # 内部 OpenFeign 客户端公共库
 ├── hub-core/                       # 领域模型、数据契约和接口规范，不包含业务逻辑
 ├── hub-control-plane/              # Spring Boot 3 控制面（项目空间/RBAC/版本血缘/调度编排）
 ├── hub-pipeline/                   # 数据加工、去重、PII 脱敏与合成数据算子引擎
@@ -36,7 +38,7 @@ npm run dev
 
 访问 `http://127.0.0.1:5173`。前端命令与依赖统一维护在 `hub-web/package.json`，仓库根目录不提供 npm 命令入口。在 `hub-web` 中运行 `npm run check` 可完成类型检查、接口契约检查、测试与生产构建。
 
-后端已完成 F1.1 统一数据契约与不可变领域模型，以及 F1.2 插件化 SPI 抽象体系，提供 Java 21 五模块 Maven 构建；控制面 API 尚未实现，前端在未启动真实控制面时会显示连接失败。详细连接配置见 [hub-web/README.md](./hub-web/README.md)。
+后端已完成 F1.1 统一数据契约与不可变领域模型，以及 F1.2 插件化 SPI 抽象体系，提供 Java 21 七模块 Maven 构建和四个独立 Spring Cloud 应用；业务 API 尚未实现，前端统一通过网关访问，当前尚不能完成登录与业务联调。详细连接配置见 [hub-web/README.md](./hub-web/README.md)。
 
 ## 后端构建与首个功能
 
@@ -47,9 +49,24 @@ mvn clean test
 mvn dependency:tree -Dverbose
 ```
 
-后端统一采用 **Spring Boot 注解开发**，模型使用 Lombok `@Data`。`hub-core` 集中定义领域模型、DTO、VO、BO、数据契约和接口规范，模型仅检查字段约束并维护集合不可变性；其他四个 Java 模块直接依赖 core 复用。`hub-pipeline` 的 `DataSampleService`、`DataContractService` 实现样本指纹和字段映射；`hub-control-plane` 的 `DatasetVersionService` 校验版本血缘与存储地址。业务服务使用 `@Service` / `@Validated`，自动配置位于各业务模块。
+后端统一采用 **Spring Boot 注解开发**，模型使用 Lombok `@Data`。`hub-core` 集中定义领域模型、DTO、VO、BO、数据契约和接口规范，模型仅检查字段约束并维护集合不可变性；业务服务、内部客户端与 SDK 直接依赖 core 复用。`hub-pipeline` 的 `DataSampleService`、`DataContractService` 实现样本指纹和字段映射；`hub-control-plane` 的 `DatasetVersionService` 校验版本血缘与存储地址。业务服务使用 `@Service` / `@Validated`，自动配置位于各业务模块。
 
-创建和恢复模型不会自动计算或验证内容指纹，使用前须通过 `DataSampleFactory.create` / `verify`；字段提取通过 `DataContractMapper` 接口调用。F1.2 提供 SUT、逐条/批量算子、单点/成对评测接口及门禁规则契约，插件发现和校验测试已落地；实际执行、厂商接入与门禁判断由后续业务功能实现。详见 [hub-core/README.md](./hub-core/README.md)、[插件 SPI 契约](./docs/api/plugin-spi.md)、[hub-pipeline/README.md](./hub-pipeline/README.md) 与 [hub-control-plane/README.md](./hub-control-plane/README.md)。各业务模块仅单向依赖 core；下一功能为 F1.3 中间件及数据库基线。
+创建和恢复模型不会自动计算或验证内容指纹，使用前须通过 `DataSampleFactory.create` / `verify`；字段提取通过 `DataContractMapper` 接口调用。F1.2 提供 SUT、逐条/批量算子、单点/成对评测接口及门禁规则契约，插件发现和校验测试已落地；实际执行、厂商接入与门禁判断由后续业务功能实现。详见 [hub-core/README.md](./hub-core/README.md)、[插件 SPI 契约](./docs/api/plugin-spi.md)、[hub-pipeline/README.md](./hub-pipeline/README.md) 与 [hub-control-plane/README.md](./hub-control-plane/README.md)。服务实现之间禁止 Maven 依赖，内部调用通过 hub-clients 或事件契约交互；存储及数据库基线仍按 F1.3 推进。
+
+## 微服务启动
+
+根 POM 锁定 Spring Boot 3.5.15、Spring Cloud 2025.0.3 与 Spring Cloud Alibaba 2025.0.0.0，保留 Java 21。先执行 `mvn clean verify`，然后分别运行四个 JAR：
+
+```powershell
+java -jar hub-control-plane/target/hub-control-plane-0.1.0-SNAPSHOT.jar
+java -jar hub-pipeline/target/hub-pipeline-0.1.0-SNAPSHOT.jar
+java -jar hub-eval-engine/target/hub-eval-engine-0.1.0-SNAPSHOT.jar
+java -jar hub-gateway/target/hub-gateway-0.1.0-SNAPSHOT.jar
+```
+
+默认 `local` 模式直连，网关 8080、控制面 8081、加工 8082、评测 8083；各服务的 `/actuator/health` 可独立探活，业务服务提供 `/v3/api-docs`。`nacos` 模式启用注册与必需的远程配置导入。core、clients、SDK 不作为服务启动。
+
+也可执行 `docker compose -f docker/docker-compose.yml up --build -d`。完整服务边界、路由、版本支持说明和 Nacos 启动步骤见 [微服务架构方案](./docs/architecture/微服务架构方案.md)。
 
 ## 核心文档与扩展指南
 

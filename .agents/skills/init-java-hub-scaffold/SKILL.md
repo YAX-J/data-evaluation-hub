@@ -11,11 +11,13 @@ description: >-
 
 ## 1. 模块划分与依赖拓扑
 
-创建根 `pom.xml`（`packaging = pom`）及以下 5 个子模块：
+创建根 `pom.xml`（`packaging = pom`）及以下 7 个子模块：
 
 ```text
 data-evaluation-hub/
-├── pom.xml                  # 父 POM：统一管理 Java 21、Spring Boot BOM、Spring AI BOM 与插件版本
+├── pom.xml                  # 父 POM：统一管理 Java 21、Spring Boot/Cloud/Alibaba BOM、Spring AI BOM 与插件版本
+├── hub-gateway/             # 独立 WebFlux 网关，不依赖业务实现
+├── hub-clients/             # 内部 OpenFeign 客户端，仅依赖 core 和调用框架
 ├── hub-core/                # 领域模型、数据契约和接口规范：DataContract、DataSample、SutAdapter、SPI 接口
 ├── hub-control-plane/       # Spring Boot 3 Web/API 控制面、PostgreSQL/Flyway、RBAC、血缘与版本服务
 ├── hub-pipeline/            # 数据清洗/去重/PII脱敏/合成算子引擎（Spark/Flink/Temporal Worker）
@@ -28,10 +30,10 @@ data-evaluation-hub/
 ### 强制依赖规则
 
 1. `hub-core` **禁止**依赖其他业务模块，只写领域模型、数据契约和接口规范，不写业务逻辑。模型使用 Lombok、Jackson 与 Jakarta Validation 注解；Spring 业务 Bean、业务自动配置及服务实现放入对应业务模块。
-2. 所有子模块直接声明 `hub-core` 依赖，统一复用其中的领域模型、DTO、VO、BO 与接口规范；`hub-pipeline` 与 `hub-eval-engine` 之间禁止互相直接引用。数据对象不在业务模块重复定义，对象转换和业务执行放在业务模块。
+2. 业务服务、clients 与 SDK 直接依赖 `hub-core`，统一复用领域模型、DTO、VO、BO 与接口规范；网关只引入入口基础设施。服务实现之间禁止 Maven 依赖，内部调用由 clients 的 Feign 接口或事件契约完成。对象转换、业务执行及数据库 Mapper 留在对应服务。
 3. 根 `pom.xml` 统一锁定：
    - `java.version`: `21`
-   - `spring-boot-dependencies` BOM（3.3.x / 3.4.x）
+   - `spring-boot-dependencies` 3.5.15、`spring-cloud-dependencies` 2025.0.3、`spring-cloud-alibaba-dependencies` 2025.0.0.0（升级时一起核对兼容矩阵）
    - `spring-ai-bom`
    - `maven-compiler-plugin` 开启 `-parameters` 与 `--enable-preview`（如无需预览特性则保持标准 Java 21）
 
@@ -48,7 +50,7 @@ data-evaluation-hub/
 
 ## 3. 本地开发环境配置（`docker/docker-compose.yml`）
 
-在 `docker/docker-compose.yml` 中提供一键启动的轻量基础设施：
+已提供四个应用的 Dockerfile、`docker/docker-compose.yml` 直连编排和 Nacos 叠加配置。启动和边界以 [微服务架构方案](../../../../docs/architecture/微服务架构方案.md) 为准，不创建空壳业务类。以下存储基础设施仍按 F1.3 逐项加入：
 
 - `postgres:16`（控制面元数据 + Flyway 迁移）
 - `clickhouse/clickhouse-server`（样本级评测明细 `eval_sample_results`）
@@ -73,6 +75,7 @@ spring:
    `mvn dependency:tree -Dverbose`
 2. 执行全模块编译与单元测试：
    `mvn clean test`
-3. 若包含 Flyway / Testcontainers 集成测试，在 Docker 可用环境中执行：
+3. 执行 `mvn clean verify` 验证四个可执行 JAR，core、clients、SDK 保持普通 JAR；默认 local 模式不依赖 Nacos 即可启动，nacos 模式必须导入远程配置并按服务名寻址。
+4. 若包含 Flyway / Testcontainers 集成测试，在 Docker 可用环境中执行：
    `mvn verify`
-4. 确认 `hub-control-plane` 启动后可正常访问 `/actuator/health` 与 `/v3/api-docs`。
+5. 确认四个应用的 `/actuator/health` 与三个业务服务的 `/v3/api-docs`；网关保留项目路径、Cookie/CSRF 和业务状态码。Nacos 模式须实际确认注册、配置加载与服务发现；缺少容器环境时明确报告未验证项。

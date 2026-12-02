@@ -21,4 +21,10 @@
 
 这些方法只检查传入元数据，不读写数据存储，也不代表已完成发布和授权校验。`DatasetVersion`、`LineageEdge` 的构造及 JSON 恢复只执行字段约束；使用或发布前须显式调用本服务。后续资源服务还需执行 projectId/RBAC、父版本存在与归属、完整血缘图无环、Schema 及实际分片校验。
 
-根目录 `mvn clean test` 运行元数据规则单元测试和 Spring 服务自动注册、方法参数校验测试。当前尚无 HTTP API、会话或数据库持久化实现。
+根目录 `mvn clean test` 运行元数据规则单元测试和 Spring 服务自动注册、方法参数校验测试。当前尚无业务 HTTP API、会话或数据库持久化实现。
+
+## 独立微服务运行
+
+本模块现在是独立 Spring Cloud 应用，入口为 `HubControlPlaneApplication`，默认端口 `8081`，依赖 core 与 clients，不依赖其他服务实现。构建后执行 `java -jar hub-control-plane/target/hub-control-plane-0.1.0-SNAPSHOT.jar`。
+
+默认 local profile 直连，nacos profile 启用服务发现和必需配置导入；提供 `/actuator/health` 和 `/v3/api-docs`。业务 API、权限、数据库及异步任务仍按功能计划开发，现有业务规则实现继续保留。完整说明见 [微服务架构方案](../docs/architecture/微服务架构方案.md)。

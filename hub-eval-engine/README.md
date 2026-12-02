@@ -15,3 +15,9 @@
 - `com.hub.eval.gate`：CI/CD 质量门禁（绝对阈值、基线退化容忍、安全红线一票否决）判定引擎
 - `com.hub.eval.analytics`：ClickHouse 亿级样本评测明细写入与聚合查询
 - `resources/prompts`：版本化裁判 Prompt 与评分 Rubric 模板目录
+
+## 独立微服务运行
+
+本模块现在是独立 Spring Cloud 应用，入口为 `HubEvalEngineApplication`，默认端口 `8083`，依赖 core 与 clients，不依赖其他服务实现。构建后执行 `java -jar hub-eval-engine/target/hub-eval-engine-0.1.0-SNAPSHOT.jar`。
+
+默认 local profile 直连，nacos profile 启用服务发现和必需配置导入；提供 `/actuator/health` 和 `/v3/api-docs`。业务 API、权限、数据库及异步任务仍按功能计划开发，现有业务规则实现继续保留。完整说明见 [微服务架构方案](../docs/architecture/微服务架构方案.md)。

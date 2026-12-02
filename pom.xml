@@ -6,9 +6,11 @@
   <artifactId>data-evaluation-hub</artifactId>
   <version>0.1.0-SNAPSHOT</version>
   <packaging>pom</packaging>
-  <!-- 统一聚合五个 Java 模块；业务模块通过 core 的共享契约交互。 -->
+  <!-- 应用独立打包，公共数据契约与远程客户端作为普通依赖发布。 -->
   <modules>
     <module>hub-core</module>
+    <module>hub-clients</module>
+    <module>hub-gateway</module>
     <module>hub-control-plane</module>
     <module>hub-pipeline</module>
     <module>hub-eval-engine</module>
@@ -19,7 +21,10 @@
     <maven.compiler.release>${java.version}</maven.compiler.release>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
-    <spring-boot.version>3.4.1</spring-boot.version>
+    <spring-boot.version>3.5.15</spring-boot.version>
+    <spring-cloud.version>2025.0.3</spring-cloud.version>
+    <spring-cloud-alibaba.version>2025.0.0.0</spring-cloud-alibaba.version>
+    <springdoc.version>2.8.17</springdoc.version>
     <spring-ai.version>1.0.0</spring-ai.version>
     <lombok.version>1.18.36</lombok.version>
   </properties>
@@ -34,11 +39,35 @@
         <scope>import</scope>
       </dependency>
       <dependency>
+        <groupId>org.springframework.cloud</groupId>
+        <artifactId>spring-cloud-dependencies</artifactId>
+        <version>${spring-cloud.version}</version>
+        <type>pom</type>
+        <scope>import</scope>
+      </dependency>
+      <dependency>
+        <groupId>com.alibaba.cloud</groupId>
+        <artifactId>spring-cloud-alibaba-dependencies</artifactId>
+        <version>${spring-cloud-alibaba.version}</version>
+        <type>pom</type>
+        <scope>import</scope>
+      </dependency>
+      <dependency>
         <groupId>org.springframework.ai</groupId>
         <artifactId>spring-ai-bom</artifactId>
         <version>${spring-ai.version}</version>
         <type>pom</type>
         <scope>import</scope>
+      </dependency>
+      <dependency>
+        <groupId>org.springdoc</groupId>
+        <artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>
+        <version>${springdoc.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.hub</groupId>
+        <artifactId>hub-clients</artifactId>
+        <version>${project.version}</version>
       </dependency>
       <dependency>
         <groupId>com.hub</groupId>
@@ -58,6 +87,22 @@
     </dependency>
   </dependencies>
   <build>
+    <pluginManagement>
+      <plugins>
+        <!-- 只有可部署应用显式启用重打包，core、clients 和 SDK 保持普通 JAR。 -->
+        <plugin>
+          <groupId>org.springframework.boot</groupId>
+          <artifactId>spring-boot-maven-plugin</artifactId>
+          <version>${spring-boot.version}</version>
+          <configuration>
+            <excludes>
+              <exclude><groupId>org.projectlombok</groupId><artifactId>lombok</artifactId></exclude>
+            </excludes>
+          </configuration>
+          <executions><execution><goals><goal>repackage</goal></goals></execution></executions>
+        </plugin>
+      </plugins>
+    </pluginManagement>
     <plugins>
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>

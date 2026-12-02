@@ -1,0 +1,5 @@
+# 网关可以独立调整超时；服务名路由在应用的 nacos profile 中声明。
+hub:
+  gateway:
+    connect-timeout-millis: 3000
+    response-timeout-millis: 30000
