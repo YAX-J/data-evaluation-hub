@@ -11,3 +11,14 @@
 - `com.hub.controlplane.registry`：算子、评测指标与 SUT 适配器插件注册中心
 - `com.hub.controlplane.infrastructure`：PostgreSQL 持久化、MinIO/S3 对象存储、Redis 缓存与 Kafka 事件总线
 - `resources/db/migration`：Flyway 数据库版本迁移脚本目录
+
+## 已实现的版本元数据规则
+
+`com.hub.controlplane.dataset.DatasetVersionService` 承接从 core 模型迁出的业务校验，使用 `@Service` / `@Validated`，由本模块的 `HubControlPlaneAutoConfiguration` 注册。
+
+- `validateVersion(DatasetVersion)`：父版本不得重复或引用自身；存储 URI 须为绝对地址，禁止用户信息、查询参数和片段。
+- `validateLineage(LineageEdge)`：父、子版本不得相同。
+
+这些方法只检查传入元数据，不读写数据存储，也不代表已完成发布和授权校验。`DatasetVersion`、`LineageEdge` 的构造及 JSON 恢复只执行字段约束；使用或发布前须显式调用本服务。后续资源服务还需执行 projectId/RBAC、父版本存在与归属、完整血缘图无环、Schema 及实际分片校验。
+
+根目录 `mvn clean test` 运行元数据规则单元测试和 Spring 服务自动注册、方法参数校验测试。当前尚无 HTTP API、会话或数据库持久化实现。

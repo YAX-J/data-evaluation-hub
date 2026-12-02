@@ -2,11 +2,13 @@
 
 ## 当前状态
 
-原始仓库只有建设规划、技能、模块 README 与目录占位，没有 `pom.xml`、Java 实现、REST Controller、数据库迁移或 OpenAPI。`hub-core`、`hub-control-plane`、`hub-pipeline`、`hub-eval-engine`、`hub-sdk` 目前没有可运行的后端能力。
+原始仓库只有建设规划、技能、模块 README 与目录占位。当前已完成 F1.1：Java 21 五模块 Maven 构建；`hub-core` 提供统一数据契约、不可变领域模型和接口规范；`hub-pipeline` 实现样本指纹与字段映射；`hub-control-plane` 实现版本元数据规则。Spring 自动配置及业务测试位于对应业务模块，尚无 REST Controller 或数据库迁移，后端 API 仍不可运行。
 
 前端在已有的 `hub-web` 中实现，遵循 React 19 + TypeScript 方案，围绕“数据 → 版本 → 加工 → SUT → 评测 → 报告/门禁 → 难例回流”提供操作界面。通过独立服务层请求真实控制面，不引入 Java 模块间耦合，不模拟业务服务。
 
 [`openapi.json`](./openapi.json) 为 **前端先行的 0.1.0 目标契约**，由 `hub-web/scripts/export-openapi.ts` 与运行时模型导出，不代表这些接口已实现。后端落地后应以 SpringDoc 逐项对照收敛，模型、请求层与 OpenAPI 同步变更。
+
+后端 DTO、VO、BO 统一在 `hub-core` 的 `dto`、`vo`、`bo` 包中定义，可按业务能力细分子包。控制面、流水线、评测引擎和 SDK 均已依赖 core；接口校验入口、对象转换与业务实现留在对应业务模块。当前尚未实现 HTTP 接口，对应 DTO、VO、BO 类按接口开发逐项补充。
 
 ## 全局约定
 
@@ -51,4 +53,4 @@ SUT 通过授权适配器接入，只保存服务版本与凭证引用；后端�
 4. 报告、逐样本对比、难例回流、匿名评审与门禁。
 5. 使用真实数据验证跨项目拒绝访问、共享审批、断点幂等、会话失效、失败重试及大文件。
 
-已执行根目录 `mvn test`，因为没有 `pom.xml` 无法运行；环境默认 Java 17，也未达到项目要求的 Java 21。此前端检查不能替代 Java 构建与真实后端联调。
+后端契约验证使用仓库根目录 `mvn clean test`，要求 `JAVA_HOME` 指向 JDK 21；默认 Java 17 不满足构建要求。核心领域模型是内部契约，后续控制面需通过 DTO 映射对齐本文 OpenAPI。前端检查和核心契约测试均不能替代真实后端联调。

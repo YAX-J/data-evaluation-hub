@@ -16,7 +16,7 @@ description: >-
 ```text
 data-evaluation-hub/
 ├── pom.xml                  # 父 POM：统一管理 Java 21、Spring Boot BOM、Spring AI BOM 与插件版本
-├── hub-core/                # 零重依赖核心契约：DataContract、EvalSample、SutAdapter、SPI 接口
+├── hub-core/                # 领域模型、数据契约和接口规范：DataContract、DataSample、SutAdapter、SPI 接口
 ├── hub-control-plane/       # Spring Boot 3 Web/API 控制面、PostgreSQL/Flyway、RBAC、血缘与版本服务
 ├── hub-pipeline/            # 数据清洗/去重/PII脱敏/合成算子引擎（Spark/Flink/Temporal Worker）
 ├── hub-eval-engine/         # 评测调度、Spring AI 裁判、ClickHouse 明细写入与质量门禁判定
@@ -27,8 +27,8 @@ data-evaluation-hub/
 
 ### 强制依赖规则
 
-1. `hub-core` **禁止**依赖 `hub-control-plane`、`hub-pipeline`、`hub-eval-engine` 或 Spring Web/JPA 等重框架，仅允许 `jakarta.validation-api`、`jackson-annotations` 与 SLF4J API。
-2. 所有子模块只允许单向依赖 `hub-core`；`hub-pipeline` 与 `hub-eval-engine` 之间禁止互相直接引用。
+1. `hub-core` **禁止**依赖其他业务模块，只写领域模型、数据契约和接口规范，不写业务逻辑。模型使用 Lombok、Jackson 与 Jakarta Validation 注解；Spring 业务 Bean、业务自动配置及服务实现放入对应业务模块。
+2. 所有子模块直接声明 `hub-core` 依赖，统一复用其中的领域模型、DTO、VO、BO 与接口规范；`hub-pipeline` 与 `hub-eval-engine` 之间禁止互相直接引用。数据对象不在业务模块重复定义，对象转换和业务执行放在业务模块。
 3. 根 `pom.xml` 统一锁定：
    - `java.version`: `21`
    - `spring-boot-dependencies` BOM（3.3.x / 3.4.x）
@@ -37,10 +37,10 @@ data-evaluation-hub/
 
 ## 2. 核心契约先行（`hub-core`）
 
-在编写任何控制器或引擎代码前，先在 `hub-core` 定义不可变 Java `record` 与 SPI 接口：
+在编写任何控制器或引擎代码前，先在 `hub-core` 定义普通 Java 契约类与 SPI 接口。公共定义按根目录 `AGENTS.md` 分入 `model`、`dto`、`vo`、`bo`、`contract`、`enums`、`spi`、`exception`、`util` 包；DTO、VO、BO 包含接口专用对象，统一集中在 core，并可按业务能力细分子包。契约类统一使用 Lombok、Jackson 与 Jakarta Validation 注解及 JavaBean getter，不使用 `record`。不可变快照采用 final 字段、字段约束校验和集合防御性复制，禁止生成 setter。`hub-core` 不实现业务逻辑；字段映射执行、数据加工、评测计算等业务实现放在对应模块，通过 `@Service` / `@Validated` 和模块自身的配置注册，领域对象不注册为共享 Bean。
 
-- `com.hub.core.contract.DataSample`：`sampleId`、`modality`、`split`（`TRAIN` / `EVAL` / `GOLD`）、`sourceLineage`、`tags`、`payload`（`Map<String, Object>`）
-- `com.hub.core.contract.DatasetVersion`：`datasetId`、`version`、`contentHash`、`storageUri`、`schemaJson`、`parentVersionIds`
+- `com.hub.core.model.DataSample`：`sampleId`、`modality`、`split`（`TRAIN` / `EVAL` / `GOLD`）、`sourceLineage`、`tags`、`payload`（`Map<String, Object>`）
+- `com.hub.core.model.DatasetVersion`：`datasetId`、`version`、`contentHash`、`storageUri`、`schemaJson`、`parentVersionIds`
 - `com.hub.core.sut.SutAdapter`：`PredictionResult predict(DataSample sample, SutConfig config)`
 - `com.hub.core.pipeline.DataOperator`：数据清洗/合成算子 SPI
 - `com.hub.core.eval.Evaluator`：评测指标/裁判 SPI

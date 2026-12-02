@@ -21,7 +21,7 @@ description: >-
 
 ### 步骤一：定义算子参数 Schema 与 SPI 实现
 
-1. 在 `hub-pipeline` 创建算子配置 `record`（使用 Jakarta Validation 注解如 `@NotBlank`、`@Min`、`@Max` 定义前端表单可渲染的参数契约）。
+1. 在 `hub-pipeline` 创建普通 Java 算子配置类，统一采用 Lombok、Jackson 与 Jakarta Validation 注解（如 `@NotBlank`、`@Min`、`@Max`）定义前端表单可渲染的参数契约；按根目录 `AGENTS.md` 使用 JavaBean getter，不使用 `record`，算子实现使用 Spring 组件注解注册。
 2. 实现 `hub-core` 定义的算子 SPI（例如 `RowOperator` 用于逐条清洗/脱敏/过滤，或 `BatchOperator` 用于 MinHash 去重/文档切片生成 QA）。
 3. **合规算子特别要求（PII 脱敏）**：
    - 必须覆盖手机号、身份证号、邮箱、银行卡、内网 IP 与常见 API Key / Secret 模式；

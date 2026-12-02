@@ -19,9 +19,9 @@ description: >-
 
 ### 步骤一：定义配置模型与适配器实现
 
-1. 在 `hub-eval-engine`（或独立的业务插件 JAR）中创建适配器类，实现 `SutAdapter`：
+1. 在 `hub-eval-engine`（或独立的业务插件 JAR）中创建适配器类，实现 `SutAdapter`，按根目录 `AGENTS.md` 使用 Spring `@Component` / `@Service` 和构造函数注入：
    - `String type()`：返回全局唯一标识（如 `openai-compatible`、`rag-http`、`agent-trace`、`grpc-ml`）。
-   - `PredictionResult predict(DataSample sample, SutConfig config)`：将 `DataSample.payload()` 映射为目标服务请求体，并返回标准化 `PredictionResult`。
+   - `PredictionResult predict(DataSample sample, SutConfig config)`：将 `DataSample.getPayload()` 映射为目标服务请求体，并返回标准化 `PredictionResult`。
 2. **网络与并发规范**：
    - 使用 Java 21 Virtual Threads 友好的 HTTP 客户端（如 Spring `RestClient` / `WebClient` 或 `java.net.http.HttpClient`）或 `Spring AI` `ChatClient`。
    - 必须设置连接超时、读取超时以及针对 HTTP `429 / 503` 的指数退避重试，同时尊重项目级的并发限流令牌（Redisson RateLimiter）。

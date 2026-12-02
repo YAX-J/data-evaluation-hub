@@ -7,3 +7,7 @@ hub-web/test-results/
 hub-web/.qa/
 *.log
 *.tsbuildinfo
+**/target/
+.idea/
+*.iml
+/out/

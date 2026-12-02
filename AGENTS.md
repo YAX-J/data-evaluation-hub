@@ -24,8 +24,8 @@ data-evaluation-hub/
 ```
 
 **模块依赖方向约束**（严禁循环依赖）：
-- `hub-core` 不得依赖其他业务模块，保持零框架重耦合（仅允许基础注解与校验 API）。
-- `hub-control-plane`、`hub-pipeline`、`hub-eval-engine`、`hub-sdk` 均可依赖 `hub-core`。
+- `hub-core` 不得依赖其他业务模块，**只写领域模型、数据契约和接口规范，不写业务逻辑**。模型使用 Lombok、Jackson 与 Jakarta Validation 注解；业务实现按职责放在其他模块。
+- `hub-control-plane`、`hub-pipeline`、`hub-eval-engine`、`hub-sdk` 均直接依赖 `hub-core`，复用其中的领域模型、DTO、VO、BO 与接口规范，不在各业务模块重复定义同名或同职责的数据对象。
 - `hub-pipeline` 与 `hub-eval-engine` 之间通过 `hub-core` 定义的事件/契约及控制面调度交互，禁止直接耦合彼此内部实现。
 
 ---
@@ -33,7 +33,7 @@ data-evaluation-hub/
 ## 2. 技术栈基准
 
 - **语言与运行时**：Java 21 (LTS)，高并发 I/O 场景（如批量 LLM API 推理与裁判）优先使用虚拟线程（Virtual Threads）。
-- **核心框架**：Spring Boot 3.x、Spring AI / LangChain4j、OpenAPI 3 (SpringDoc)、Jakarta Validation、MapStruct。
+- **核心框架**：统一采用 **Spring Boot 3.x 注解开发**，配合 Lombok、Jackson、Jakarta Validation、Spring AI / LangChain4j、OpenAPI 3 (SpringDoc)、MapStruct。
 - **计算与编排**：Apache Spark / Flink（海量数据清洗与去重）、Temporal Java SDK / DolphinScheduler（长周期 DAG 与状态机）。
 - **存储与中间件**：PostgreSQL 16（资产/版本/权限/血缘元数据）、ClickHouse（亿级样本评测明细与聚合分析）、MinIO / S3 + `parquet-java`（多模态与数据分片）、Milvus / Qdrant / pgvector（语义去重与难例检索）、Redis (Redisson) + Apache Kafka。
 - **沙箱与可观测**：Docker / GraalVM 沙箱、Micrometer + Prometheus + OpenTelemetry。
@@ -57,13 +57,21 @@ data-evaluation-hub/
 5. **防泄漏与合规脱敏**
    - `Train` 与 `Eval / Gold` 分区必须严格隔离，发布评测集前需支持指纹/相似度防泄漏校验。
    - 含 PII 敏感信息的数据集在通过脱敏算子校验并经审批前，禁止公开或跨项目共享。
+6. **hub-core 职责边界**
+   - `hub-core` **只写领域模型、数据契约和接口规范，不写业务逻辑**，统一维护 DTO、VO、BO 等数据对象（包括接口专用对象），以及枚举、事件、SPI 接口、错误码及领域异常定义；其他模块添加 core 依赖后直接使用。
+   - 禁止在 `hub-core` 中实现业务 Service、字段映射执行、数据加工、评测计算、权限判断、任务编排、持久化或外部服务调用；实现按职责放入 `hub-control-plane`、`hub-pipeline`、`hub-eval-engine` 或 `hub-sdk`。
+   - 模型可声明字段约束并维护不可变性；Spring 业务 Bean 与业务自动配置放在对应业务模块，禁止以“通用服务”为由将业务实现放入 `hub-core`。
 
 ---
 
 ## 4. Java 编码与测试规范
 
-- **领域对象风格**：跨层 DTO、事件载荷与契约模型优先使用 Java `record` 确保不可变性；状态枚举与有限多态结果使用 `sealed interface` 建模。
-- **依赖注入**：统一使用构造函数注入（禁止字段 `@Autowired`），配置项通过 `@ConfigurationProperties` 强类型绑定并附带 `@Validated`。
+- **统一开发方式**：所有后端模块采用 **Spring Boot 注解开发**。启动入口使用 `@SpringBootApplication`，接口使用 `@RestController`，业务服务使用 `@Service`，持久化组件使用 `@Repository`，配置使用 `@Configuration` / `@AutoConfiguration` 与 `@Bean`，按职责选择注解。
+- **core 包组织**：按类型组织公共定义：`model` 放领域模型，`dto` 放请求与传输对象，`vo` 放响应视图对象，`bo` 放业务过程的数据载体，`contract` 放共享数据契约，`enums` 放枚举及错误码，`spi` 放接口规范，`exception` 放异常，`util` 放字段检查与不可变复制等模型辅助工具。DTO、VO、BO 统一放在 `hub-core`，可继续按 dataset、project、eval 等能力划分子包；DO/PO 等纯数据定义也可按类型集中管理，ORM 映射、持久化操作、对象转换及业务实现保留在对应业务模块。业务算法及业务工具不得放入 core 的 `util`。
+- **Lombok 依赖**：父 POM 统一声明 `org.projectlombok:lombok`（`provided`、`optional`），所有 Java 子模块继承；依赖与 `maven-compiler-plugin` 注解处理器使用同一个 `lombok.version`，不在各模块重复声明或手写可由 Lombok 生成的样板代码。
+- **领域对象风格**：跨层 DTO、事件载荷与契约模型统一使用普通 Java 类及 Lombok `@Data`，采用 JavaBean `getXxx()` / `isXxx()` 访问方式，不使用 `record`。只读快照使用 final 类、private final 字段及 `@Data` 配合 `@Builder`，由 Lombok 生成 getter、equals/hashCode/toString，final 字段不生成 setter；构造入口保留集合防御性复制与字段约束校验，业务逻辑遵循 `hub-core` 职责边界。可变请求 DTO 使用 private 非 final 字段，按需配合 `@NoArgsConstructor`、`@AllArgsConstructor`、`@Builder`，不得给已发布快照生成 setter。枚举保留 `enum`，SPI 使用接口。
+- **序列化与校验**：使用 Jackson `@JsonCreator` / `@JsonProperty` 声明对象恢复入口，字段使用 Jakarta Validation `@NotNull`、`@NotBlank`、`@Valid` 等约束，业务模块的服务入口使用 `@Validated`，控制器请求使用 `@Valid`。模型构造入口负责字段约束和不可变性保护，业务规则的执行与校验放在对应业务模块。
+- **依赖注入**：Spring Bean 统一使用构造函数注入，可使用 Lombok `@RequiredArgsConstructor`，单构造函数可省略 `@Autowired`；配置项通过 `@ConfigurationProperties` 强类型绑定并附带 `@Validated`。领域对象、枚举和无状态工具按职责建模，不注册为共享 Spring Bean。
 - **异常与幂等**：领域异常继承统一基类并携带可读错误码；分布式任务节点、推理缓存与门禁执行必须保证幂等性，支持断点续跑。
 - **推理缓存与成本意识**：评测调用默认以 `(sutVersion, configHash, sampleHash)` 作为内容寻址缓存键，避免重复消耗推理 Token。
 - **测试要求**：

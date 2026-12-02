@@ -14,8 +14,8 @@ data-evaluation-hub/
 │   ├── 数据评测中心综合建设规划方案.md
 │   └── api/                        # OpenAPI 规范与外部集成契约文档
 ├── docker/                         # 本地开发中间件编排（PostgreSQL/ClickHouse/MinIO/Redis/Kafka）
-├── deploy/                         # 生产环境部署清单（K8s/Helm）与可观测性面板配置
-├── hub-core/                       # 核心领域契约与 SPI 接口定义（零重框架依赖）
+├── deploy/                         # 生产部署规划目录（K8s/Helm/可观测），按需创建
+├── hub-core/                       # 领域模型、数据契约和接口规范，不包含业务逻辑
 ├── hub-control-plane/              # Spring Boot 3 控制面（项目空间/RBAC/版本血缘/调度编排）
 ├── hub-pipeline/                   # 数据加工、去重、PII 脱敏与合成数据算子引擎
 ├── hub-eval-engine/                # 多维度自动化评测引擎、裁判消偏与质量门禁判定
@@ -36,7 +36,20 @@ npm run dev
 
 访问 `http://127.0.0.1:5173`。前端命令与依赖统一维护在 `hub-web/package.json`，仓库根目录不提供 npm 命令入口。在 `hub-web` 中运行 `npm run check` 可完成类型检查、接口契约检查、测试与生产构建。
 
-后端当前仍为目录骨架，未启动真实控制面时前端会显示连接失败。详细连接配置见 [hub-web/README.md](./hub-web/README.md)。
+后端已完成 F1.1 统一数据契约与不可变领域模型，提供 Java 21 五模块 Maven 构建；控制面 API 尚未实现，前端在未启动真实控制面时会显示连接失败。详细连接配置见 [hub-web/README.md](./hub-web/README.md)。
+
+## 后端构建与首个功能
+
+要求 JDK 21 与 Maven 3.9+，确保 `JAVA_HOME` 指向 JDK 21。在仓库根目录执行：
+
+```powershell
+mvn clean test
+mvn dependency:tree -Dverbose
+```
+
+后端统一采用 **Spring Boot 注解开发**，模型使用 Lombok `@Data`。`hub-core` 集中定义领域模型、DTO、VO、BO、数据契约和接口规范，模型仅检查字段约束并维护集合不可变性；其他四个 Java 模块直接依赖 core 复用。`hub-pipeline` 的 `DataSampleService`、`DataContractService` 实现样本指纹和字段映射；`hub-control-plane` 的 `DatasetVersionService` 校验版本血缘与存储地址。业务服务使用 `@Service` / `@Validated`，自动配置位于各业务模块。
+
+创建和恢复模型不会自动计算或验证内容指纹，使用前须通过 `DataSampleFactory.create` / `verify`；字段提取通过 `DataContractMapper` 接口调用。详见 [hub-core/README.md](./hub-core/README.md)、[hub-pipeline/README.md](./hub-pipeline/README.md) 与 [hub-control-plane/README.md](./hub-control-plane/README.md)。各业务模块仅单向依赖 core；SPI（F1.2）、中间件及数据库（F1.3）按后续功能开发。
 
 ## 核心文档与扩展指南
 
