@@ -2,7 +2,7 @@
 
 ## 当前状态
 
-原始仓库只有建设规划、技能、模块 README 与目录占位。当前已完成 F1.1 核心契约及 F1.2 插件 SPI：Java 21 五模块 Maven 构建；`hub-core` 提供领域模型、SUT/算子/评测器接口及门禁规则声明；`hub-pipeline` 实现样本指纹与字段映射；`hub-control-plane` 实现版本元数据规则。Spring 自动配置及业务测试位于对应业务模块，尚无 REST Controller 或数据库迁移，后端 API 仍不可运行。SPI 详情见 [plugin-spi.md](./plugin-spi.md)。
+原始仓库只有建设规划、技能、模块 README 与目录占位。当前已完成 F1.1 核心契约及 F1.2 插件 SPI：Java 21 七模块 Maven 构建；`hub-core` 提供领域模型、SUT/算子/评测器接口及门禁规则声明；`hub-pipeline` 实现样本指纹与字段映射；`hub-control-plane` 实现版本元数据规则。Spring 自动配置及业务测试位于对应业务模块，业务 REST Controller 尚未实现，业务 API 仍待开发；F1.3 已提供中间件接入配置及数据库迁移，等待真实环境验证。SPI 详情见 [plugin-spi.md](./plugin-spi.md)。
 
 前端在已有的 `hub-web` 中实现，遵循 React 19 + TypeScript 方案，围绕“数据 → 版本 → 加工 → SUT → 评测 → 报告/门禁 → 难例回流”提供操作界面。通过独立服务层请求真实控制面，不引入 Java 模块间耦合，不模拟业务服务。
 

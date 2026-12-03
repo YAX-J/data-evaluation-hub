@@ -68,3 +68,94 @@ spring:
         group: ${NACOS_GROUP:DATA_EVALUATION_HUB}
         import-check:
           enabled: true
+
+---
+# 未启用 middleware 时不创建外部中间件连接，保留独立服务及单元测试的启动能力。
+spring:
+  config:
+    activate:
+      on-profile: "!middleware"
+  autoconfigure:
+    exclude:
+      - org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration
+      - org.springframework.boot.autoconfigure.flyway.FlywayAutoConfiguration
+      - org.springframework.boot.autoconfigure.data.redis.RedisAutoConfiguration
+      - org.springframework.boot.autoconfigure.data.redis.RedisReactiveAutoConfiguration
+      - org.springframework.boot.autoconfigure.kafka.KafkaAutoConfiguration
+
+---
+# 使用已有中间件时启用 middleware；地址与凭证由进程环境或 Nacos 注入。
+spring:
+  config:
+    activate:
+      on-profile: middleware
+  datasource:
+    url: ${HUB_CONTROL_DB_URL}
+    username: ${HUB_CONTROL_DB_USERNAME:hub_control}
+    password: ${HUB_CONTROL_DB_PASSWORD}
+    hikari:
+      maximum-pool-size: 5
+      minimum-idle: 0
+      connection-timeout: 5000
+      validation-timeout: 3000
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+    default-schema: public
+    create-schemas: false
+    clean-disabled: true
+    baseline-on-migrate: false
+    validate-on-migrate: true
+    validate-migration-naming: true
+  sql:
+    init:
+      mode: never
+  data:
+    redis:
+      host: ${HUB_REDIS_HOST}
+      port: ${HUB_REDIS_PORT:6379}
+      username: ${HUB_REDIS_USERNAME:}
+      password: ${HUB_REDIS_PASSWORD:}
+      database: 0
+      connect-timeout: 3s
+      timeout: 3s
+      ssl:
+        enabled: ${HUB_REDIS_SSL:false}
+      repositories:
+        enabled: false
+  cache:
+    redis:
+      key-prefix: "hub:control:"
+      use-key-prefix: true
+  kafka:
+    bootstrap-servers: ${HUB_KAFKA_BOOTSTRAP_SERVERS}
+    client-id: ${spring.application.name}
+    admin:
+      auto-create: false
+    consumer:
+      group-id: ${spring.application.name}
+      enable-auto-commit: false
+      auto-offset-reset: earliest
+      properties:
+        allow.auto.create.topics: false
+    producer:
+      acks: all
+      properties:
+        enable.idempotence: true
+    properties:
+      security.protocol: ${HUB_KAFKA_SECURITY_PROTOCOL:PLAINTEXT}
+      sasl.mechanism: ${HUB_KAFKA_SASL_MECHANISM:PLAIN}
+      sasl.jaas.config: ${HUB_KAFKA_SASL_JAAS_CONFIG:}
+hub:
+  object-storage:
+    enabled: true
+    endpoint: ${HUB_S3_ENDPOINT}
+    access-key: ${HUB_S3_ACCESS_KEY}
+    secret-key: ${HUB_S3_SECRET_KEY}
+    bucket: ${HUB_S3_BUCKET:hub-datasets}
+management:
+  endpoint:
+    health:
+      group:
+        readiness:
+          include: readinessState,db,redis,objectStorage,kafka

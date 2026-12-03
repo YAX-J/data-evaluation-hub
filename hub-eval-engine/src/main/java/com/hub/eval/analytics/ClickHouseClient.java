@@ -1,0 +1,85 @@
+package com.hub.eval.analytics;
+
+import java.io.IOException;
+import java.net.URI;
+import java.net.URLEncoder;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.Base64;
+import org.springframework.core.io.ClassPathResource;
+
+/** 当前服务内部使用的 ClickHouse HTTP 客户端，不对外暴露任意 SQL 执行接口。 */
+public final class ClickHouseClient implements AutoCloseable {
+
+    /** 绑定评测数据库的请求地址。 */
+    private final URI endpoint;
+    /** 当前连接的认证头，不进入日志或异常消息。 */
+    private final String authorization;
+    /** 复用连接的 HTTP 客户端，禁止跟随重定向传递凭证。 */
+    private final HttpClient client;
+
+    /**
+     * 初始化连接参数和超时，不在构造入口执行远程写入。
+     *
+     * @param properties 已通过约束校验的分析库配置。
+     */
+    public ClickHouseClient(ClickHouseProperties properties) {
+        endpoint = URI.create(properties.getEndpoint().toASCIIString() + "?database="
+                + URLEncoder.encode(properties.getDatabase(), StandardCharsets.UTF_8) + "&wait_end_of_query=1");
+        authorization = "Basic " + Base64.getEncoder().encodeToString(
+                (properties.getUsername() + ":" + properties.getPassword()).getBytes(StandardCharsets.UTF_8));
+        client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3))
+                .followRedirects(HttpClient.Redirect.NEVER).build();
+    }
+
+    /**
+     * 幂等创建初始明细表；已有表不会被覆盖，数据库须由管理员预先创建。
+     *
+     * @throws IOException 读取随应用发布的建表资源失败时抛出。
+     */
+    public void initializeSchema() throws IOException {
+        var resource = new ClassPathResource("analytics/migration/V1__eval_sample_results.sql");
+        try (var input = resource.getInputStream()) {
+            execute(new String(input.readAllBytes(), StandardCharsets.UTF_8));
+        }
+    }
+
+    /**
+     * 执行由服务代码提供的单条 SQL，不自动重试请求。
+     *
+     * @param sql 受信任的服务内部查询或初始化语句，业务值须另行参数化。
+     * @return ClickHouse 的原始文本结果。
+     * @throws IllegalArgumentException SQL 为空白时抛出。
+     * @throws IllegalStateException 网络失败、请求中断或远程返回非成功状态时抛出。
+     */
+    public String execute(String sql) {
+        if (sql == null || sql.isBlank()) {
+            throw new IllegalArgumentException("ClickHouse SQL is required");
+        }
+        var request = HttpRequest.newBuilder(endpoint).timeout(Duration.ofSeconds(10))
+                .header("Authorization", authorization).header("Content-Type", "text/plain; charset=utf-8")
+                .POST(HttpRequest.BodyPublishers.ofString(sql, StandardCharsets.UTF_8)).build();
+        try {
+            var response = client.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            if (response.statusCode() != 200) {
+                // 服务端错误正文可能含 SQL 和数据片段，不能回显给健康端点或调用方。
+                throw new IllegalStateException("ClickHouse returned HTTP " + response.statusCode());
+            }
+            return response.body();
+        } catch (InterruptedException exception) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("ClickHouse request interrupted", exception);
+        } catch (IOException exception) {
+            throw new IllegalStateException("ClickHouse connection failed", exception);
+        }
+    }
+
+    /** 释放 HTTP 客户端连接，在 Spring 容器关闭或测试结束时调用。 */
+    @Override
+    public void close() {
+        client.close();
+    }
+}

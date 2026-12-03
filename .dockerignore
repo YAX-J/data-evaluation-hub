@@ -7,3 +7,4 @@ hub-web/dist
 **/.env.*.local
 
 **/.env
+/config/*.env.local

@@ -68,6 +68,12 @@ java -jar hub-gateway/target/hub-gateway-0.1.0-SNAPSHOT.jar
 
 也可执行 `docker compose -f docker/docker-compose.yml up --build -d`。完整服务边界、路由、版本支持说明和 Nacos 启动步骤见 [微服务架构方案](./docs/architecture/微服务架构方案.md)。
 
+## 已有中间件与数据库
+
+三个业务服务增加显式 `middleware` profile，可与 `local` / `nacos` 组合。PostgreSQL 使用独立数据库和 Flyway 迁移；Redis、Kafka、MinIO/S3 和 ClickHouse 从本机私有配置或受控配置中心取得实际地址。默认调试模式不要求外部中间件。
+
+复制 `config/middleware.env.example` 为已忽略的 `config/middleware.env.local`，填写实际参数后，在每个业务服务启动窗口运行 `scripts/Use-Middleware.ps1`。管理员初始化、真实 PostgreSQL 集成测试、权限与就绪验证见 [中间件与数据库接入](./docs/architecture/中间件与数据库接入.md)。当前采用连接已有服务的方式；实际连接信息与专用测试库尚待提供。
+
 ## 核心文档与扩展指南
 
 - **综合建设方案**：[docs/数据评测中心综合建设规划方案.md](./docs/%E6%95%B0%E6%8D%AE%E8%AF%84%E6%B5%8B%E4%B8%AD%E5%BF%83%E7%BB%BC%E5%90%88%E5%BB%BA%E8%AE%BE%E8%A7%84%E5%88%92%E6%96%B9%E6%A1%88.md)

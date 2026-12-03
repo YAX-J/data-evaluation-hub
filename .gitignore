@@ -11,3 +11,4 @@ hub-web/.qa/
 .idea/
 *.iml
 /out/
+/config/*.env.local

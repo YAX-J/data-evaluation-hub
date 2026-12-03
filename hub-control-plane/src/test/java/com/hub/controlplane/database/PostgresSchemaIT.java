@@ -1,0 +1,260 @@
+package com.hub.controlplane.database;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+import java.nio.file.Path;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.SQLException;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.UUID;
+import org.flywaydb.core.Flyway;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+
+/** 显式 database-it profile 下使用专用测试数据库验证 PostgreSQL 真实约束，不使用 H2 替代。 */
+class PostgresSchemaIT {
+
+    /** 只在本次测试中创建的随机 Schema，清理时不触碰业务表。 */
+    private static final Map<String, String> SCHEMAS = new LinkedHashMap<>();
+    /** 专门用于集成测试的数据库连接地址。 */
+    private static String jdbcUrl;
+    /** 具有测试 Schema 创建权限的账号。 */
+    private static String username;
+    /** 测试账号密码，不记录到输出。 */
+    private static String password;
+
+    /**
+     * 在专用测试数据库为三个服务建立临时 Schema 并执行各自迁移。
+     *
+     * @throws Exception 连接或迁移失败时由测试框架报告。
+     */
+    @BeforeAll
+    static void migrateSchemas() throws Exception {
+        jdbcUrl = System.getenv("HUB_IT_PG_URL");
+        username = System.getenv("HUB_IT_PG_USERNAME");
+        password = System.getenv("HUB_IT_PG_PASSWORD");
+        assertNotNull(jdbcUrl, "database-it requires HUB_IT_PG_URL pointing to a dedicated test database");
+        assertNotNull(username, "database-it requires HUB_IT_PG_USERNAME");
+        assertNotNull(password, "database-it requires HUB_IT_PG_PASSWORD");
+        Path repository = Path.of(System.getProperty("hub.repo-root", "..")).toAbsolutePath().normalize();
+        for (var entry : Map.of("control", "hub-control-plane", "pipeline", "hub-pipeline", "eval", "hub-eval-engine").entrySet()) {
+            String schema = "it_hub_" + entry.getKey() + "_" + UUID.randomUUID().toString().replace("-", "");
+            try (var connection = DriverManager.getConnection(jdbcUrl, username, password);
+                 var statement = connection.createStatement()) {
+                statement.execute("CREATE SCHEMA \"" + schema + "\"");
+            }
+            SCHEMAS.put(entry.getKey(), schema);
+            var flyway = Flyway.configure().dataSource(jdbcUrl, username, password)
+                    .defaultSchema(schema).schemas(schema).createSchemas(false).cleanDisabled(true)
+                    .locations("filesystem:" + repository.resolve(entry.getValue()).resolve("src/main/resources/db/migration"))
+                    .validateMigrationNaming(true).load();
+            assertEquals(1, flyway.migrate().migrationsExecuted);
+            assertEquals(0, flyway.migrate().migrationsExecuted, "重复启动不应重新执行 V1");
+        }
+    }
+
+    /**
+     * 验证正常发布及发布后的更新和删除保护。
+     *
+     * @throws Exception JDBC 调用失败时由测试框架报告。
+     */
+    @Test
+    void publishesVersionAndRejectsSnapshotMutation() throws Exception {
+        try (var connection = connection("control")) {
+            controlFixtures(connection);
+            publish(connection, "child");
+            rejected(connection, "UPDATE dataset_versions SET storage_uri='s3://changed' WHERE version_id='child'", "23514");
+            rejected(connection, "DELETE FROM dataset_versions WHERE version_id='child'", "23514");
+        }
+    }
+
+    /**
+     * 验证同项目复合外键、共享审批及字段约束，而不把业务权限交给前端。
+     *
+     * @throws Exception JDBC 调用失败时由测试框架报告。
+     */
+    @Test
+    void rejectsCrossProjectVersionsAndUnsafeSharing() throws Exception {
+        try (var connection = connection("control")) {
+            controlFixtures(connection);
+            execute(connection, "INSERT INTO projects(project_id,name) VALUES ('p2','Other')");
+            rejected(connection, "INSERT INTO dataset_versions(version_id,project_id,dataset_id,version) VALUES ('bad','p2','d','1')", "23503");
+            rejected(connection, "UPDATE datasets SET visibility='PUBLIC' WHERE dataset_id='d'", "23514");
+            rejected(connection, "UPDATE dataset_versions SET content_hash='invalid' WHERE version_id='child'", "23514");
+            rejected(connection, "INSERT INTO projects(project_id,name) VALUES ('','blank')", "23514");
+            rejected(connection, "INSERT INTO datasets(dataset_id,project_id,name,modality) VALUES ('null-name','p1',NULL,'TEXT')", "23502");
+            rejected(connection, "UPDATE dataset_versions SET status='PUBLISHED' WHERE version_id='child'", "23514");
+        }
+    }
+
+    /**
+     * 验证血缘自环及发布后的血缘插入、修改和删除均被拒绝。
+     *
+     * @throws Exception JDBC 调用失败时由测试框架报告。
+     */
+    @Test
+    void freezesPublishedLineage() throws Exception {
+        try (var connection = connection("control")) {
+            controlFixtures(connection);
+            execute(connection, "INSERT INTO lineage_edges(edge_id,project_id,parent_version_id,child_version_id,operator_version,run_id) VALUES ('edge','p1','parent','child','op@1','run')");
+            rejected(connection, "INSERT INTO lineage_edges(edge_id,project_id,parent_version_id,child_version_id,operator_version,run_id) VALUES ('self','p1','child','child','op@1','run')", "23514");
+            publish(connection, "child");
+            rejected(connection, "DELETE FROM lineage_edges WHERE edge_id='edge'", "23514");
+            rejected(connection, "UPDATE lineage_edges SET run_id='changed' WHERE edge_id='edge'", "23514");
+            rejected(connection, "INSERT INTO lineage_edges(edge_id,project_id,parent_version_id,child_version_id,operator_version,run_id) VALUES ('later','p1','parent','child','op@2','run2')", "23514");
+        }
+    }
+
+    /**
+     * 验证加工任务可以更新进度，但不能改变输入快照或重复提交相同幂等键。
+     *
+     * @throws Exception JDBC 调用失败时由测试框架报告。
+     */
+    @Test
+    void keepsPipelineSnapshotAndIdempotencyStable() throws Exception {
+        try (var connection = connection("pipeline")) {
+            execute(connection, "INSERT INTO pipeline_definitions(pipeline_id,project_id,name,definition) VALUES ('pipe','p1','Pipeline','{}')");
+            String values = "'p1','pipe','actor','once','" + "a".repeat(64) + "','{}','[\"v1\"]','EVAL'";
+            execute(connection, "INSERT INTO pipeline_runs(run_id,project_id,pipeline_id,requested_by,idempotency_key,request_hash,definition_snapshot,input_version_ids,split) VALUES ('run'," + values + ")");
+            execute(connection, "UPDATE pipeline_runs SET progress=50,status='RUNNING' WHERE run_id='run'");
+            rejected(connection, "UPDATE pipeline_runs SET definition_snapshot='{\"changed\":true}' WHERE run_id='run'", "23514");
+            rejected(connection, "INSERT INTO pipeline_runs(run_id,project_id,pipeline_id,requested_by,idempotency_key,request_hash,definition_snapshot,input_version_ids,split) VALUES ('duplicate'," + values + ")", "23505");
+            rejected(connection, "UPDATE pipeline_runs SET progress=101 WHERE run_id='run'", "23514");
+        }
+    }
+
+    /**
+     * 验证套件拒绝训练分区、空指标和跨项目任务，生成后保持不可变。
+     *
+     * @throws Exception JDBC 调用失败时由测试框架报告。
+     */
+    @Test
+    void keepsEvaluationSuitesImmutableAndProjectScoped() throws Exception {
+        try (var connection = connection("eval")) {
+            evalFixture(connection);
+            rejected(connection, "UPDATE eval_suites SET name='changed' WHERE suite_id='suite'", "23514");
+            rejected(connection, "DELETE FROM eval_suites WHERE suite_id='suite'", "23514");
+            rejected(connection, "INSERT INTO eval_suites(suite_id,project_id,name,dataset_id,dataset_version_id,split,evaluator_snapshot) VALUES ('train','p1','bad','d','v','TRAIN','[{}]')", "23514");
+            rejected(connection, "INSERT INTO eval_suites(suite_id,project_id,name,dataset_id,dataset_version_id,split,evaluator_snapshot) VALUES ('empty','p1','bad','d','v','EVAL','[]')", "23514");
+            rejected(connection, "INSERT INTO eval_tasks(task_id,project_id,suite_id,name,requested_by,idempotency_key,request_hash) VALUES ('cross','p2','suite','bad','actor','once','" + "a".repeat(64) + "')", "23503");
+        }
+    }
+
+    /**
+     * 验证门禁基线必须与策略属于同一套件，审计结果生成后不能篡改。
+     *
+     * @throws Exception JDBC 调用失败时由测试框架报告。
+     */
+    @Test
+    void preservesGateSuiteConsistencyAndAudit() throws Exception {
+        try (var connection = connection("eval")) {
+            evalFixture(connection);
+            execute(connection, "INSERT INTO eval_tasks(task_id,project_id,suite_id,name,requested_by,idempotency_key,request_hash) VALUES ('task','p1','suite','Eval','actor','task-once','" + "a".repeat(64) + "')");
+            execute(connection, "INSERT INTO gate_policies(policy_id,project_id,suite_id,name,baseline_task_id,rules) VALUES ('policy','p1','suite','Gate','task','[{}]')");
+            execute(connection, "INSERT INTO gate_executions(execution_id,project_id,policy_id,task_id,suite_id,requested_by,idempotency_key,request_hash,status,policy_snapshot,reasons,rule_results) VALUES ('gate','p1','policy','task','suite','actor','once','" + "a".repeat(64) + "','PASS','{}','[]','[]')");
+            rejected(connection, "UPDATE gate_executions SET status='FAIL' WHERE execution_id='gate'", "23514");
+            rejected(connection, "UPDATE eval_tasks SET config_snapshot='{\"changed\":true}' WHERE task_id='task'", "23514");
+            execute(connection, "INSERT INTO eval_suites(suite_id,project_id,name,dataset_id,dataset_version_id,split,evaluator_snapshot) VALUES ('other','p1','Other','d','v','EVAL','[{}]')");
+            rejected(connection, "INSERT INTO gate_policies(policy_id,project_id,suite_id,name,baseline_task_id,rules) VALUES ('bad','p1','other','bad','task','[{}]')", "23503");
+        }
+    }
+
+    /**
+     * 创建后续约束测试需要的草稿版本，测试数据全部在事务结束时回滚。
+     *
+     * @param connection 当前测试事务。
+     * @throws SQLException 测试前置数据创建失败时抛出。
+     */
+    private static void controlFixtures(Connection connection) throws SQLException {
+        execute(connection, "INSERT INTO projects(project_id,name) VALUES ('p1','Project')");
+        execute(connection, "INSERT INTO datasets(dataset_id,project_id,name,modality) VALUES ('d','p1','Dataset','TEXT')");
+        execute(connection, "INSERT INTO dataset_versions(version_id,project_id,dataset_id,version) VALUES ('parent','p1','d','1'),('child','p1','d','2')");
+    }
+
+    /**
+     * 使用完整字段发布一个测试版本。
+     *
+     * @param connection 当前测试事务。
+     * @param versionId 测试创建的固定版本标识。
+     * @throws SQLException 发布操作失败时抛出。
+     */
+    private static void publish(Connection connection, String versionId) throws SQLException {
+        try (var statement = connection.prepareStatement("UPDATE dataset_versions SET status='PUBLISHED',content_hash=?,storage_uri='s3://hub/data',published_at=now(),privacy_status='PASSED',leakage_status='PASSED' WHERE version_id=?")) {
+            statement.setString(1, "a".repeat(64));
+            statement.setString(2, versionId);
+            assertEquals(1, statement.executeUpdate());
+        }
+    }
+
+    /**
+     * 创建用于任务和门禁测试的不可变套件。
+     *
+     * @param connection 当前测试事务。
+     * @throws SQLException 测试前置数据创建失败时抛出。
+     */
+    private static void evalFixture(Connection connection) throws SQLException {
+        execute(connection, "INSERT INTO eval_suites(suite_id,project_id,name,dataset_id,dataset_version_id,split,evaluator_snapshot) VALUES ('suite','p1','Suite','d','v','EVAL','[{}]')");
+    }
+
+    /**
+     * 打开仅使用临时 Schema 的事务连接，关闭连接时未提交数据自动回滚。
+     *
+     * @param service 需要验证的服务标识。
+     * @return 已选择临时 Schema 的 JDBC 连接。
+     * @throws SQLException 数据库连接失败时抛出。
+     */
+    private static Connection connection(String service) throws SQLException {
+        var connection = DriverManager.getConnection(jdbcUrl, username, password);
+        connection.setSchema(SCHEMAS.get(service));
+        connection.setAutoCommit(false);
+        return connection;
+    }
+
+    /**
+     * 执行不包含外部输入的固定测试 SQL。
+     *
+     * @param connection 当前测试事务。
+     * @param sql 测试内部的固定 SQL。
+     * @throws SQLException SQL 执行失败时抛出。
+     */
+    private static void execute(Connection connection, String sql) throws SQLException {
+        try (var statement = connection.createStatement()) {
+            statement.execute(sql);
+        }
+    }
+
+    /**
+     * 验证约束错误，并回滚到保存点以继续验证当前事务的其他边界。
+     *
+     * @param connection 当前测试事务。
+     * @param sql 预期被拒绝的固定 SQL。
+     * @param sqlState PostgreSQL 应返回的标准错误码。
+     * @throws SQLException 创建或回滚保存点失败时抛出。
+     */
+    private static void rejected(Connection connection, String sql, String sqlState) throws SQLException {
+        var savepoint = connection.setSavepoint();
+        var error = assertThrows(SQLException.class, () -> execute(connection, sql));
+        assertEquals(sqlState, error.getSQLState());
+        connection.rollback(savepoint);
+    }
+
+    /**
+     * 只删除本次测试创建并登记的随机 Schema，禁止使用业务 Schema 名称。
+     *
+     * @throws SQLException 临时 Schema 清理失败时抛出。
+     */
+    @AfterAll
+    static void dropSchemas() throws SQLException {
+        if (SCHEMAS.isEmpty()) { return; }
+        try (var connection = DriverManager.getConnection(jdbcUrl, username, password);
+             var statement = connection.createStatement()) {
+            for (String schema : SCHEMAS.values()) {
+                assertTrue(schema.matches("it_hub_(control|pipeline|eval)_[a-f0-9]{32}"));
+                statement.execute("DROP SCHEMA \"" + schema + "\" CASCADE");
+            }
+        }
+    }
+}
