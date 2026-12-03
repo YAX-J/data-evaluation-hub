@@ -13,8 +13,12 @@ spring:
   cloud:
     nacos:
       discovery:
+        # DATA_EVALUATION_HUB 命名空间的实际 ID，服务注册与发现统一使用。
+        namespace: 336f08d9-c72f-4f3f-85bb-79a88fd428c8
         enabled: false
       config:
+        # 配置中心与服务注册使用同一命名空间，配置须发布到该命名空间。
+        namespace: 336f08d9-c72f-4f3f-85bb-79a88fd428c8
         enabled: false
         import-check:
           enabled: false
@@ -41,3 +45,26 @@ springdoc:
 spring.cloud.openfeign.client.config.default:
   connectTimeout: 3000
   readTimeout: 10000
+
+---
+# 启用 nacos profile 时加载本段；命名空间统一沿用上方固定 ID。
+spring:
+  config:
+    activate:
+      on-profile: nacos
+    import: "nacos:${spring.application.name}.yaml?group=${NACOS_GROUP:DATA_EVALUATION_HUB}"
+  cloud:
+    discovery:
+      enabled: true
+    nacos:
+      server-addr: ${NACOS_SERVER_ADDR:127.0.0.1:8848}
+      username: ${NACOS_USERNAME:}
+      password: ${NACOS_PASSWORD:}
+      discovery:
+        enabled: true
+        group: ${NACOS_GROUP:DATA_EVALUATION_HUB}
+      config:
+        enabled: true
+        group: ${NACOS_GROUP:DATA_EVALUATION_HUB}
+        import-check:
+          enabled: true

@@ -2,7 +2,7 @@
 
 在仓库根目录执行 `mvn clean verify`，再运行 `docker compose -f docker/docker-compose.yml up --build -d`，启动四个独立应用。仅网关 8080 映射至本机回环地址，业务应用在容器网络内通信。
 
-使用 Nacos 时先运行 `docker compose -f docker/docker-compose.yml --profile discovery up -d nacos`。在 `http://127.0.0.1:8849` 初始化管理员，并在 public 命名空间的 `DATA_EVALUATION_HUB` 分组发布 `nacos/` 下四份配置，之后执行：
+使用 Nacos 时先运行 `docker compose -f docker/docker-compose.yml --profile discovery up -d nacos`。在 `http://127.0.0.1:8849` 初始化管理员，创建或选择 `DATA_EVALUATION_HUB` 命名空间（ID：`336f08d9-c72f-4f3f-85bb-79a88fd428c8`），并在其中的 `DATA_EVALUATION_HUB` 分组发布 `nacos/` 下四份配置，之后执行：
 
 ```powershell
 docker compose -f docker/docker-compose.yml -f docker/docker-compose.nacos.yml --profile discovery up --build -d

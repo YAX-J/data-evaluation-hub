@@ -6,7 +6,6 @@ services:
       SPRING_PROFILES_ACTIVE: nacos
       NACOS_SERVER_ADDR: nacos:8848
       NACOS_GROUP: DATA_EVALUATION_HUB
-      NACOS_NAMESPACE: ${NACOS_NAMESPACE:-}
       NACOS_USERNAME: ${NACOS_USERNAME:-}
       NACOS_PASSWORD: ${NACOS_PASSWORD:-}
     depends_on: &nacos-dependency
