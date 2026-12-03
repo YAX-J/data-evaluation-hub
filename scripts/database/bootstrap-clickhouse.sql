@@ -3,3 +3,5 @@
 CREATE DATABASE IF NOT EXISTS hub_eval;
 CREATE USER IF NOT EXISTS hub_eval IDENTIFIED WITH sha256_password BY {hub_eval_password:String};
 GRANT SELECT, INSERT, CREATE TABLE ON hub_eval.* TO hub_eval;
+-- ClickHouse 启用表引擎权限校验时，建表需要显式授予对应引擎权限。
+GRANT TABLE ENGINE ON ReplacingMergeTree TO hub_eval;
