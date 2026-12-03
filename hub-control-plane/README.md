@@ -4,8 +4,9 @@
 
 ## 包职责规划
 
-- `com.hub.controlplane.api`：OpenAPI 3 REST 控制器、请求/响应校验与全局异常处理
-- `com.hub.controlplane.project`：多租户 `Project / Workspace` 管理、配额控制与 RBAC 权限校验
+- `controller/auth`、`controller/project`、`controller/common`：真实会话、项目 HTTP 入口及安全错误响应
+- `service/auth`、`service/project` 与 `service/impl`：项目治理、配额、认证及服务层 RBAC
+- `mapper/auth`、`mapper/project`：只访问本服务拥有的账号、项目、预占及审计表
 - `com.hub.controlplane.dataset`：数据集注册、不可变版本快照（Commit/Branch/Tag）、防泄漏检测与血缘 DAG 服务
 - `com.hub.controlplane.orchestration`：DAG 加工流水线与评测任务的异步调度编排（Temporal Java SDK / 状态机）
 - `com.hub.controlplane.registry`：算子、评测指标与 SUT 适配器插件注册中心
@@ -14,6 +15,18 @@
 
 ## 已实现的版本元数据规则
 
+F2.1 接口、角色矩阵、归档及配额语义见 [控制面契约](../docs/api/README.md)。治理服务在 `middleware` profile 启用，默认 local 仅提供探活与契约，业务 API 返回 503，不生成可用默认账号。
+
+首次启动前，从部署环境或私有配置提供 `HUB_BOOTSTRAP_ENABLED=true` 及 `HUB_BOOTSTRAP_USERNAME / NAME / EMAIL / PASSWORD`。用户名使用 3–100 位字母、数字或 `_.@-`；密码至少 12 字符且 UTF-8 不超过 72 字节。空库只初始化一次，已有账号时不会覆盖密码或权限；初始化后关闭该开关并移除密码环境变量。管理员可在空间设置中创建普通账号，再按邮箱绑定到项目。
+
+会话只在控制面 PostgreSQL 持久化，默认 30 分钟未活动失效。生产默认 Secure/HttpOnly/SameSite=Lax；本机 HTTP 调试显式设置 `HUB_SECURE_COOKIES=false`。GET auth/me 包括 401 均初始化 CSRF，登录、退出后轮换 CSRF 和会话。登录限流持久化到数据库，每个登录标识每分钟 20 次、容器观测来源每分钟 60 次，不信任外部转发头。
+
+实现依据：[Spring Security 6.5 CSRF](https://docs.spring.io/spring-security/reference/6.5/servlet/exploits/csrf.html)、[Spring Session JDBC](https://docs.spring.io/spring-session/reference/configuration/jdbc.html)。CSRF 预期值保存在服务器会话中，前端 Cookie 仅发布可读取值，登录及退出后重新生成。
+
+控制面、加工和评测服务需配置至少 32 位 `HUB_INTERNAL_SERVICE_TOKEN`，仅用于服务间受保护调用。浏览器不得持有该值；网关删除外部伪造的同名头。V1 已部署迁移保持不变，V2 由 Flyway 在控制面启动时执行。
+
+默认根目录 `mvn test` 验证单元测试及本地 HTTP 协议。已有服务占用默认 JAR 或日志时，使用 `mvn -Pisolated-build clean verify`，产物写入根目录 `target/isolated-build/<模块名>`。显式提供专用 `HUB_IT_PG_URL / USERNAME / PASSWORD` 后，`mvn '-Pisolated-build,database-it' clean verify` 额外验证真实 PostgreSQL、会话、HTTP 权限和并发预占；测试只操作自行创建的随机 Schema。
+
 `com.hub.controlplane.dataset.DatasetVersionService` 承接从 core 模型迁出的业务校验，使用 `@Service` / `@Validated`，由本模块的 `HubControlPlaneAutoConfiguration` 注册。
 
 - `validateVersion(DatasetVersion)`：父版本不得重复或引用自身；存储 URI 须为绝对地址，禁止用户信息、查询参数和片段。
@@ -21,7 +34,7 @@
 
 这些方法只检查传入元数据，不读写数据存储，也不代表已完成发布和授权校验。`DatasetVersion`、`LineageEdge` 的构造及 JSON 恢复只执行字段约束；使用或发布前须显式调用本服务。后续资源服务还需执行 projectId/RBAC、父版本存在与归属、完整血缘图无环、Schema 及实际分片校验。
 
-根目录 `mvn clean test` 运行元数据规则单元测试和 Spring 服务自动注册、方法参数校验测试。当前尚无业务 HTTP API、会话或数据库持久化实现。
+根目录 `mvn clean test` 运行元数据规则、治理权限及会话协议测试；F2.1 已有真实 HTTP API、JDBC 会话和项目持久化，元数据规则服务仍只负责其声明的业务检查。
 
 ## 独立微服务运行
 

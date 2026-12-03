@@ -38,6 +38,8 @@ logging:
 hub:
   clients:
     enabled: true
+  authorization:
+    internal-token: ${HUB_INTERNAL_SERVICE_TOKEN:}
 springdoc:
   swagger-ui:
     enabled: false

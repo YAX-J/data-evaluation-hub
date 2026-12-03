@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { arenaSchema, createEvalSchema, gateRuleSchema, page, projectSchema } from './contracts';
+import {
+  arenaSchema,
+  createEvalSchema,
+  gateRuleSchema,
+  page,
+  projectSchema,
+  projectRoleSchema,
+  quotaWriteSchema,
+} from './contracts';
 
 describe('domain contract boundaries', () => {
   it('requires explicit project permissions rather than inferring privileges from role text', () => {
@@ -8,8 +16,28 @@ describe('domain contract boundaries', () => {
         id: 'p',
         name: 'p',
         description: '',
-        role: 'ADMIN',
+        role: 'PROJECT_ADMIN',
         createdAt: new Date().toISOString(),
+      }).success,
+    ).toBe(false);
+  });
+  it('accepts the four governed roles and rejects legacy role names', () => {
+    for (const role of ['PROJECT_ADMIN', 'DEVELOPER', 'EVALUATOR', 'VIEWER'])
+      expect(projectRoleSchema.safeParse(role).success).toBe(true);
+    for (const role of ['ADMIN', 'EDITOR', 'OWNER', ''])
+      expect(projectRoleSchema.safeParse(role).success).toBe(false);
+  });
+  it('keeps quota writes nonnegative and within the JSON safe integer range', () => {
+    expect(quotaWriteSchema.safeParse({ storageLimitBytes: 0, monthlyTokenLimit: 0 }).success).toBe(
+      true,
+    );
+    expect(
+      quotaWriteSchema.safeParse({ storageLimitBytes: -1, monthlyTokenLimit: 0 }).success,
+    ).toBe(false);
+    expect(
+      quotaWriteSchema.safeParse({
+        storageLimitBytes: 0,
+        monthlyTokenLimit: Number.MAX_SAFE_INTEGER + 1,
       }).success,
     ).toBe(false);
   });

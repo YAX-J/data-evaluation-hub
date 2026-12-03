@@ -1,0 +1,134 @@
+package com.hub.controlplane.service.impl.project;
+
+import com.hub.controlplane.mapper.project.*;
+import com.hub.controlplane.service.auth.AccountService;
+import com.hub.controlplane.service.project.*;
+import com.hub.core.bo.project.QuotaReservation;
+import com.hub.core.dto.project.*;
+import com.hub.core.enums.*;
+import com.hub.core.exception.HubException;
+import com.hub.core.vo.project.*;
+import java.time.*;
+import java.util.*;
+import lombok.RequiredArgsConstructor;
+import org.springframework.context.annotation.Profile;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.validation.annotation.Validated;
+
+/** 通过项目行锁串行化预占、结算和上限修改，防止并发超发。 */
+@Service
+@Profile("middleware")
+@Validated
+@RequiredArgsConstructor
+public class QuotaServiceImpl implements QuotaService {
+    /** 项目授权入口。 */
+    private final ProjectAccessService access;
+    /** 当前主体。 */
+    private final AccountService accounts;
+    /** 配额账本访问。 */
+    private final QuotaMapper quotas;
+    /** 项目及同事务审计。 */
+    private final ProjectMapper projects;
+    /** 可测试的 UTC 时钟。 */
+    private final Clock clock;
+
+    /** {@inheritDoc} */
+    @Override
+    @Transactional(readOnly=true)
+    public QuotaVO get(String projectId) {
+        access.require(projectId,Permission.PROJECT_READ);
+        return quotas.usage(projectId,month());
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    @Transactional
+    public QuotaVO update(String projectId,QuotaWriteRequest request) {
+        access.require(projectId,Permission.PROJECT_MANAGE,true);
+        var usage=quotas.usage(projectId,month());
+        ensure(usage.getStorageUsedBytes(),usage.getStorageReservedBytes(),0,request.getStorageLimitBytes());
+        ensure(usage.getMonthlyTokensUsed(),usage.getMonthlyTokensReserved(),0,request.getMonthlyTokenLimit());
+        quotas.limits(projectId,request.getStorageLimitBytes(),request.getMonthlyTokenLimit());
+        projects.audit(projectId,accounts.current().getId(),"QUOTA_UPDATED",projectId);
+        return quotas.usage(projectId,month());
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    @Transactional
+    public QuotaReservationVO reserve(String projectId,QuotaReservationRequest request) {
+        if (!Set.of(Permission.DATASET_WRITE,Permission.PIPELINE_WRITE,Permission.EVAL_WRITE,Permission.GATE_WRITE)
+                .contains(request.getPermission())) throw new HubException(ErrorCode.INVALID_ARGUMENT,"该权限不能用于任务预算预占");
+        access.require(projectId,request.getPermission(),true);
+        var subject=accounts.current().getId();
+        var prior=quotas.findByKey(projectId,subject,request.getRequestKey());
+        if (prior.isPresent()) {
+            var value=prior.get();
+            if (value.getStorageBytes()!=request.getStorageBytes() || value.getTokens()!=request.getTokens()
+                    || value.getPermission()!=request.getPermission()) throw new HubException(ErrorCode.CONFLICT,"同一请求键的预占内容不一致");
+            return view(value);
+        }
+        var usage=quotas.usage(projectId,month());
+        ensure(usage.getStorageUsedBytes(),usage.getStorageReservedBytes(),request.getStorageBytes(),usage.getStorageLimitBytes());
+        ensure(usage.getMonthlyTokensUsed(),usage.getMonthlyTokensReserved(),request.getTokens(),usage.getMonthlyTokenLimit());
+        var value=new QuotaReservation(UUID.randomUUID().toString(),projectId,subject,request.getRequestKey(),
+                request.getStorageBytes(),request.getTokens(),month(),request.getPermission(),false,null,null);
+        quotas.insert(value);
+        projects.audit(projectId,subject,"QUOTA_RESERVED",value.getId());
+        return view(value);
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    @Transactional
+    public QuotaReservationVO settle(String projectId,String reservationId,QuotaSettlementRequest request) {
+        access.require(projectId,Permission.PROJECT_READ,true);
+        var value=quotas.find(projectId,reservationId).orElseThrow(() -> new HubException(ErrorCode.NOT_FOUND,"预占记录不存在"));
+        var subject=accounts.current().getId();
+        if (!value.getSubjectId().equals(subject)) throw new HubException(ErrorCode.FORBIDDEN,"不能结算其他主体的预占");
+        if (value.isSettled()) {
+            if (!Objects.equals(value.getActualStorageBytes(),request.getStorageBytes())
+                    || !Objects.equals(value.getActualTokens(),request.getTokens())) throw new HubException(ErrorCode.CONFLICT,"重复结算的用量不一致");
+            return view(value);
+        }
+        if (request.getStorageBytes()>value.getStorageBytes() || request.getTokens()>value.getTokens()) {
+            throw new HubException(ErrorCode.QUOTA_EXCEEDED,"实际用量不能突破预占上界");
+        }
+        quotas.settle(value,request.getStorageBytes(),request.getTokens(),month());
+        projects.audit(projectId,subject,"QUOTA_SETTLED",reservationId);
+        value.setSettled(true);
+        return view(value);
+    }
+
+    /**
+     * 使用减法进行容量判断，避免接近 Long 上界时加法溢出导致放行。
+     * @param used 已用容量。
+     * @param reserved 未结算预占。
+     * @param requested 新申请容量。
+     * @param limit 上限。
+     */
+    private void ensure(long used,long reserved,long requested,long limit) {
+        if (used>limit || reserved>limit-used || requested>limit-used-reserved) {
+            throw new HubException(ErrorCode.QUOTA_EXCEEDED,"项目配额不足");
+        }
+    }
+
+    /**
+     * 读取统一 UTC 月份，避免不同服务本地时区造成重复预算。
+     * @return yyyy-MM 月份。
+     */
+    private String month() {
+        return YearMonth.now(clock.withZone(ZoneOffset.UTC)).toString();
+    }
+
+    /**
+     * 转换预占响应，不泄露其他主体信息。
+     * @param value 已授权预占。
+     * @return 预占视图。
+     */
+    private QuotaReservationVO view(QuotaReservation value) {
+        return new QuotaReservationVO(value.getId(),value.getRequestKey(),value.getStorageBytes(),
+                value.getTokens(),value.getMonth(),value.isSettled());
+    }
+}

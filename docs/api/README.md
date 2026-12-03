@@ -2,13 +2,36 @@
 
 ## 当前状态
 
-原始仓库只有建设规划、技能、模块 README 与目录占位。当前已完成 F1.1 核心契约及 F1.2 插件 SPI：Java 21 七模块 Maven 构建；`hub-core` 提供领域模型、SUT/算子/评测器接口及门禁规则声明；`hub-pipeline` 实现样本指纹与字段映射；`hub-control-plane` 实现版本元数据规则。Spring 自动配置及业务测试位于对应业务模块，业务 REST Controller 尚未实现，业务 API 仍待开发；F1.3 已提供中间件接入配置及数据库迁移，等待真实环境验证。SPI 详情见 [plugin-spi.md](./plugin-spi.md)。
+当前已有 F1.1 核心契约、F1.2 插件 SPI 和 F1.3 中间件迁移基线。F2.1 增加真实本地账号、JDBC 持久化会话、项目及成员管理、四角色 RBAC、配额账本和只追加审计。数据集、加工、评测等业务 API 仍按后续功能实现。SPI 详情见 [plugin-spi.md](./plugin-spi.md)。
 
 前端在已有的 `hub-web` 中实现，遵循 React 19 + TypeScript 方案，围绕“数据 → 版本 → 加工 → SUT → 评测 → 报告/门禁 → 难例回流”提供操作界面。通过独立服务层请求真实控制面，不引入 Java 模块间耦合，不模拟业务服务。
 
-[`openapi.json`](./openapi.json) 为 **前端先行的 0.1.0 目标契约**，由 `hub-web/scripts/export-openapi.ts` 与运行时模型导出，不代表这些接口已实现。后端落地后应以 SpringDoc 逐项对照收敛，模型、请求层与 OpenAPI 同步变更。
+[`openapi.json`](./openapi.json) 由 `hub-web/scripts/export-openapi.ts` 与运行时模型导出。auth、users、项目、成员、quota、audit-events 和 health 已有后端实现，其余仍为目标契约。SpringDoc、模型、请求层与 OpenAPI 随功能同步收敛。
 
-后端 DTO、VO、BO 统一在 `hub-core` 的 `dto`、`vo`、`bo` 包中定义，可按业务能力细分子包。控制面、流水线、评测引擎和 SDK 均已依赖 core；接口校验入口、对象转换与业务实现留在对应业务模块。当前尚未实现 HTTP 接口，对应 DTO、VO、BO 类按接口开发逐项补充。
+后端 DTO、VO、BO 统一在 `hub-core` 的 `dto`、`vo`、`bo` 包中定义。接口校验入口、对象转换、权限判断和业务实现留在对应服务；加工和评测服务通过受保护的控制面内部接口验证原始会话及项目权限，不共享控制面数据库。
+
+## F2.1 已实现接口与边界
+
+| 接口 | 说明 |
+| --- | --- |
+| `GET /auth/me`、`POST /auth/login`、`POST /auth/logout` | 真实账号认证、会话与 CSRF 初始化和轮换 |
+| `POST /users` | 仅组织账号管理员创建普通账号，不授予组织管理权或项目访问权 |
+| `GET/POST /projects`、`GET/PUT/DELETE /projects/{projectId}` | 授权项目列表、创建、读取、更新及归档 |
+| `GET/POST /projects/{projectId}/members` | 已有真实账号的成员列表及添加 |
+| `PUT/DELETE /projects/{projectId}/members/{subjectId}` | 调整角色及移除，保护最后有效管理员 |
+| `GET/PUT /projects/{projectId}/quota` | 配额、用量和上限配置 |
+| `GET /projects/{projectId}/audit-events` | 项目管理员读取不可改写审计，归档后仍保留 |
+| `GET /health` | 已认证用户读取真实服务探活，未配置客户端返回 UNKNOWN |
+
+角色统一为 `PROJECT_ADMIN / DEVELOPER / EVALUATOR / VIEWER`。管理员拥有项目管理及全部项目权限；开发者拥有数据、加工、SUT 和评测写权限；评测员拥有评测写权限和人工评审权限；只读成员只能读取。组织级 `PROJECT_CREATE / USER_MANAGE` 不从项目角色推导，组织管理员也必须通过成员关系才能访问项目。
+
+V2 将旧 `ADMIN` 迁移为 `PROJECT_ADMIN`、`EDITOR` 迁移为 `DEVELOPER`，保留 `VIEWER`。项目删除为归档，存在未结算预占时返回 409；成员有未结算预占时也不能移除。添加成员仅绑定已有账号，不发送邮件或伪造邀请成功。
+
+控制面 `POST /internal/v1/authorize` 与项目配额预占、结算接口不经网关暴露，也不进入公开 SpringDoc。调用必须同时提供受控 `X-Hub-Service-Token`、原始用户会话，写操作还须提供原会话 CSRF。加工及评测服务对直连入口独立验证，控制面不可用时失败关闭，不信任外部用户或角色头。
+
+任务所属服务应在真实提交前调用 `ControlPlaneClient.reserveQuota`；超限 429 时禁止提交。申请按项目、主体、请求键幂等，同键不同预算或权限返回 409。完成、失败或取消后调用 `settleQuota`，实际用量不得突破预占上界，相同结算可重放，不同结算返回 409。未使用预算随结算释放。F2.1 不提供模拟加工或评测成功接口，实际任务提交接入由 F2.3/F4/F5 完成。
+
+存储账本累计经接口结算的新增字节，不扫描历史对象；月度 Token 按实际结算时的 UTC 自然月入账，跨月未结算预占继续占用容量。长任务应按执行批次及时结算。零上限表示禁止新增消耗，上限不能调低到已用与预占之和以下。
 
 ## 全局约定
 

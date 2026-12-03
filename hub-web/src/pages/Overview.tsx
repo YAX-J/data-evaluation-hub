@@ -1,4 +1,4 @@
-import { Button, Progress, Table } from 'antd';
+import { Alert, Button, Progress, Table } from 'antd';
 import { Link } from 'react-router-dom';
 import { Database, FlaskConical, Layers3, RefreshCw, ShieldCheck, Workflow } from 'lucide-react';
 import { useMemo } from 'react';
@@ -7,11 +7,13 @@ import { useProjectQuery, useWorkspace } from '../context';
 import { api } from '../services/api';
 import { Chart, EmptyState, PageHeader, QueryState, StatusTag } from '../components/common';
 import { formatDate, formatNumber } from '../lib/pipeline';
+import { ApiError } from '../services/http';
 
 export default function Overview() {
   const { project } = useWorkspace();
   const query = useProjectQuery(['overview'], api.overview, { poll: true });
   const data = query.data;
+  const overviewUnavailable = query.error instanceof ApiError && query.error.status === 404;
   const option = useMemo<EChartsOption>(
     () => ({
       color: ['#244bc5', '#d78962'],
@@ -145,96 +147,113 @@ export default function Overview() {
           </div>
         ))}
       </div>
-      <QueryState query={query}>
-        {(overview) => (
-          <>
-            <div className="overview-columns">
+      {overviewUnavailable && (
+        <Alert
+          showIcon
+          type="info"
+          message="项目统计暂未开放"
+          description="当前可以管理项目、成员权限和资源配额。评测统计将在相关能力开放后提供。"
+          action={<Link to="/settings">前往空间设置</Link>}
+        />
+      )}
+      {!overviewUnavailable && (
+        <QueryState query={query}>
+          {(overview) => (
+            <>
+              <div className="overview-columns">
+                <section className="panel">
+                  <div className="section-heading">
+                    <h2>评测执行趋势</h2>
+                    <span className="muted">任务完成与失败数量</span>
+                  </div>
+                  {overview.trend.length ? (
+                    <Chart option={option} label="评测完成与失败任务趋势" height={260} />
+                  ) : (
+                    <EmptyState
+                      title="暂无评测趋势"
+                      description="完成评测后，执行记录将汇总于此。"
+                    />
+                  )}
+                </section>
+                <section className="panel activity-panel">
+                  <div className="section-heading">
+                    <h2>最近动态</h2>
+                    <span className="subtle-label">项目活动</span>
+                  </div>
+                  {overview.activities.length ? (
+                    <ul className="activity-list">
+                      {overview.activities.map((item) => (
+                        <li key={item.id}>
+                          <span className="activity-dot" />
+                          <div>
+                            <p>{item.title}</p>
+                            <div>
+                              <StatusTag status={item.status} />
+                              <time>{formatDate(item.createdAt)}</time>
+                            </div>
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <EmptyState
+                      title="暂无项目动态"
+                      description="数据与任务操作会在这里留下记录。"
+                    />
+                  )}
+                </section>
+              </div>
               <section className="panel">
                 <div className="section-heading">
-                  <h2>评测执行趋势</h2>
-                  <span className="muted">任务完成与失败数量</span>
+                  <div>
+                    <h2>最近评测任务</h2>
+                    <p>追踪执行进度与评测结果</p>
+                  </div>
+                  <Link to="/evaluations" className="text-link">
+                    查看全部
+                  </Link>
                 </div>
-                {overview.trend.length ? (
-                  <Chart option={option} label="评测完成与失败任务趋势" height={260} />
-                ) : (
-                  <EmptyState title="暂无评测趋势" description="完成评测后，执行记录将汇总于此。" />
-                )}
-              </section>
-              <section className="panel activity-panel">
-                <div className="section-heading">
-                  <h2>最近动态</h2>
-                  <span className="subtle-label">项目活动</span>
-                </div>
-                {overview.activities.length ? (
-                  <ul className="activity-list">
-                    {overview.activities.map((item) => (
-                      <li key={item.id}>
-                        <span className="activity-dot" />
-                        <div>
-                          <p>{item.title}</p>
-                          <div>
-                            <StatusTag status={item.status} />
-                            <time>{formatDate(item.createdAt)}</time>
-                          </div>
-                        </div>
-                      </li>
-                    ))}
-                  </ul>
-                ) : (
-                  <EmptyState title="暂无项目动态" description="数据与任务操作会在这里留下记录。" />
-                )}
-              </section>
-            </div>
-            <section className="panel">
-              <div className="section-heading">
-                <div>
-                  <h2>最近评测任务</h2>
-                  <p>追踪执行进度与评测结果</p>
-                </div>
-                <Link to="/evaluations" className="text-link">
-                  查看全部
-                </Link>
-              </div>
-              <Table
-                rowKey="id"
-                dataSource={overview.recentTasks}
-                pagination={false}
-                scroll={{ x: 680 }}
-                locale={{
-                  emptyText: (
-                    <EmptyState
-                      title="还没有评测任务"
-                      action={<Link to="/evaluations">发起首次评测</Link>}
-                    />
-                  ),
-                }}
-                columns={[
-                  {
-                    title: '任务名称',
-                    dataIndex: 'name',
-                    render: (name, row) => (
-                      <Link to={`/evaluations/${encodeURIComponent(row.id)}`}>{name}</Link>
+                <Table
+                  rowKey="id"
+                  dataSource={overview.recentTasks}
+                  pagination={false}
+                  scroll={{ x: 680 }}
+                  locale={{
+                    emptyText: (
+                      <EmptyState
+                        title="还没有评测任务"
+                        action={<Link to="/evaluations">发起首次评测</Link>}
+                      />
                     ),
-                  },
-                  {
-                    title: '状态',
-                    dataIndex: 'status',
-                    render: (status) => <StatusTag status={status} />,
-                  },
-                  {
-                    title: '进度',
-                    dataIndex: 'progress',
-                    render: (value) => (
-                      <Progress percent={value} size="small" style={{ width: 130 }} />
-                    ),
-                  },
-                  { title: '创建时间', dataIndex: 'createdAt', render: formatDate },
-                ]}
-              />
-            </section>
-          </>
-        )}
-      </QueryState>
+                  }}
+                  columns={[
+                    {
+                      title: '任务名称',
+                      dataIndex: 'name',
+                      render: (name, row) => (
+                        <Link to={`/evaluations/${encodeURIComponent(row.id)}`}>{name}</Link>
+                      ),
+                    },
+                    {
+                      title: '状态',
+                      dataIndex: 'status',
+                      render: (status) => <StatusTag status={status} />,
+                    },
+                    {
+                      title: '进度',
+                      dataIndex: 'progress',
+                      render: (value) => (
+                        <Progress percent={value} size="small" style={{ width: 130 }} />
+                      ),
+                    },
+                    { title: '创建时间', dataIndex: 'createdAt', render: formatDate },
+                  ]}
+                />
+              </section>
+            </>
+          )}
+        </QueryState>
+      )}
     </>
   );
 }

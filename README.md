@@ -38,7 +38,7 @@ npm run dev
 
 访问 `http://127.0.0.1:5173`。前端命令与依赖统一维护在 `hub-web/package.json`，仓库根目录不提供 npm 命令入口。在 `hub-web` 中运行 `npm run check` 可完成类型检查、接口契约检查、测试与生产构建。
 
-后端已完成 F1.1 统一数据契约与不可变领域模型，以及 F1.2 插件化 SPI 抽象体系，提供 Java 21 七模块 Maven 构建和四个独立 Spring Cloud 应用；业务 API 尚未实现，前端统一通过网关访问，当前尚不能完成登录与业务联调。详细连接配置见 [hub-web/README.md](./hub-web/README.md)。
+后端提供 Java 21 七模块 Maven 构建和四个独立 Spring Cloud 应用。F2.1 已实现真实本地账号、持久化会话、项目与成员、四角色 RBAC、配额和审计，可通过网关联调登录与空间设置；数据集、加工及评测业务 API 仍待后续功能落地。首次管理员和安全配置见 [控制面说明](./hub-control-plane/README.md)，前端连接见 [hub-web/README.md](./hub-web/README.md)。
 
 ## 后端构建与首个功能
 
@@ -48,6 +48,8 @@ npm run dev
 mvn clean test
 mvn dependency:tree -Dverbose
 ```
+
+本机已有服务运行、默认 JAR 或日志被占用时，使用 `mvn -Pisolated-build clean verify` 在独立目录构建；真实数据库测试另加 `database-it` profile 并显式提供专用测试库。
 
 后端统一采用 **Spring Boot 注解开发**，模型使用 Lombok `@Data`。`hub-core` 集中定义领域模型、DTO、VO、BO、数据契约和接口规范，模型仅检查字段约束并维护集合不可变性；业务服务、内部客户端与 SDK 直接依赖 core 复用。`hub-pipeline` 的 `DataSampleService`、`DataContractService` 实现样本指纹和字段映射；`hub-control-plane` 的 `DatasetVersionService` 校验版本血缘与存储地址。业务服务使用 `@Service` / `@Validated`，自动配置位于各业务模块。
 

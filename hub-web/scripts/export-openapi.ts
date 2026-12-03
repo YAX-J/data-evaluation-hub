@@ -5,7 +5,7 @@ import { schemas } from '../src/services/contracts';
 
 // 前端先行契约；不代表仓库内已存在后端实现。
 type Operation = {
-  method: 'get' | 'post' | 'put';
+  method: 'get' | 'post' | 'put' | 'delete';
   path: string;
   summary: string;
   response?: string;
@@ -18,6 +18,65 @@ type Operation = {
   multipart?: boolean;
 };
 const operations: Operation[] = [
+  {
+    method: 'post',
+    path: '/users',
+    summary: '组织管理员创建真实账号',
+    response: 'Session',
+    body: 'CreateUser',
+    permission: 'USER_MANAGE',
+  },
+  { method: 'get', path: '/projects/{projectId}', summary: '读取已授权项目', response: 'Project' },
+  {
+    method: 'put',
+    path: '/projects/{projectId}',
+    summary: '更新项目资料',
+    response: 'Project',
+    body: 'CreateProject',
+    permission: 'PROJECT_MANAGE',
+  },
+  {
+    method: 'delete',
+    path: '/projects/{projectId}',
+    summary: '归档项目并保留历史资产和审计',
+    permission: 'PROJECT_MANAGE',
+  },
+  {
+    method: 'put',
+    path: '/projects/{projectId}/members/{subjectId}',
+    summary: '修改成员角色并保护最后管理员',
+    response: 'Member',
+    body: 'MemberRoleWrite',
+    permission: 'PROJECT_MANAGE',
+  },
+  {
+    method: 'delete',
+    path: '/projects/{projectId}/members/{subjectId}',
+    summary: '移除成员并保护最后管理员',
+    permission: 'PROJECT_MANAGE',
+  },
+  {
+    method: 'get',
+    path: '/projects/{projectId}/quota',
+    summary: '读取真实项目配额和用量',
+    response: 'Quota',
+  },
+  {
+    method: 'put',
+    path: '/projects/{projectId}/quota',
+    summary: '配置项目配额上限',
+    response: 'Quota',
+    body: 'QuotaWrite',
+    permission: 'PROJECT_MANAGE',
+  },
+  {
+    method: 'get',
+    path: '/projects/{projectId}/audit-events',
+    summary: '管理员读取只追加项目审计',
+    response: 'AuditEvent',
+    paged: true,
+    permission: 'PROJECT_MANAGE',
+  },
   { method: 'get', path: '/auth/me', summary: '读取当前会话及组织权限', response: 'Session' },
   {
     method: 'post',
@@ -353,7 +412,7 @@ const extras = {
     pipelineUrl: z.url().optional(),
   }),
   ArenaNext: schemas.ArenaPair.nullable(),
-  InviteMember: z.object({ email: z.email(), role: z.enum(['ADMIN', 'EDITOR', 'VIEWER']) }),
+  InviteMember: schemas.MemberWrite,
   ImportDataset: z.object({ version: z.string().min(1), split: z.enum(['TRAIN', 'EVAL', 'GOLD']) }),
 };
 const components: Record<string, unknown> = {};
@@ -493,7 +552,7 @@ const spec = {
     title: '数据·评测中心控制面契约（前端先行）',
     version: '0.1.0',
     description:
-      '供后端实现与联调的目标契约。当前仓库尚无后端实现。所有项目资源读写必须在服务层验证项目归属与 RBAC。无数据返回空列表，未知统计返回显式 null；不得返回演示数据。',
+      'F2.1 账号、项目、成员、配额及审计接口已实现，其余为待实现目标契约。所有项目资源读写必须在服务层验证项目归属与 RBAC。无数据返回空列表，未知统计返回显式 null。',
   },
   servers: [{ url: '/api/v1' }],
   paths,

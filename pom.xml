@@ -100,7 +100,7 @@
               <exclude><groupId>org.projectlombok</groupId><artifactId>lombok</artifactId></exclude>
             </excludes>
           </configuration>
-          <executions><execution><goals><goal>repackage</goal></goals></execution></executions>
+          <executions><execution><goals><goal>repackage</goal><goal>build-info</goal></goals></execution></executions>
         </plugin>
       </plugins>
     </pluginManagement>
@@ -127,11 +127,22 @@
     </plugins>
   </build>
   <profiles>
+    <!-- 本机服务运行时使用独立输出目录，clean 和重打包不触碰其 JAR、日志或数据。 -->
+    <profile>
+      <id>isolated-build</id>
+      <build>
+        <directory>${maven.multiModuleProjectDirectory}/target/isolated-build/${project.artifactId}</directory>
+      </build>
+    </profile>
     <profile>
       <id>database-it</id>
       <build><plugins><plugin>
         <groupId>org.apache.maven.plugins</groupId><artifactId>maven-failsafe-plugin</artifactId><version>3.2.5</version>
-        <configuration><systemPropertyVariables><hub.repo-root>${maven.multiModuleProjectDirectory}</hub.repo-root></systemPropertyVariables></configuration>
+        <configuration>
+          <!-- 独立 Boot 可执行 JAR 的类位于 BOOT-INF，集成测试直接使用原始 classes 目录。 -->
+          <classesDirectory>${project.build.outputDirectory}</classesDirectory>
+          <systemPropertyVariables><hub.repo-root>${maven.multiModuleProjectDirectory}</hub.repo-root></systemPropertyVariables>
+        </configuration>
         <executions><execution><goals><goal>integration-test</goal><goal>verify</goal></goals></execution></executions>
       </plugin></plugins></build>
     </profile>

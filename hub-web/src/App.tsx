@@ -54,6 +54,7 @@ import {
 import { WorkspaceProvider, errorMessage, useWorkspace } from './context';
 import { API_BASE, clearPendingOperations } from './services/http';
 import { api } from './services/api';
+import { replaceSession } from './services/session';
 import { CreateModal, NameFields, NotFound } from './components/common';
 
 const Overview = lazy(() => import('./pages/Overview'));
@@ -130,10 +131,9 @@ function LoginDialog({ open, onClose }: { open: boolean; onClose: () => void }) 
   const [form] = Form.useForm();
   const mutation = useMutation({
     mutationFn: api.login,
-    onSuccess: (session) => {
+    onSuccess: async (session) => {
       clearPendingOperations();
-      client.clear();
-      client.setQueryData(['session'], session);
+      await replaceSession(client, session);
       void client.invalidateQueries({ queryKey: ['projects'] });
       form.resetFields();
       onClose();
@@ -194,9 +194,9 @@ function Shell() {
   }, [location.pathname]);
   const logout = useMutation({
     mutationFn: api.logout,
-    onSuccess: () => {
+    onSuccess: async () => {
       clearPendingOperations();
-      client.clear();
+      await replaceSession(client, null);
       workspace.setProjectId('');
       workspace.setSelected(undefined);
       void client.invalidateQueries({ queryKey: ['session'] });

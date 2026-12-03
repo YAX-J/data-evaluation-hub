@@ -287,6 +287,17 @@ export function CreateModal<T extends object, R>({
   const currentProject = useRef(projectId);
   currentProject.current = projectId;
   const [error, setError] = useState<unknown>();
+  const latestInitialValues = useRef(initialValues);
+  latestInitialValues.current = initialValues;
+  useEffect(() => {
+    if (!open) return;
+    // 每次打开使用最新服务端快照；只在打开边界重置，后台刷新不会覆盖正在输入的内容。
+    form.resetFields();
+    form.setFieldsValue(
+      (latestInitialValues.current || {}) as Parameters<FormInstance<T>['setFieldsValue']>[0],
+    );
+    setError(undefined);
+  }, [open, form]);
   const operation = useMutation({
     mutationFn: mutation,
     onMutate: () => {

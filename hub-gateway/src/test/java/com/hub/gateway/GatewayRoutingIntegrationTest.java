@@ -81,7 +81,7 @@ class GatewayRoutingIntegrationTest {
                 .header("Cookie", "HUB_SESSION=example").header("X-XSRF-TOKEN", "csrf")
                 .header("Idempotency-Key", "once").header("X-User-Id", "admin")
                 .header("X-Project-Id", "other").header("X-Roles", "ADMIN")
-                .header("X-Internal-Token", "forged").header("X-Request-Id", "forged")
+                .header("X-Internal-Token", "forged").header("X-Hub-Service-Token", "forged").header("X-Request-Id", "forged")
                 .bodyValue("request-body").exchange().expectStatus().isOk()
                 .expectHeader().exists("X-Request-Id").expectBody()
                 .jsonPath("$.method").isEqualTo("POST").jsonPath("$.body").isEqualTo("request-body")
@@ -145,7 +145,7 @@ class GatewayRoutingIntegrationTest {
                 response.put("idempotency", headers.getFirst("Idempotency-Key"));
                 response.put("requestId", headers.getFirst("X-Request-Id"));
                 response.put("spoofed", headers.containsKey("X-User-Id") || headers.containsKey("X-Project-Id")
-                        || headers.containsKey("X-Roles") || headers.containsKey("X-Internal-Token"));
+                        || headers.containsKey("X-Roles") || headers.containsKey("X-Internal-Token") || headers.containsKey("X-Hub-Service-Token"));
                 response.put("code", forbidden ? "FORBIDDEN" : "OK");
                 byte[] body = new ObjectMapper().writeValueAsBytes(response);
                 exchange.getResponseHeaders().set("Content-Type", "application/json");

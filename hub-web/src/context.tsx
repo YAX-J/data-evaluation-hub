@@ -80,7 +80,7 @@ function useWorkspaceState() {
 
   const can = (permission: Permission) =>
     !!session.data &&
-    (permission === 'PROJECT_CREATE'
+    (permission === 'PROJECT_CREATE' || permission === 'USER_MANAGE'
       ? session.data.permissions.includes(permission)
       : !!project?.permissions.includes(permission));
   const authenticated = session.isSuccess && !!session.data;
@@ -128,7 +128,12 @@ export function useProjectQuery<T>(
     },
     enabled: ready && options?.enabled !== false,
     retry: false,
-    refetchInterval: options?.poll ? 5000 : false,
+    // 暂未开放或已无权限的能力停止轮询，避免持续请求同一个 403/404。
+    refetchInterval: (query) =>
+      options?.poll &&
+      !(query.state.error instanceof ApiError && [403, 404].includes(query.state.error.status))
+        ? 5000
+        : false,
     refetchIntervalInBackground: false,
   });
 }

@@ -51,8 +51,8 @@ class PostgresSchemaIT {
                     .defaultSchema(schema).schemas(schema).createSchemas(false).cleanDisabled(true)
                     .locations("filesystem:" + repository.resolve(entry.getValue()).resolve("src/main/resources/db/migration"))
                     .validateMigrationNaming(true).load();
-            assertEquals(1, flyway.migrate().migrationsExecuted);
-            assertEquals(0, flyway.migrate().migrationsExecuted, "重复启动不应重新执行 V1");
+            assertEquals(entry.getKey().equals("control") ? 2 : 1, flyway.migrate().migrationsExecuted);
+            assertEquals(0, flyway.migrate().migrationsExecuted, "重复启动不应重新执行已完成迁移");
         }
     }
 
@@ -68,6 +68,45 @@ class PostgresSchemaIT {
             publish(connection, "child");
             rejected(connection, "UPDATE dataset_versions SET storage_uri='s3://changed' WHERE version_id='child'", "23514");
             rejected(connection, "DELETE FROM dataset_versions WHERE version_id='child'", "23514");
+        }
+    }
+
+    /**
+     * 在独立 Schema 中从真实 V1 升级，验证历史成员角色兼容和迁移幂等。
+     * @throws SQLException 专用测试数据库不可用。
+     */
+    @Test
+    void upgradesLegacyRolesWithoutChangingV1() throws SQLException {
+        String schema = "it_f2_upgrade_" + UUID.randomUUID().toString().replace("-", "");
+        Path repository = Path.of(System.getProperty("hub.repo-root", "..")).toAbsolutePath().normalize();
+        String location = "filesystem:" + repository.resolve("hub-control-plane/src/main/resources/db/migration");
+        try (var connection = DriverManager.getConnection(jdbcUrl, username, password);
+             var statement = connection.createStatement()) {
+            statement.execute("CREATE SCHEMA \"" + schema + "\"");
+            try {
+                var first = Flyway.configure().dataSource(jdbcUrl, username, password).defaultSchema(schema)
+                        .schemas(schema).createSchemas(false).locations(location).target("1").load();
+                assertEquals(1, first.migrate().migrationsExecuted);
+                connection.setSchema(schema);
+                statement.execute("INSERT INTO projects(project_id,name) VALUES ('legacy','旧项目')");
+                statement.execute("INSERT INTO project_members(project_id,subject_id,role) VALUES " +
+                        "('legacy','admin','ADMIN'),('legacy','editor','EDITOR'),('legacy','viewer','VIEWER')");
+                var upgraded = Flyway.configure().dataSource(jdbcUrl, username, password).defaultSchema(schema)
+                        .schemas(schema).createSchemas(false).locations(location).load();
+                assertEquals(1, upgraded.migrate().migrationsExecuted);
+                assertEquals(0, upgraded.migrate().migrationsExecuted);
+                try (var rows = statement.executeQuery("SELECT role FROM project_members ORDER BY subject_id")) {
+                    assertTrue(rows.next());
+                    assertEquals("PROJECT_ADMIN", rows.getString(1));
+                    assertTrue(rows.next());
+                    assertEquals("DEVELOPER", rows.getString(1));
+                    assertTrue(rows.next());
+                    assertEquals("VIEWER", rows.getString(1));
+                }
+            } finally {
+                assertTrue(schema.matches("it_f2_upgrade_[a-f0-9]{32}"));
+                statement.execute("DROP SCHEMA \"" + schema + "\" CASCADE");
+            }
         }
     }
 

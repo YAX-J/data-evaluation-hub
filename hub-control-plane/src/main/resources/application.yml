@@ -107,6 +107,11 @@ spring:
     baseline-on-migrate: false
     validate-on-migrate: true
     validate-migration-naming: true
+  session:
+    timeout: 30m
+    jdbc:
+      # 会话表由 Flyway V2 创建，不在运行时自动改表。
+      initialize-schema: never
   sql:
     init:
       mode: never
@@ -153,6 +158,14 @@ hub:
     access-key: ${HUB_S3_ACCESS_KEY}
     secret-key: ${HUB_S3_SECRET_KEY}
     bucket: ${HUB_S3_BUCKET:hub-datasets}
+  governance:
+    bootstrap-enabled: ${HUB_BOOTSTRAP_ENABLED:false}
+    bootstrap-username: ${HUB_BOOTSTRAP_USERNAME:}
+    bootstrap-name: ${HUB_BOOTSTRAP_NAME:}
+    bootstrap-email: ${HUB_BOOTSTRAP_EMAIL:}
+    bootstrap-password: ${HUB_BOOTSTRAP_PASSWORD:}
+    internal-token: ${HUB_INTERNAL_SERVICE_TOKEN:}
+    secure-cookies: ${HUB_SECURE_COOKIES:true}
 management:
   endpoint:
     health:

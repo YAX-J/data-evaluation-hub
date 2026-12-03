@@ -14,6 +14,23 @@ export const api = {
     }),
   createProject: (values: z.infer<typeof c.createProjectSchema>) =>
     request('/projects', c.projectSchema, json(c.createProjectSchema.parse(values))),
+  project: (p: string, signal?: AbortSignal) =>
+    request(projectPath(p, ''), c.projectSchema, { signal }),
+  updateProject: (p: string, values: z.infer<typeof c.createProjectSchema>) =>
+    request(projectPath(p, ''), c.projectSchema, json(c.createProjectSchema.parse(values), 'PUT')),
+  archiveProject: (p: string) => request(projectPath(p, ''), z.void(), { method: 'DELETE' }),
+  createUser: (values: z.infer<typeof c.createUserSchema>) =>
+    request('/users', c.sessionSchema, json(c.createUserSchema.parse(values))),
+  quota: (p: string, signal?: AbortSignal) =>
+    request(projectPath(p, '/quota'), c.quotaSchema, { signal }),
+  updateQuota: (p: string, values: z.infer<typeof c.quotaWriteSchema>) =>
+    request(projectPath(p, '/quota'), c.quotaSchema, json(c.quotaWriteSchema.parse(values), 'PUT')),
+  audits: (p: string, page: number, signal?: AbortSignal) =>
+    request(
+      projectPath(p, `/audit-events${search({ page, pageSize: 20 })}`),
+      c.page(c.auditEventSchema),
+      { signal },
+    ),
   overview: (p: string, signal?: AbortSignal) =>
     request(projectPath(p, '/overview'), c.overviewSchema, { signal }),
   datasets: (p: string, page: number, query: string, signal?: AbortSignal) =>
@@ -194,6 +211,18 @@ export const api = {
     request(projectPath(p, `/members${search({ page, pageSize: 20 })}`), c.page(c.memberSchema), {
       signal,
     }),
-  invite: (p: string, email: string, role: string) =>
-    request(projectPath(p, '/members'), c.memberSchema, json({ email, role })),
+  invite: (p: string, email: string, role: z.infer<typeof c.projectRoleSchema>) =>
+    request(
+      projectPath(p, '/members'),
+      c.memberSchema,
+      json(c.memberWriteSchema.parse({ email, role })),
+    ),
+  changeMemberRole: (p: string, subject: string, role: z.infer<typeof c.projectRoleSchema>) =>
+    request(
+      projectPath(p, `/members/${segment(subject)}`),
+      c.memberSchema,
+      json(c.memberRoleWriteSchema.parse({ role }), 'PUT'),
+    ),
+  removeMember: (p: string, subject: string) =>
+    request(projectPath(p, `/members/${segment(subject)}`), z.void(), { method: 'DELETE' }),
 };

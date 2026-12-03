@@ -5,6 +5,8 @@ const count = z.number().int().nonnegative();
 const timestamp = z.string().datetime({ offset: true });
 export const permissionSchema = z.enum([
   'PROJECT_CREATE',
+  'USER_MANAGE',
+  'PROJECT_READ',
   'PROJECT_MANAGE',
   'DATASET_WRITE',
   'PIPELINE_WRITE',
@@ -13,6 +15,7 @@ export const permissionSchema = z.enum([
   'GATE_WRITE',
   'SUT_WRITE',
 ]);
+export const projectRoleSchema = z.enum(['PROJECT_ADMIN', 'DEVELOPER', 'EVALUATOR', 'VIEWER']);
 export const sessionSchema = z.object({
   id,
   name: z.string(),
@@ -23,7 +26,7 @@ export const projectSchema = z.object({
   id,
   name: z.string(),
   description: z.string(),
-  role: z.string(),
+  role: projectRoleSchema,
   permissions: z.array(permissionSchema),
   createdAt: timestamp,
 });
@@ -273,7 +276,44 @@ export const memberSchema = z.object({
   id,
   name: z.string(),
   email: z.string(),
-  role: z.enum(['ADMIN', 'EDITOR', 'VIEWER']),
+  role: projectRoleSchema,
+});
+// 配额计数必须在 JavaScript 安全整数范围内，避免大整数被静默舍入后重新提交。
+const safeCount = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
+export const quotaWriteSchema = z.object({
+  storageLimitBytes: safeCount,
+  monthlyTokenLimit: safeCount,
+});
+export const quotaSchema = quotaWriteSchema.extend({
+  storageUsedBytes: safeCount,
+  storageReservedBytes: safeCount,
+  monthlyTokensUsed: safeCount,
+  monthlyTokensReserved: safeCount,
+  month: z.string().regex(/^\d{4}-\d{2}$/),
+});
+export const auditEventSchema = z.object({
+  id,
+  projectId: id,
+  subjectId: id,
+  action: z.string(),
+  resourceId: id,
+  createdAt: timestamp,
+});
+export const memberWriteSchema = z.object({ email: z.email().max(200), role: projectRoleSchema });
+export const memberRoleWriteSchema = z.object({ role: projectRoleSchema });
+export const createUserSchema = z.object({
+  username: z.string().regex(/^[A-Za-z0-9_.@-]{3,100}$/),
+  name: z.string().trim().min(1).max(100),
+  email: z.email().max(200),
+  password: z
+    .string()
+    .min(12)
+    .max(72)
+    .refine(
+      (value) => new TextEncoder().encode(value).length <= 72,
+      '密码 UTF-8 长度不能超过 72 字节',
+    ),
+  projectCreator: z.boolean(),
 });
 export const errorSchema = z.object({
   code: z.string(),
@@ -364,6 +404,12 @@ export const schemas = {
   Overview: overviewSchema,
   Health: healthSchema,
   Member: memberSchema,
+  MemberWrite: memberWriteSchema,
+  MemberRoleWrite: memberRoleWriteSchema,
+  Quota: quotaSchema,
+  QuotaWrite: quotaWriteSchema,
+  AuditEvent: auditEventSchema,
+  CreateUser: createUserSchema,
   ApiError: errorSchema,
   CreateProject: createProjectSchema,
   CreateDataset: createDatasetSchema,

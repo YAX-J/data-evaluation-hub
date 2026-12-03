@@ -18,5 +18,19 @@ public enum ErrorCode {
     INVALID_FIELD_MAPPING,
 
     /** 版本血缘关系不合法。 */
-    INVALID_LINEAGE
+    INVALID_LINEAGE,
+    /** 当前请求没有有效会话。 */
+    UNAUTHENTICATED,
+    /** 当前主体缺少项目或组织操作权限。 */
+    FORBIDDEN,
+    /** 请求的资源不存在。 */
+    NOT_FOUND,
+    /** 并发修改、最后管理员保护或幂等内容不一致。 */
+    CONFLICT,
+    /** 项目配额不足，禁止继续预占资源。 */
+    QUOTA_EXCEEDED,
+    /** 登录尝试过于频繁。 */
+    RATE_LIMITED,
+    /** 持久化或授权依赖不可用，拒绝降级放行。 */
+    SERVICE_UNAVAILABLE
 }
