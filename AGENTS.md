@@ -3,6 +3,7 @@
 本文件定义了在 `data-evaluation-hub` 仓库中开发、扩展与维护代码的全局规范与架构约束。在编写代码、设计接口或调整配置前，请先遵循本规范。
 
 > 完整产品与架构规划参见：[数据评测中心综合建设规划方案.md](./docs/%E6%95%B0%E6%8D%AE%E8%AF%84%E6%B5%8B%E4%B8%AD%E5%BF%83%E7%BB%BC%E5%90%88%E5%BB%BA%E8%AE%BE%E8%A7%84%E5%88%92%E6%96%B9%E6%A1%88.md)
+> 代码排版与可读性规范参见：[code-style.md](./docs/code-style.md)
 
 ---
 
@@ -71,6 +72,7 @@ data-evaluation-hub/
 
 ## 4. Java 编码与测试规范
 
+- **代码排版与可读性**：所有 Java 与前端 TypeScript/TSX 代码的换行、注解独占一行、注释与代码分行、空格空行、显式导包及 Text Block 等排版约定，统一遵循 [code-style.md](./docs/code-style.md)。
 - **服务分层**：业务模块按职责使用 `controller/<业务>`、`service/<业务>`、`service/impl/<业务>`、`mapper/<业务>`、`converter/<业务>` 包。Controller 接收与校验请求，Service 声明本服务业务能力，Impl 执行业务、事务及权限校验，Mapper 只访问本服务拥有的数据，Converter 负责对象转换。业务接口和数据库 Mapper 不放入 core；按实际功能创建类，不生成空壳层次。
 - **微服务数据与调用边界**：各服务拥有独立数据库或 Schema、账号与迁移脚本，禁止跨服务直接操作表、共享 Mapper 或跨服务数据库事务。公开 API 保留 `/api/v1/projects/{projectId}/...` 项目边界；网关路由不代替业务服务的身份验证与 RBAC。不得相信外部传入的用户、角色或内部身份头；未开发的认证、异步执行和业务 API 不能以模拟成功响应代替。
 - **分支管理**：每个功能点只维护一个开发分支，先检查并复用该功能点已有分支；开发、修复、测试和代码整理等阶段不得重复创建分支。用户要求归并分支时保留全部代码改动。

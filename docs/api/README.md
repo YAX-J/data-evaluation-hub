@@ -6,7 +6,7 @@
 
 前端在已有的 `hub-web` 中实现，遵循 React 19 + TypeScript 方案，围绕“数据 → 版本 → 加工 → SUT → 评测 → 报告/门禁 → 难例回流”提供操作界面。通过独立服务层请求真实控制面，不引入 Java 模块间耦合，不模拟业务服务。
 
-[`openapi.json`](./openapi.json) 由 `hub-web/scripts/export-openapi.ts` 与运行时模型导出。auth、users、项目、成员、quota、audit-events 和 health 已有后端实现，其余仍为目标契约。SpringDoc、模型、请求层与 OpenAPI 随功能同步收敛。
+[`openapi.json`](./openapi.json) 由 `hub-web/scripts/export-openapi.ts` 与运行时模型导出。auth、users、项目、成员、quota、audit-events、health 及 F2.2 plugin-catalog、plugins、credentials 已有后端实现，其余仍为目标契约。SpringDoc、模型、请求层与 OpenAPI 随功能同步收敛。
 
 后端 DTO、VO、BO 统一在 `hub-core` 的 `dto`、`vo`、`bo` 包中定义。接口校验入口、对象转换、权限判断和业务实现留在对应服务；加工和评测服务通过受保护的控制面内部接口验证原始会话及项目权限，不共享控制面数据库。
 
@@ -32,6 +32,12 @@ V2 将旧 `ADMIN` 迁移为 `PROJECT_ADMIN`、`EDITOR` 迁移为 `DEVELOPER`，�
 任务所属服务应在真实提交前调用 `ControlPlaneClient.reserveQuota`；超限 429 时禁止提交。申请按项目、主体、请求键幂等，同键不同预算或权限返回 409。完成、失败或取消后调用 `settleQuota`，实际用量不得突破预占上界，相同结算可重放，不同结算返回 409。未使用预算随结算释放。F2.1 不提供模拟加工或评测成功接口，实际任务提交接入由 F2.3/F4/F5 完成。
 
 存储账本累计经接口结算的新增字节，不扫描历史对象；月度 Token 按实际结算时的 UTC 自然月入账，跨月未结算预占继续占用容量。长任务应按执行批次及时结算。零上限表示禁止新增消耗，上限不能调低到已用与预占之和以下。
+
+## F2.2 已实现接口与边界
+
+F2.2 已实现真实插件目录、项目版本登记、离线 Schema 校验和加密凭证托管，接口、部署与验收记录见 [插件注册与凭证托管](./plugin-registry-vault.md)。文档先于代码更新，验收使用隔离环境，尚未升级现有常驻服务。
+
+项目管理员获得 PLUGIN_MANAGE 和 CREDENTIAL_MANAGE；管理员、开发者和评测员获得 CREDENTIAL_USE，只读成员仅可读取固定掩码元数据。凭证托管默认关闭，主密钥由部署环境提供，公开与内部接口都不返回明文。F2.2 不包含在线 JAR 上传或实际模型推理。
 
 ## 全局约定
 

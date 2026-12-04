@@ -4,16 +4,20 @@
 
 ## 包职责规划
 
-- `controller/auth`、`controller/project`、`controller/common`：真实会话、项目 HTTP 入口及安全错误响应
-- `service/auth`、`service/project` 与 `service/impl`：项目治理、配额、认证及服务层 RBAC
-- `mapper/auth`、`mapper/project`：只访问本服务拥有的账号、项目、预占及审计表
+- `controller/auth`、`controller/project`、`controller/registry`、`controller/credential`、`controller/common`：会话、项目、插件与只写凭证 HTTP 入口
+- `service/auth`、`service/project`、`service/registry`、`service/credential` 与 `service/impl`：业务、事务及服务层 RBAC
+- `mapper/auth`、`mapper/project`、`mapper/registry`、`mapper/credential`：只访问本服务拥有的表；凭证 Mapper 仅接收元数据和密文
 - `com.hub.controlplane.dataset`：数据集注册、不可变版本快照（Commit/Branch/Tag）、防泄漏检测与血缘 DAG 服务
 - `com.hub.controlplane.orchestration`：DAG 加工流水线与评测任务的异步调度编排（Temporal Java SDK / 状态机）
-- `com.hub.controlplane.registry`：算子、评测指标与 SUT 适配器插件注册中心
+- `service/registry`：通过 clients 读取真实执行目录、冻结登记快照并离线校验 Schema
 - `com.hub.controlplane.infrastructure`：PostgreSQL 持久化、MinIO/S3 对象存储、Redis 缓存与 Kafka 事件总线
 - `resources/db/migration`：Flyway 数据库版本迁移脚本目录
 
 ## 已实现的版本元数据规则
+
+F2.2 已实现插件注册中心与 AES-256-GCM 凭证托管，范围、密钥管理、接口和验收记录见 [开发约定](../docs/api/plugin-registry-vault.md)。该文档先于业务代码更新。本阶段不提供明文取密接口；生产插件清单来自执行服务实际发现结果。
+
+新增 Flyway V3，不修改已执行 V1/V2。凭证托管默认关闭；启用前通过私有环境配置 HUB_VAULT_ENABLED=true、HUB_VAULT_ACTIVE_KEY_ID 和对应 HUB_VAULT_KEY_V1/V2（Base64 的 32 字节随机主密钥）。轮换期间保留旧密钥，完成重包并确认旧 key_id 无引用后再移除；配置示例没有真实密钥。
 
 F2.1 接口、角色矩阵、归档及配额语义见 [控制面契约](../docs/api/README.md)。治理服务在 `middleware` profile 启用，默认 local 仅提供探活与契约，业务 API 返回 503，不生成可用默认账号。
 

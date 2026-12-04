@@ -17,6 +17,28 @@ import com.hub.core.vo.project.QuotaReservationVO;
 @FeignClient(name = "hub-control-plane", contextId = "hubControlPlaneClient",
         url = "${hub.services.control-plane-url:}")
 public interface ControlPlaneClient {
+    /**
+     * 验证任务插件的项目权限和运行时契约。
+     * @param token 服务凭证。
+     * @param cookie 原用户会话。
+     * @param projectId 项目。
+     * @param id 项目登记引用。
+     * @return 可用插件快照。
+     */
+    @GetMapping("/internal/v1/projects/{projectId}/plugins/{id}/reference")
+    com.hub.core.vo.registry.PluginVO pluginReference(@RequestHeader("X-Hub-Service-Token") String token,
+            @RequestHeader("Cookie") String cookie,@PathVariable String projectId,@PathVariable String id);
+    /**
+     * 验证任务凭证的项目使用权，不传输明文秘密。
+     * @param token 服务凭证。
+     * @param cookie 原用户会话。
+     * @param projectId 项目。
+     * @param id 稳定引用。
+     * @return 固定掩码元数据。
+     */
+    @GetMapping("/internal/v1/projects/{projectId}/credentials/{id}/reference")
+    com.hub.core.vo.credential.CredentialVO credentialReference(@RequestHeader("X-Hub-Service-Token") String token,
+            @RequestHeader("Cookie") String cookie,@PathVariable String projectId,@PathVariable String id);
 
     /**
      * 查询控制面实例的实际存活状态，不代表其下游业务任务全部可用。

@@ -1,0 +1,61 @@
+package com.hub.eval.service.registry;
+import com.hub.core.contract.registry.PluginDescriptor;
+import com.hub.core.spi.registry.PluginDescriptorProvider;
+import com.hub.core.spi.pipeline.*;
+import com.hub.core.spi.eval.*;
+import com.hub.core.spi.sut.SutAdapter;
+import com.hub.core.enums.*;
+import java.util.*;
+import lombok.RequiredArgsConstructor;
+import org.springframework.context.ApplicationContext;
+import org.springframework.stereotype.Service;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
+/** 仅发现已部署的 Spring/SPI 插件，目录查询不执行插件。 */
+@Service @RequiredArgsConstructor
+public class RuntimePluginCatalog {
+    /** 已初始化的受信 Spring 容器。 */ private final ApplicationContext context;
+    /**
+     * 汇总真实实现；重复身份、缺少声明或类型冲突时关闭目录。
+     * @return 稳定排序的真实目录，未安装插件则为空。
+     */
+    public List<PluginDescriptor> list() {
+        try {
+            Map<Class<?>,Object> instances=new LinkedHashMap<>();
+            collect(Evaluator.class,instances); collect(PointwiseEvaluator.class,instances); collect(PairwiseEvaluator.class,instances); collect(SutAdapter.class,instances);
+            Map<String,PluginDescriptor> result=new TreeMap<>();
+            for (Object value:instances.values()) {
+                if (!(value instanceof PluginDescriptorProvider provider)) throw new IllegalArgumentException();
+                var d=Objects.requireNonNull(provider.descriptor());
+                boolean valid=(value instanceof Evaluator ev && ev.id().equals(d.getPluginId()) && ev.version().equals(d.getVersion())
+                    && d.getKind()==PluginKind.EVALUATOR
+                    && ((value instanceof PointwiseEvaluator && !(value instanceof PairwiseEvaluator) && ev.evalMode()==EvalMode.POINTWISE && d.getCapability()==PluginCapability.POINTWISE)
+                    || (value instanceof PairwiseEvaluator && !(value instanceof PointwiseEvaluator) && ev.evalMode()==EvalMode.PAIRWISE && d.getCapability()==PluginCapability.PAIRWISE)))
+                    || (value instanceof SutAdapter adapter && adapter.type().equals(d.getPluginId())
+                    && d.getKind()==PluginKind.ADAPTER && d.getCapability()==PluginCapability.ADAPTER);
+                if (!valid || result.putIfAbsent(d.getKind()+":"+d.getPluginId()+":"+d.getVersion(),d)!=null)
+                    throw new IllegalArgumentException();
+            }
+            return List.copyOf(result.values());
+        } catch (RuntimeException | ServiceConfigurationError e) {
+            // 不把插件异常原因（可能含配置）输出到响应或日志。
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,"插件目录声明不可用");
+        }
+    }
+    /**
+     * 同时读取 Spring 及 ServiceLoader，按实际实现类合并同一受信部署。
+     * @param type 具体执行接口。
+     * @param target 去重容器。
+     * @param <T> 执行类型。
+     */
+    private <T> void collect(Class<T> type,Map<Class<?>,Object> target) {
+        context.getBeansOfType(type).values().forEach(v->{
+            Class<?> implementation=org.springframework.util.ClassUtils.getUserClass(v);
+            Object existing=target.putIfAbsent(implementation,v);
+            if(existing!=null && existing!=v && (!(existing instanceof PluginDescriptorProvider a)
+                    || !(v instanceof PluginDescriptorProvider b) || !Objects.equals(a.descriptor(),b.descriptor())))
+                throw new IllegalArgumentException();
+        });
+        ServiceLoader.load(type).stream().forEach(p->target.computeIfAbsent(p.type(),ignored->p.get()));
+    }
+}

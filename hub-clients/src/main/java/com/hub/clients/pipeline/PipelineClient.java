@@ -9,6 +9,15 @@ import org.springframework.web.bind.annotation.GetMapping;
 public interface PipelineClient {
 
     /**
+     * 读取执行服务实际部署的插件声明。
+     * @param token 受控服务凭证。
+     * @return 真实目录，异常由调用方处理。
+     */
+    @GetMapping("/internal/v1/plugins")
+    java.util.List<com.hub.core.contract.registry.PluginDescriptor> plugins(
+            @org.springframework.web.bind.annotation.RequestHeader("X-Hub-Service-Token") String token);
+
+    /**
      * 查询加工服务实例的实际存活状态。
      *
      * @return 远程服务的探活响应，调用失败时向调用方传播异常。

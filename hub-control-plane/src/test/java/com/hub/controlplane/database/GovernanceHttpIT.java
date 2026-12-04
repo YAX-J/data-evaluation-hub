@@ -11,6 +11,21 @@ import com.hub.controlplane.service.auth.*;
 import com.hub.controlplane.service.impl.auth.AccountServiceImpl;
 import com.hub.controlplane.service.impl.project.*;
 import com.hub.controlplane.service.project.ProjectAccessService;
+import com.hub.controlplane.controller.registry.*;
+import com.hub.controlplane.controller.credential.CredentialController;
+import com.hub.controlplane.service.registry.*;
+import com.hub.controlplane.service.credential.*;
+import com.hub.controlplane.service.impl.registry.PluginServiceImpl;
+import com.hub.controlplane.service.impl.credential.CredentialServiceImpl;
+import com.hub.controlplane.mapper.registry.PluginMapper;
+import com.hub.controlplane.mapper.credential.CredentialMapper;
+import com.hub.controlplane.config.VaultProperties;
+import com.hub.clients.pipeline.PipelineClient;
+import com.hub.clients.eval.EvaluationClient;
+import com.hub.core.contract.registry.PluginDescriptor;
+import com.hub.core.enums.*;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import static org.mockito.Mockito.*;
 import java.net.*;
 import java.net.http.*;
 import java.sql.*;
@@ -57,6 +72,12 @@ class GovernanceHttpIT {
     @LocalServerPort private int port;
     /** 每个测试独立的管理员浏览器会话。 */
     private HttpClient admin;
+    /** 下游目录边界使用测试声明，实际发现逻辑及 Feign 网络另有独立测试。 */
+    @MockitoBean private PipelineClient pipeline;
+    /** 本场景未安装评测插件。 */
+    @MockitoBean private EvaluationClient evaluation;
+    /** 仅本测试上下文的可轮换密钥环。 */
+    @Autowired private VaultProperties vault;
 
     /**
      * 只在显式配置的专用测试数据库创建随机 Schema。
@@ -85,6 +106,11 @@ class GovernanceHttpIT {
      */
     @BeforeEach
     void loginAdministrator() throws Exception {
+        vault.setEnabled(true); vault.setActiveKeyId("v1");
+        vault.setKeys(new HashMap<>(Map.of("v1",Base64.getEncoder().encodeToString(new byte[32]),
+                "v2",Base64.getEncoder().encodeToString("12345678901234567890123456789012".getBytes(java.nio.charset.StandardCharsets.UTF_8)))));
+        when(pipeline.plugins(SERVICE_TOKEN)).thenReturn(List.of(descriptor("Fixture")));
+        when(evaluation.plugins(SERVICE_TOKEN)).thenReturn(List.of());
         admin=browser();
         login(admin,"root-admin");
     }
@@ -401,12 +427,148 @@ class GovernanceHttpIT {
         }
     }
 
+/**
+     * 测试边界的受信算子声明，不进入生产目录。
+     * @param name 用于漂移测试的名称。
+     * @return 版本化测试契约。
+     */
+    private PluginDescriptor descriptor(String name) {
+        return new PluginDescriptor("test.fixture","1",name,"仅用于测试",PluginKind.OPERATOR,PluginCapability.ROW,
+                Map.of("type","object","properties",Map.of("limit",Map.of("type","integer","minimum",1)),
+                        "required",List.of("limit"),"additionalProperties",false));
+    }
+
+    /**
+     * 冻结真实登记快照，拒绝重复、漂移、停用和跨项目引用。
+     * @throws Exception HTTP 或 JDBC 失败。
+     */
+    @Test void pluginSnapshotsValidateSchemaRuntimeAndIsolation() throws Exception {
+        String p=project(); String base="/api/v1/projects/"+p;
+        var catalog=expect(200,send(admin,"GET",base+"/plugin-catalog",null,false,false)).get(0);
+        var body=Map.of("executionService","PIPELINE","kind","OPERATOR","pluginId","test.fixture","version","1","fingerprint",catalog.get("fingerprint").asText());
+        expect(403,send(admin,"POST",base+"/plugins",body,false,false));
+        var plugin=expect(200,send(admin,"POST",base+"/plugins",body,true,false));
+        String id=plugin.get("id").asText();
+        expect(409,send(admin,"POST",base+"/plugins",body,true,false));
+        assertTrue(expect(200,send(admin,"POST",base+"/plugins/"+id+"/validate",Map.of("parameters",Map.of("limit",2)),true,false)).get("valid").asBoolean());
+        var invalid=expect(200,send(admin,"POST",base+"/plugins/"+id+"/validate",Map.of("parameters",Map.of("limit","private-test-value")),true,false));
+        assertFalse(invalid.get("valid").asBoolean());assertFalse(invalid.toString().contains("private-test-value"));
+        expect(200,send(admin,"GET","/internal/v1/projects/"+p+"/plugins/"+id+"/reference",null,false,true));
+        expect(403,send(admin,"GET","/internal/v1/projects/"+p+"/plugins/"+id+"/reference",null,false,false));
+        String other=project();
+        expect(404,send(admin,"POST","/api/v1/projects/"+other+"/plugins/"+id+"/validate",Map.of("parameters",Map.of()),true,false));
+        when(pipeline.plugins(SERVICE_TOKEN)).thenReturn(List.of(descriptor("Changed")));
+        expect(409,send(admin,"POST",base+"/plugins/"+id+"/validate",Map.of("parameters",Map.of("limit",2)),true,false));
+        when(pipeline.plugins(SERVICE_TOKEN)).thenReturn(List.of(descriptor("Fixture")));
+        var disabled=expect(200,send(admin,"PUT",base+"/plugins/"+id+"/status",Map.of("status","DISABLED","expectedRevision",1),true,false));
+        assertEquals(2,disabled.get("revision").asInt());
+        expect(409,send(admin,"POST",base+"/plugins/"+id+"/validate",Map.of("parameters",Map.of()),true,false));
+        expect(409,send(admin,"PUT",base+"/plugins/"+id+"/status",Map.of("status","ACTIVE","expectedRevision",1),true,false));
+        when(pipeline.plugins(SERVICE_TOKEN)).thenThrow(new IllegalStateException("downstream unavailable"));
+        expect(503,send(admin,"GET",base+"/plugin-catalog",null,false,false));
+        // 数据库独立阻止原地修改快照，即使绕过业务层也不能篡改契约。
+        try(var c=connection();var s=c.createStatement()) {
+            assertThrows(SQLException.class,()->s.executeUpdate("UPDATE project_plugins SET name='changed' WHERE project_id='"+p+"'"));
+        }
+    }
+
+    /**
+     * 真实密文持久化、固定掩码、轮换、认证失败及跨项目隔离。
+     * @throws Exception HTTP 或 JDBC 失败。
+     */
+    @Test void credentialsNeverExposeSecretsAndRotateAuthenticatedCiphertext() throws Exception {
+        String p=project();String base="/api/v1/projects/"+p+"/credentials";
+        var body=Map.of("name","test-key","description","","kind","API_KEY","secret","only-test-secret-value");
+        var created=expect(200,send(admin,"POST",base,body,true,false));
+        String id=created.get("id").asText();
+        assertFalse(created.has("secret"));assertEquals("********",created.get("mask").asText());
+        assertFalse(created.toString().contains("only-test-secret-value"));
+        var page=expect(200,send(admin,"GET",base,null,false,false));
+        assertEquals(1,page.get("total").asInt());assertFalse(page.toString().contains("ciphertext"));assertFalse(page.toString().contains("only-test-secret-value"));
+        expect(400,send(admin,"GET",base+"?page=0",null,false,false));
+        expect(409,send(admin,"PUT",base+"/"+id,new HashMap<>(body),true,false));
+        expect(403,send(admin,"GET","/internal/v1/projects/"+p+"/credentials/"+id+"/reference",null,false,false));
+        expect(200,send(admin,"GET","/internal/v1/projects/"+p+"/credentials/"+id+"/reference",null,false,true));
+        String other=project();
+        expect(404,send(admin,"PUT","/api/v1/projects/"+other+"/credentials/"+id+"/status",Map.of("status","DISABLED","expectedRevision",1),true,false));
+        byte[] original;
+        try(var c=connection();var s=c.prepareStatement("SELECT key_id,ciphertext FROM project_credentials WHERE id=?")){
+            s.setString(1,id);try(var rs=s.executeQuery()){assertTrue(rs.next());assertEquals("v1",rs.getString(1));
+                original=rs.getBytes(2);assertFalse(new String(original,java.nio.charset.StandardCharsets.UTF_8).contains("only-test-secret-value"));}
+        }
+        vault.setActiveKeyId("v2");
+        var wrapped=expect(200,send(admin,"POST",base+"/"+id+"/rewrap",Map.of("expectedRevision",1),true,false));
+        assertEquals(id,wrapped.get("id").asText());assertEquals(2,wrapped.get("revision").asInt());
+        vault.getKeys().remove("v1");
+        expect(200,send(admin,"GET","/internal/v1/projects/"+p+"/credentials/"+id+"/reference",null,false,true));
+        try(var c=connection();var s=c.prepareStatement("UPDATE project_credentials SET ciphertext=? WHERE id=?")){
+            byte[] modified=original.clone();modified[0]^=1;s.setBytes(1,modified);s.setString(2,id);assertEquals(1,s.executeUpdate());
+        }
+        var failed=expect(503,send(admin,"POST",base+"/"+id+"/rewrap",Map.of("expectedRevision",2),true,false));
+        assertFalse(failed.toString().contains("only-test-secret-value"));
+        var unchanged=expect(200,send(admin,"GET",base,null,false,false)).get("items").get(0);
+        assertEquals(2,unchanged.get("revision").asInt());
+        var disabled=expect(200,send(admin,"PUT",base+"/"+id+"/status",Map.of("status","DISABLED","expectedRevision",2),true,false));
+        assertEquals(3,disabled.get("revision").asInt());
+        expect(409,send(admin,"GET","/internal/v1/projects/"+p+"/credentials/"+id+"/reference",null,false,true));
+        try(var c=connection();var s=c.prepareStatement("SELECT count(*) FROM project_audit_events WHERE project_id=? AND action LIKE 'CREDENTIAL_%'")){
+            s.setString(1,p);try(var rs=s.executeQuery()){assertTrue(rs.next());assertEquals(3,rs.getLong(1));}
+        }
+    }
+
+    /**
+     * 真正并发的同修订秘密替换只有一次成功，数据库与审计保持一致。
+     * @throws Exception HTTP 或并发执行失败。
+     */
+    @Test void credentialReplacementIsOptimisticAndAudited() throws Exception {
+        String p=project();String base="/api/v1/projects/"+p+"/credentials";
+        var created=expect(200,send(admin,"POST",base,Map.of("name","concurrent","description","","kind","SECRET","secret","test-initial"),true,false));
+        String id=created.get("id").asText();
+        var replacement=Map.of("name","concurrent","description","new","kind","SECRET","secret","test-replaced","expectedRevision",1);
+        try(var executor=Executors.newVirtualThreadPerTaskExecutor()){
+            var a=executor.submit(()->send(admin,"PUT",base+"/"+id,replacement,true,false));
+            var b=executor.submit(()->send(admin,"PUT",base+"/"+id,replacement,true,false));
+            var statuses=List.of(a.get().statusCode(),b.get().statusCode()).stream().sorted().toList();
+            assertEquals(List.of(200,409),statuses);
+        }
+        var after=expect(200,send(admin,"GET",base,null,false,false)).get("items").get(0);
+        assertEquals(2,after.get("revision").asInt());
+        expect(200,send(admin,"GET","/internal/v1/projects/"+p+"/credentials/"+id+"/reference",null,false,true));
+        try(var c=connection();var s=c.prepareStatement("SELECT count(*) FROM project_audit_events WHERE project_id=? AND action='CREDENTIAL_REPLACED'")){
+            s.setString(1,p);try(var rs=s.executeQuery()){assertTrue(rs.next());assertEquals(1,rs.getLong(1));}
+        }
+    }
+
+    /**
+     * 已登录成员角色立即决定凭证管理、读取与使用权。
+     * @throws Exception HTTP 调用失败。
+     */
+    @Test void credentialPermissionsApplyToRealSessions() throws Exception {
+        String p=project();String base="/api/v1/projects/"+p;
+        String name=newUser();var member=browser();login(member,name);
+        var body=Map.of("name","permission-key","description","","kind","SECRET","secret","test-only");
+        expect(403,send(member,"GET",base+"/credentials",null,false,false));
+        String subject=expect(200,send(admin,"POST",base+"/members",Map.of("email",name+"@example.test","role","DEVELOPER"),true,false)).get("id").asText();
+        var created=expect(200,send(admin,"POST",base+"/credentials",body,true,false));String id=created.get("id").asText();
+        expect(403,send(member,"POST",base+"/credentials",body,true,false));
+        expect(200,send(member,"GET","/internal/v1/projects/"+p+"/credentials/"+id+"/reference",null,false,true));
+        expect(200,send(admin,"PUT",base+"/members/"+subject,Map.of("role","VIEWER"),true,false));
+        expect(200,send(member,"GET",base+"/credentials",null,false,false));
+        expect(403,send(member,"GET","/internal/v1/projects/"+p+"/credentials/"+id+"/reference",null,false,true));
+        vault.setEnabled(false);
+        assertFalse(expect(200,send(admin,"GET",base+"/credentials/status",null,false,false)).get("available").asBoolean());
+        expect(503,send(admin,"POST",base+"/credentials",Map.of("name","other","description","","kind","SECRET","secret","test-only"),true,false));
+    }
+
     /** 使用生产治理组件与真实数据源，排除与本功能无关的外部中间件。 */
     @SpringBootConfiguration
     @EnableAutoConfiguration
     @Import({GovernanceSecurityConfiguration.class,AuthController.class,ProjectController.class,
             InternalAuthorizationController.class,ApiExceptionHandler.class,UserAccountMapper.class,ProjectMapper.class,QuotaMapper.class,
             AccountServiceImpl.class,ProjectServiceImpl.class,ProjectAccessService.class,QuotaServiceImpl.class,
-            SessionCsrfService.class,InternalServiceGuard.class,LoginThrottleService.class})
+            SessionCsrfService.class,InternalServiceGuard.class,LoginThrottleService.class,
+            PluginController.class,CredentialController.class,InternalReferenceController.class,
+            PluginServiceImpl.class,CredentialServiceImpl.class,PluginMapper.class,CredentialMapper.class,
+            PluginCatalogService.class,PluginSchemaValidator.class,CredentialCipher.class})
     static class TestApplication {}
 }

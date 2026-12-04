@@ -1,0 +1,42 @@
+package com.hub.core.contract.registry;
+import com.fasterxml.jackson.annotation.*;
+import com.hub.core.enums.*;
+import com.hub.core.util.*;
+import java.util.*;
+import lombok.*;
+import jakarta.validation.constraints.*;
+/** 部署插件的不可变元信息，集合防御性复制，不包含执行逻辑。 */
+@Data @JsonPropertyOrder(alphabetic=true)
+public final class PluginDescriptor {
+    /** 稳定运行时标识。 */ @NotBlank @Pattern(regexp="[A-Za-z0-9][A-Za-z0-9._-]{0,127}") private final String pluginId;
+    /** 实现版本。 */ @NotBlank @Pattern(regexp="[A-Za-z0-9][A-Za-z0-9._+-]{0,63}") private final String version;
+    /** 展示名称。 */ @NotBlank @Size(max=100) private final String name;
+    /** 功能说明。 */ @NotNull @Size(max=1000) private final String description;
+    /** 业务类型。 */ @NotNull private final PluginKind kind;
+    /** 实际执行能力。 */ @NotNull private final PluginCapability capability;
+    /** 离线配置契约。 */ @NotNull private final Map<String,Object> configSchema;
+    /**
+     * 建立不可变元信息。
+     * @param pluginId 稳定标识。
+     * @param version 实现版本。
+     * @param name 名称。
+     * @param description 说明。
+     * @param kind 类型。
+     * @param capability 执行能力。
+     * @param configSchema 配置契约。
+     */
+    @JsonCreator @Builder
+    public PluginDescriptor(@JsonProperty("pluginId") String pluginId,@JsonProperty("version") String version,
+            @JsonProperty("name") String name,@JsonProperty("description") String description,
+            @JsonProperty("kind") PluginKind kind,@JsonProperty("capability") PluginCapability capability,
+            @JsonProperty("configSchema") Map<String,Object> configSchema) {
+        if (pluginId==null || !pluginId.matches("[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
+                || version==null || !version.matches("[A-Za-z0-9][A-Za-z0-9._+-]{0,63}")
+                || name==null || name.isBlank() || name.length()>100
+                || description==null || description.length()>1000)
+            throw new IllegalArgumentException("插件元信息字段不合法");
+        this.pluginId=pluginId; this.version=version; this.name=name; this.description=description;
+        this.kind=Objects.requireNonNull(kind); this.capability=Objects.requireNonNull(capability);
+        this.configSchema=PayloadSnapshot.snapshot(Objects.requireNonNull(configSchema));
+    }
+}

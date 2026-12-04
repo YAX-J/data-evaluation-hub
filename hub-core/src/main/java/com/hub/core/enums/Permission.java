@@ -10,5 +10,8 @@ public enum Permission {
     /** 提交及管理评测任务。 */ EVAL_WRITE,
     /** 人工评审投票。 */ ARENA_REVIEW,
     /** 管理质量门禁。 */ GATE_WRITE,
-    /** 管理被测对象。 */ SUT_WRITE
+    /** 管理被测对象。 */ SUT_WRITE,
+    /** 管理项目插件登记。 */ PLUGIN_MANAGE,
+    /** 管理项目凭证。 */ CREDENTIAL_MANAGE,
+    /** 在项目任务中使用活动凭证引用。 */ CREDENTIAL_USE
 }

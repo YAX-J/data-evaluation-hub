@@ -65,10 +65,11 @@ public class ProjectAccessService {
         return switch (role) {
             case PROJECT_ADMIN -> List.of(Permission.PROJECT_READ, Permission.PROJECT_MANAGE,
                     Permission.DATASET_WRITE, Permission.PIPELINE_WRITE, Permission.EVAL_WRITE,
-                    Permission.ARENA_REVIEW, Permission.GATE_WRITE, Permission.SUT_WRITE);
+                    Permission.ARENA_REVIEW, Permission.GATE_WRITE, Permission.SUT_WRITE,
+                    Permission.PLUGIN_MANAGE, Permission.CREDENTIAL_MANAGE, Permission.CREDENTIAL_USE);
             case DEVELOPER -> List.of(Permission.PROJECT_READ, Permission.DATASET_WRITE,
-                    Permission.PIPELINE_WRITE, Permission.EVAL_WRITE, Permission.SUT_WRITE);
-            case EVALUATOR -> List.of(Permission.PROJECT_READ, Permission.EVAL_WRITE, Permission.ARENA_REVIEW);
+                    Permission.PIPELINE_WRITE, Permission.EVAL_WRITE, Permission.SUT_WRITE, Permission.CREDENTIAL_USE);
+            case EVALUATOR -> List.of(Permission.PROJECT_READ, Permission.EVAL_WRITE, Permission.ARENA_REVIEW, Permission.CREDENTIAL_USE);
             case VIEWER -> List.of(Permission.PROJECT_READ);
         };
     }

@@ -7,6 +7,7 @@
   </parent>
   <artifactId>hub-control-plane</artifactId>
   <dependencies>
+    <dependency><groupId>com.networknt</groupId><artifactId>json-schema-validator</artifactId><version>${json-schema-validator.version}</version></dependency>
     <!-- 会话由控制面独立持久化，其他服务仅通过受保护的内部接口校验身份。 -->
     <dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-security</artifactId></dependency>
     <dependency><groupId>org.springframework.session</groupId><artifactId>spring-session-jdbc</artifactId></dependency>

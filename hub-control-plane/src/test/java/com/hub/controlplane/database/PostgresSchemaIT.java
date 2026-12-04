@@ -51,7 +51,7 @@ class PostgresSchemaIT {
                     .defaultSchema(schema).schemas(schema).createSchemas(false).cleanDisabled(true)
                     .locations("filesystem:" + repository.resolve(entry.getValue()).resolve("src/main/resources/db/migration"))
                     .validateMigrationNaming(true).load();
-            assertEquals(entry.getKey().equals("control") ? 2 : 1, flyway.migrate().migrationsExecuted);
+            assertEquals(entry.getKey().equals("control") ? 3 : 1, flyway.migrate().migrationsExecuted);
             assertEquals(0, flyway.migrate().migrationsExecuted, "重复启动不应重新执行已完成迁移");
         }
     }
@@ -93,7 +93,7 @@ class PostgresSchemaIT {
                         "('legacy','admin','ADMIN'),('legacy','editor','EDITOR'),('legacy','viewer','VIEWER')");
                 var upgraded = Flyway.configure().dataSource(jdbcUrl, username, password).defaultSchema(schema)
                         .schemas(schema).createSchemas(false).locations(location).load();
-                assertEquals(1, upgraded.migrate().migrationsExecuted);
+                assertEquals(2, upgraded.migrate().migrationsExecuted);
                 assertEquals(0, upgraded.migrate().migrationsExecuted);
                 try (var rows = statement.executeQuery("SELECT role FROM project_members ORDER BY subject_id")) {
                     assertTrue(rows.next());

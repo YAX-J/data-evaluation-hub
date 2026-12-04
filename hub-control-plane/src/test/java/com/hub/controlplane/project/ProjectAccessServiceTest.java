@@ -41,9 +41,10 @@ class ProjectAccessServiceTest {
         when(projects.role("p","u")).thenReturn(Optional.of(role));
         var expected=switch(role) {
             case PROJECT_ADMIN -> Set.of(Permission.PROJECT_READ,Permission.PROJECT_MANAGE,Permission.DATASET_WRITE,
-                    Permission.PIPELINE_WRITE,Permission.EVAL_WRITE,Permission.ARENA_REVIEW,Permission.GATE_WRITE,Permission.SUT_WRITE);
-            case DEVELOPER -> Set.of(Permission.PROJECT_READ,Permission.DATASET_WRITE,Permission.PIPELINE_WRITE,Permission.EVAL_WRITE,Permission.SUT_WRITE);
-            case EVALUATOR -> Set.of(Permission.PROJECT_READ,Permission.EVAL_WRITE,Permission.ARENA_REVIEW);
+                    Permission.PIPELINE_WRITE,Permission.EVAL_WRITE,Permission.ARENA_REVIEW,Permission.GATE_WRITE,Permission.SUT_WRITE,
+                    Permission.PLUGIN_MANAGE,Permission.CREDENTIAL_MANAGE,Permission.CREDENTIAL_USE);
+            case DEVELOPER -> Set.of(Permission.PROJECT_READ,Permission.DATASET_WRITE,Permission.PIPELINE_WRITE,Permission.EVAL_WRITE,Permission.SUT_WRITE,Permission.CREDENTIAL_USE);
+            case EVALUATOR -> Set.of(Permission.PROJECT_READ,Permission.EVAL_WRITE,Permission.ARENA_REVIEW,Permission.CREDENTIAL_USE);
             case VIEWER -> Set.of(Permission.PROJECT_READ);
         };
         for (var permission:Permission.values()) {

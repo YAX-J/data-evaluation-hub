@@ -14,6 +14,9 @@ export const permissionSchema = z.enum([
   'ARENA_REVIEW',
   'GATE_WRITE',
   'SUT_WRITE',
+  'PLUGIN_MANAGE',
+  'CREDENTIAL_MANAGE',
+  'CREDENTIAL_USE',
 ]);
 export const projectRoleSchema = z.enum(['PROJECT_ADMIN', 'DEVELOPER', 'EVALUATOR', 'VIEWER']);
 export const sessionSchema = z.object({
@@ -92,13 +95,80 @@ export const lineageSchema = z.object({
 });
 export const pluginSchema = z.object({
   id,
+  pluginId: id,
+  executionService: z.enum(['PIPELINE', 'EVAL_ENGINE']),
+  capability: z.enum(['ROW', 'BATCH', 'POINTWISE', 'PAIRWISE', 'ADAPTER']),
+  fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
+  revision: z.number().int().positive(),
+  createdAt: timestamp,
+  updatedAt: timestamp,
   name: z.string(),
   description: z.string(),
   version: z.string(),
   kind: z.enum(['OPERATOR', 'EVALUATOR', 'ADAPTER']),
   configSchema: z.record(z.string(), z.unknown()),
-  status: statusSchema,
+  status: z.enum(['ACTIVE', 'DISABLED']),
 });
+/** 已部署插件元信息与项目登记使用同一契约。 */
+export const pluginDescriptorSchema = pluginSchema.omit({
+  id: true,
+  executionService: true,
+  fingerprint: true,
+  revision: true,
+  createdAt: true,
+  updatedAt: true,
+  status: true,
+});
+export const pluginCatalogSchema = z.array(
+  z.object({
+    executionService: z.enum(['PIPELINE', 'EVAL_ENGINE']),
+    descriptor: pluginDescriptorSchema,
+    fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
+  }),
+);
+export const pluginRegisterSchema = z.object({
+  executionService: z.enum(['PIPELINE', 'EVAL_ENGINE']),
+  kind: z.enum(['OPERATOR', 'EVALUATOR', 'ADAPTER']),
+  pluginId: id,
+  version: id,
+  fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
+});
+export const resourceStatusSchema = z.object({
+  status: z.enum(['ACTIVE', 'DISABLED']),
+  expectedRevision: z.number().int().positive(),
+});
+export const revisionSchema = z.object({ expectedRevision: z.number().int().positive() });
+export const pluginValidateSchema = z.object({
+  parameters: z.record(z.string(), z.unknown()).meta({ writeOnly: true }),
+});
+export const schemaValidationSchema = z.object({
+  valid: z.boolean(),
+  violations: z.array(z.object({ path: z.string(), keyword: z.string() })),
+});
+export const credentialSchema = z.object({
+  id,
+  name: z.string(),
+  description: z.string(),
+  kind: z.enum(['API_KEY', 'BEARER_TOKEN', 'SECRET']),
+  status: z.enum(['ACTIVE', 'DISABLED']),
+  revision: z.number().int().positive(),
+  mask: z.literal('********'),
+  createdAt: timestamp,
+  updatedAt: timestamp,
+});
+export const credentialWriteSchema = z.object({
+  name: z.string().trim().min(1).max(100),
+  description: z.string().max(1000),
+  kind: z.enum(['API_KEY', 'BEARER_TOKEN', 'SECRET']),
+  secret: z
+    .string()
+    .min(1)
+    .max(8192)
+    .refine((v) => v.trim().length > 0, '请输入秘密值')
+    .meta({ writeOnly: true }),
+  expectedRevision: z.number().int().nonnegative().optional(),
+});
+export const vaultStatusSchema = z.object({ enabled: z.boolean(), available: z.boolean() });
 export const pipelineNodeSchema = z.object({
   id,
   pluginId: id,
@@ -382,6 +452,15 @@ export type Status = z.infer<typeof statusSchema>;
 export type Page<T> = { items: T[]; total: number; page: number; pageSize: number };
 
 export const schemas = {
+  PluginCatalog: pluginCatalogSchema,
+  PluginRegister: pluginRegisterSchema,
+  PluginValidate: pluginValidateSchema,
+  SchemaValidation: schemaValidationSchema,
+  ResourceStatus: resourceStatusSchema,
+  Revision: revisionSchema,
+  Credential: credentialSchema,
+  CredentialWrite: credentialWriteSchema,
+  VaultStatus: vaultStatusSchema,
   Session: sessionSchema,
   Project: projectSchema,
   Dataset: datasetSchema,

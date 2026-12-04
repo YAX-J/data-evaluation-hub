@@ -3,6 +3,54 @@ import * as c from './contracts';
 import { json, projectPath, request, search, segment } from './http';
 
 export const api = {
+  pluginCatalog: (p: string, signal?: AbortSignal) =>
+    request(projectPath(p, '/plugin-catalog'), c.pluginCatalogSchema, { signal }),
+  registerPlugin: (p: string, values: z.infer<typeof c.pluginRegisterSchema>) =>
+    request(projectPath(p, '/plugins'), c.pluginSchema, json(c.pluginRegisterSchema.parse(values))),
+  pluginStatus: (p: string, id: string, values: z.infer<typeof c.resourceStatusSchema>) =>
+    request(
+      projectPath(p, `/plugins/${segment(id)}/status`),
+      c.pluginSchema,
+      json(c.resourceStatusSchema.parse(values), 'PUT'),
+    ),
+  validatePlugin: (p: string, id: string, parameters: Record<string, unknown>) =>
+    request(
+      projectPath(p, `/plugins/${segment(id)}/validate`),
+      c.schemaValidationSchema,
+      json({ parameters }),
+    ),
+  credentials: (p: string, page: number, query: string, signal?: AbortSignal) =>
+    request(
+      projectPath(p, `/credentials${search({ page, pageSize: 20, query })}`),
+      c.page(c.credentialSchema),
+      { signal },
+    ),
+  vaultStatus: (p: string, signal?: AbortSignal) =>
+    request(projectPath(p, '/credentials/status'), c.vaultStatusSchema, { signal }),
+  createCredential: (p: string, values: z.infer<typeof c.credentialWriteSchema>) =>
+    request(
+      projectPath(p, '/credentials'),
+      c.credentialSchema,
+      json(c.credentialWriteSchema.parse(values)),
+    ),
+  replaceCredential: (p: string, id: string, values: z.infer<typeof c.credentialWriteSchema>) =>
+    request(
+      projectPath(p, `/credentials/${segment(id)}`),
+      c.credentialSchema,
+      json(c.credentialWriteSchema.parse(values), 'PUT'),
+    ),
+  credentialStatus: (p: string, id: string, values: z.infer<typeof c.resourceStatusSchema>) =>
+    request(
+      projectPath(p, `/credentials/${segment(id)}/status`),
+      c.credentialSchema,
+      json(c.resourceStatusSchema.parse(values), 'PUT'),
+    ),
+  rewrapCredential: (p: string, id: string, expectedRevision: number) =>
+    request(
+      projectPath(p, `/credentials/${segment(id)}/rewrap`),
+      c.credentialSchema,
+      json({ expectedRevision }),
+    ),
   me: (signal?: AbortSignal) => request('/auth/me', c.sessionSchema, { signal }),
   login: (values: { username: string; password: string }) =>
     request('/auth/login', c.sessionSchema, json(values)),

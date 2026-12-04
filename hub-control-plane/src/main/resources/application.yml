@@ -166,6 +166,13 @@ hub:
     bootstrap-password: ${HUB_BOOTSTRAP_PASSWORD:}
     internal-token: ${HUB_INTERNAL_SERVICE_TOKEN:}
     secure-cookies: ${HUB_SECURE_COOKIES:true}
+  vault:
+    # 托管密钥独立于数据库，显式启用前保持关闭。
+    enabled: ${HUB_VAULT_ENABLED:false}
+    active-key-id: ${HUB_VAULT_ACTIVE_KEY_ID:v1}
+    keys:
+      v1: ${HUB_VAULT_KEY_V1:}
+      v2: ${HUB_VAULT_KEY_V2:}
 management:
   endpoint:
     health:

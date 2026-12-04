@@ -113,7 +113,7 @@ List<SutAdapter> adapters = ServiceLoader.load(SutAdapter.class).stream()
 
 接口约束位于方法参数、返回值及列表元素上。普通 Java 调用和 ServiceLoader **不会自动执行方法校验**：Spring 业务实现需使用 `@Validated`，非 Spring 调用方需在调用前后使用 Jakarta `ExecutableValidator`。输入输出的字段约束不代替项目授权、样本归属、分区隔离、版本一致性或沙箱执行要求。
 
-F1.2 将 Echo SUT、逐条过滤、批量透传、单点评分和成对平局五个 provider 放在 core 的测试源码和测试注册文件中。它们不进入生产 JAR；生产注册中心、实际适配器/算子/评测器及门禁判定由后续业务功能实现。
+F1.2 将 Echo SUT、逐条过滤、批量透传、单点评分和成对平局五个 provider 放在 core 的测试源码和测试注册文件中。它们不进入生产 JAR。F2.2 已在执行服务实现真实 SPI/Spring 发现，并在控制面实现项目登记；可登记实现还须实现 PluginDescriptorProvider 提供版本化元信息和配置 Schema，详见 [注册中心约定](./plugin-registry-vault.md)。实际业务适配器/算子/评测器及门禁判定仍由后续功能实现。
 
 ## 7. 验证
 

@@ -72,6 +72,8 @@ var draft = DataSample.builder()
 
 ## JSON 与验证
 
+F2.2 新增不可变 PluginDescriptor、补充 SPI PluginDescriptorProvider，以及 registry/credential 请求、响应和密文内部载体；Permission 增加插件管理、凭证管理和凭证使用权限名称。core 不实现发现、Schema 校验、权限判断或加密，业务由执行服务与控制面承担。接入方式见 [插件注册与凭证托管](../docs/api/plugin-registry-vault.md)。
+
 新增 `vo.system.ServiceHealthVO` 只描述 Actuator 探活状态，供内部客户端使用，不代替前端平台健康聚合接口。Feign 注解及自动配置放在 hub-clients，core 不包含远程调用实现。
 
 core 的生产依赖为 Jackson 注解、Jakarta Validation API 和 Lombok，不引入 Spring Boot Starter、Spring Context 或 Jackson Databind。Databind、JUnit 5 和 Hibernate Validator 仅用于测试。普通 Java 调用及 ServiceLoader 不会自动执行 Jakarta 方法校验；业务模块应使用 `@Validated` 或显式的 `ExecutableValidator`。

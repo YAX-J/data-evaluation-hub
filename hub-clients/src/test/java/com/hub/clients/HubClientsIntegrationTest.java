@@ -62,6 +62,19 @@ class HubClientsIntegrationTest {
         assertEquals("UP", evaluation.health().getStatus());
     }
 
+    /** 新增目录及引用客户端真实传输服务令牌和原会话，错误令牌不放行。 */
+    @Test
+    void catalogsAndReferencesPreserveInternalIdentity() {
+        String token="test-service-token-at-least-32-characters";
+        assertEquals("fixture",pipeline.plugins(token).get(0).getPluginId());
+        assertEquals("fixture",evaluation.plugins(token).get(0).getPluginId());
+        assertEquals(403,assertThrows(FeignException.class,()->pipeline.plugins("bad")).status());
+        var credential=controlPlane.credentialReference(token,"HUB_SESSION=test-session","p","ref");
+        assertEquals("********",credential.getMask());
+        assertEquals("ref",credential.getId());
+        assertEquals(403,assertThrows(FeignException.class,()->controlPlane.credentialReference(token,"HUB_SESSION=bad","p","ref")).status());
+    }
+
     /** 验证非成功响应保留异常语义，并且同一次失败不会自动重复请求。 */
     @Test
     void propagatesUpstreamFailureWithoutRetrying() {
@@ -85,6 +98,21 @@ class HubClientsIntegrationTest {
             var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
             server.createContext("/", exchange -> {
                 CALLS.incrementAndGet();
+                String path=exchange.getRequestURI().getPath();
+                if(path.endsWith("/internal/v1/plugins") || path.equals("/control/internal/v1/projects/p/credentials/ref/reference")) {
+                    boolean credential=path.contains("/credentials/");
+                    boolean authorized="test-service-token-at-least-32-characters".equals(exchange.getRequestHeaders().getFirst("X-Hub-Service-Token"))
+                            && (!credential || "HUB_SESSION=test-session".equals(exchange.getRequestHeaders().getFirst("Cookie")));
+                    int result=authorized?200:403;
+                    String content=!authorized?"{}":credential?
+                            "{\"id\":\"ref\",\"name\":\"fixture\",\"description\":\"\",\"kind\":\"SECRET\",\"status\":\"ACTIVE\",\"revision\":1,\"mask\":\"********\"}":
+                            "[{\"pluginId\":\"fixture\",\"version\":\"1\",\"name\":\"fixture\",\"description\":\"\",\"kind\":\"OPERATOR\",\"capability\":\"ROW\",\"configSchema\":{\"type\":\"object\"}}]";
+                    byte[] response=content.getBytes(StandardCharsets.UTF_8);
+                    exchange.getResponseHeaders().set("Content-Type","application/json");
+                    exchange.sendResponseHeaders(result,response.length);
+                    try(var output=exchange.getResponseBody()) { output.write(response); }
+                    return;
+                }
                 boolean expected = exchange.getRequestURI().getPath().matches("(?:/control|/eval)?/actuator/health");
                 int status = expected ? STATUS.get() : 404;
                 byte[] body = (status == 200 ? "{\"status\":\"UP\"}" : "{\"status\":\"DOWN\"}")

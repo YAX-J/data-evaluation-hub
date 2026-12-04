@@ -70,6 +70,7 @@ const Leaderboard = lazy(() => import('./pages/Leaderboard'));
 const Arena = lazy(() => import('./pages/Arena'));
 const Gates = lazy(() => import('./pages/Gates'));
 const Plugins = lazy(() => import('./pages/Plugins'));
+const Credentials = lazy(() => import('./pages/Credentials'));
 const SettingsPage = lazy(() => import('./pages/Settings'));
 
 const groups = [
@@ -96,6 +97,7 @@ const groups = [
     title: '管理',
     items: [
       { to: '/plugins', label: '插件中心', icon: GitBranch },
+      { to: '/credentials', label: '凭证托管', icon: ShieldCheck },
       { to: '/settings', label: '空间设置', icon: Settings },
     ],
   },
@@ -434,6 +436,7 @@ function Shell() {
                 <Route path="/arena" element={<Arena />} />
                 <Route path="/gates" element={<Gates />} />
                 <Route path="/plugins" element={<Plugins />} />
+                <Route path="/credentials" element={<Credentials />} />
                 <Route path="/settings" element={<SettingsPage />} />
                 <Route path="/reports" element={<Navigate to="/evaluations" replace />} />
                 <Route path="*" element={<NotFound />} />

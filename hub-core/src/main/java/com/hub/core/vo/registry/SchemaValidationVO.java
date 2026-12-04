@@ -1,0 +1,17 @@
+package com.hub.core.vo.registry;
+import lombok.*;
+import jakarta.validation.constraints.*;
+import com.hub.core.enums.*;
+import java.util.*;
+import java.time.*;
+
+/** 实际配置校验结果。 */
+@Data @NoArgsConstructor @AllArgsConstructor @Builder
+public class SchemaValidationVO {
+    /** 是否通过。 */
+
+    private boolean valid;
+    /** 安全错误位置。 */
+
+    private List<SchemaViolationVO> violations;
+}

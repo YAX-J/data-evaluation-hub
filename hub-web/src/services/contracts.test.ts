@@ -7,9 +7,45 @@ import {
   projectSchema,
   projectRoleSchema,
   quotaWriteSchema,
+  credentialSchema,
+  credentialWriteSchema,
+  resourceStatusSchema,
+  permissionSchema,
 } from './contracts';
 
 describe('domain contract boundaries', () => {
+  it('accepts only fixed credential masks and keeps secret fields out of metadata', () => {
+    const metadata = {
+      id: 'ref',
+      name: 'key',
+      description: '',
+      kind: 'API_KEY',
+      status: 'ACTIVE',
+      revision: 1,
+      mask: '********',
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+    expect(credentialSchema.safeParse(metadata).success).toBe(true);
+    expect(credentialSchema.safeParse({ ...metadata, mask: 'sk-test-last4' }).success).toBe(false);
+    expect(
+      credentialSchema.parse({ ...metadata, secret: 'test-only', keyId: 'v1' }),
+    ).not.toHaveProperty('secret');
+    expect(
+      credentialSchema.parse({ ...metadata, secret: 'test-only', keyId: 'v1' }),
+    ).not.toHaveProperty('keyId');
+  });
+  it('requires new secret input and positive revisions for status changes', () => {
+    const request = { name: 'test', description: '', kind: 'SECRET', secret: 'test-only' };
+    expect(credentialWriteSchema.safeParse(request).success).toBe(true);
+    expect(credentialWriteSchema.safeParse({ ...request, secret: '' }).success).toBe(false);
+    expect(credentialWriteSchema.safeParse({ ...request, secret: '  ' }).success).toBe(false);
+    expect(resourceStatusSchema.safeParse({ status: 'ACTIVE', expectedRevision: 0 }).success).toBe(
+      false,
+    );
+    for (const permission of ['PLUGIN_MANAGE', 'CREDENTIAL_MANAGE', 'CREDENTIAL_USE'])
+      expect(permissionSchema.safeParse(permission).success).toBe(true);
+  });
   it('requires explicit project permissions rather than inferring privileges from role text', () => {
     expect(
       projectSchema.safeParse({
