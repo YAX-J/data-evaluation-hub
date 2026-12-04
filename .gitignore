@@ -12,3 +12,5 @@ hub-web/.qa/
 *.iml
 /out/
 /config/*.env.local
+# 中间件服务端私有配置可能包含认证哈希，不纳入版本控制。
+/config/*.xml.local

@@ -25,14 +25,26 @@ SELECT length(:'control_password') > 0 AND length(:'pipeline_password') > 0 AND 
 \endif
 
 -- format 的标识符及字面量转义避免特殊字符改变 SQL 语义；已有账号不自动修改密码。
-SELECT format('CREATE ROLE hub_control LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD %L', :'control_password')
+SELECT format('CREATE ROLE hub_control LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD %L', :'control_password')
 WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'hub_control') \gexec
-SELECT format('CREATE ROLE hub_pipeline LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD %L', :'pipeline_password')
+SELECT format('CREATE ROLE hub_pipeline LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD %L', :'pipeline_password')
 WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'hub_pipeline') \gexec
-SELECT format('CREATE ROLE hub_eval LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD %L', :'eval_password')
+SELECT format('CREATE ROLE hub_eval LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD %L', :'eval_password')
 WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'hub_eval') \gexec
 
 -- CREATE DATABASE 必须在事务外执行；存在的数据库不覆盖、不清空、不修改所有者。
+-- 已存在角色不能因名称相同就被视为安全；显式拒绝带管理能力的服务身份。
+SELECT count(*) = 3 AND bool_and(
+    rolcanlogin AND NOT rolsuper AND NOT rolcreatedb AND NOT rolcreaterole
+    AND NOT rolreplication AND NOT rolbypassrls
+) AS service_roles_restricted
+FROM pg_roles
+WHERE rolname IN ('hub_control', 'hub_pipeline', 'hub_eval') \gset
+\if :service_roles_restricted
+\else
+    DO $$ BEGIN RAISE EXCEPTION 'Service roles must be restricted login roles; review existing role privileges'; END $$;
+\endif
+
 SELECT 'CREATE DATABASE hub_control OWNER hub_control TEMPLATE template0 ENCODING ''UTF8'''
 WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'hub_control') \gexec
 SELECT 'CREATE DATABASE hub_pipeline OWNER hub_pipeline TEMPLATE template0 ENCODING ''UTF8'''

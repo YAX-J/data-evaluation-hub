@@ -8,3 +8,4 @@ hub-web/dist
 
 **/.env
 /config/*.env.local
+/config/*.xml.local

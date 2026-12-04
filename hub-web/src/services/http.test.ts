@@ -27,6 +27,7 @@ describe('real API request boundary', () => {
     expect(options.credentials).toBe('same-origin');
     expect(new Headers(options.headers).get('X-XSRF-TOKEN')).toBe('encoded csrf');
     expect(new Headers(options.headers).get('Content-Type')).toBe('application/json');
+    expect(new Headers(options.headers).get('Idempotency-Key')).toMatch(/^[0-9a-f-]{36}$/);
   });
   it('does not set JSON Content-Type for multipart file uploads', async () => {
     setup();
@@ -36,6 +37,32 @@ describe('real API request boundary', () => {
     await request('/imports', z.void(), { method: 'POST', body });
     const options = vi.mocked(fetch).mock.calls[0][1]!;
     expect(new Headers(options.headers).has('Content-Type')).toBe(false);
+    expect(new Headers(options.headers).has('Idempotency-Key')).toBe(true);
+  });
+  it('adds distinct keys to ordinary writes without caching secret request bodies', async () => {
+    setup();
+    const fetcher = vi.fn().mockRejectedValue(new TypeError('lost response'));
+    vi.stubGlobal('fetch', fetcher);
+    for (const key of ['first', 'second']) {
+      await expect(
+        request('/projects/p/credentials', z.void(), {
+          ...json({ secret: 'test-only-secret' }),
+          headers: { 'Idempotency-Key': key },
+        }),
+      ).rejects.toMatchObject({ code: 'NETWORK_ERROR' });
+    }
+    const keys = fetcher.mock.calls.map((call) =>
+      new Headers(call[1].headers).get('Idempotency-Key'),
+    );
+    expect(keys).toEqual(['first', 'second']);
+    fetcher.mockResolvedValue(new Response(null, { status: 204 }));
+    await request('/projects', z.void(), { method: 'DELETE' });
+    await request('/projects', z.void(), { method: 'PATCH' });
+    const first = new Headers(fetcher.mock.calls[2][1].headers);
+    const second = new Headers(fetcher.mock.calls[3][1].headers);
+    expect(first.get('Idempotency-Key')).not.toBe(second.get('Idempotency-Key'));
+    await request('/projects', z.void());
+    expect(new Headers(fetcher.mock.calls[4][1].headers).has('Idempotency-Key')).toBe(false);
   });
   it('rejects HTML fallback and malformed success payloads rather than manufacturing records', async () => {
     vi.stubGlobal(

@@ -27,8 +27,22 @@ public final class ClickHouseClient implements AutoCloseable {
      * 初始化连接参数和超时，不在构造入口执行远程写入。
      *
      * @param properties 已通过约束校验的分析库配置。
+     * @throws IllegalArgumentException 配置缺失、密码空白或连接参数越界时抛出。
      */
     public ClickHouseClient(ClickHouseProperties properties) {
+        if (properties == null
+                || properties.getEndpoint() == null
+                || !properties.isEndpointValid()
+                || properties.getUsername() == null
+                || properties.getUsername().isBlank()
+                || properties.getPassword() == null
+                || properties.getPassword().isBlank()
+                || properties.getDatabase() == null
+                || !properties.getDatabase().matches("[A-Za-z_][A-Za-z0-9_]*")) {
+            // 程序化构造也要失败关闭，不依赖 Spring 绑定校验才能阻止空认证。
+            throw new IllegalArgumentException("ClickHouse 连接配置不完整或不合法");
+        }
+
         endpoint =
                 URI.create(
                         properties.getEndpoint().toASCIIString()

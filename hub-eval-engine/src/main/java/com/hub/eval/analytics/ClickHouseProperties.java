@@ -30,7 +30,7 @@ public class ClickHouseProperties {
     private String username;
 
     /** 从环境注入的连接密码，不参与字符串输出。 */
-    @NotNull
+    @NotBlank
     @ToString.Exclude
     private String password;
 

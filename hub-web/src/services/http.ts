@@ -37,20 +37,27 @@ export async function request<T>(
   init: RequestInit = {},
 ): Promise<T> {
   const headers = new Headers(init.headers);
+  const explicitIdempotencyKey = headers.has('Idempotency-Key');
   headers.set('Accept', 'application/json');
   if (init.body && !(init.body instanceof FormData)) {
     headers.set('Content-Type', 'application/json');
   }
   if (init.method && !['GET', 'HEAD'].includes(init.method)) {
+    if (!explicitIdempotencyKey) {
+      headers.set('Idempotency-Key', crypto.randomUUID());
+    }
     const token = csrfToken();
     if (token) {
       headers.set('X-XSRF-TOKEN', token);
     }
   }
   // 上次响应丢失时复用提交键；成功完成后，相同输入也可以使用新的提交键。
-  const operation = headers.has('Idempotency-Key')
-    ? `${init.method}:${path}:${String(init.body)}`
-    : undefined;
+  // 只有显式声明幂等的调用才缓存重试键，普通写入及秘密请求不保留正文。
+  const containsSecret = path.startsWith('/auth/') || /\/credentials(?:\/|$)/.test(path);
+  const operation =
+    explicitIdempotencyKey && !containsSecret
+      ? `${init.method}:${path}:${String(init.body)}`
+      : undefined;
   if (operation) {
     const previous = pendingOperations.get(operation);
     if (previous && Date.now() - previous.createdAt < 10 * 60_000) {

@@ -71,6 +71,8 @@ export default function Credentials() {
     setError(undefined);
     try {
       const body = { ...values, expectedRevision: row?.revision || 0 };
+      // 已捕获本次提交值，立即清空秘密；失败后也需要重新输入。
+      form.setFieldValue('secret', '');
       if (row) {
         await api.replaceCredential(project, row.id, body);
       } else {

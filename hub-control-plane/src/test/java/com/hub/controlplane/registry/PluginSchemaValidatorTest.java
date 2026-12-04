@@ -43,6 +43,10 @@ class PluginSchemaValidatorTest {
                 List.of(
                         Map.<String, Object>of("$ref", "http://127.0.0.1:1/secret"),
                         Map.<String, Object>of("$ref", "#"),
+                        Map.<String, Object>of("$dynamicRef", "#secret"),
+                        Map.<String, Object>of("$recursiveRef", "#"),
+                        Map.<String, Object>of("$id", "https://example.invalid/schema"),
+                        Map.<String, Object>of("properties", Map.of("x", Map.of("$ref", "#"))),
                         Map.<String, Object>of("$schema", "https://example.invalid/meta"),
                         Map.<String, Object>of("type", "not-a-json-type"),
                         Map.<String, Object>of("description", "x".repeat(65537)))) {
@@ -52,5 +56,22 @@ class PluginSchemaValidatorTest {
         assertThrows(
                 HubException.class,
                 () -> schema2.validate(Map.of(), Map.of("x", "a".repeat(65537))));
+    }
+
+    /** 验证深度上限同时作用于配置和契约，并且空配置不被伪装为有效对象。 */
+    @Test
+    void rejectsDeepSchemasAndParametersWithoutEchoingInput() {
+        var validator = new PluginSchemaValidator();
+        Map<String, Object> deep = Map.of("private-value", "sensitive-input");
+        for (int level = 0; level < 33; level++) {
+            deep = Map.of("child", deep);
+        }
+        var nested = deep;
+        var schemaError = assertThrows(HubException.class, () -> validator.requireSchema(nested));
+        var parameterError =
+                assertThrows(HubException.class, () -> validator.validate(Map.of(), nested));
+        assertFalse(schemaError.getMessage().contains("sensitive-input"));
+        assertFalse(parameterError.getMessage().contains("sensitive-input"));
+        assertThrows(HubException.class, () -> validator.validate(Map.of(), null));
     }
 }

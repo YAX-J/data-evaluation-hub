@@ -98,6 +98,36 @@ class ClickHouseClientTest {
         }
     }
 
+    /** 验证缺少认证或非法地址在联网前被拒绝，错误消息不包含配置值。 */
+    @Test
+    void rejectsMissingCredentialsAndUnsafeConfigurationBeforeConnecting() {
+        assertThrows(IllegalArgumentException.class, () -> new ClickHouseClient(null));
+        for (String password : new String[] {null, "", "  "}) {
+            var configuration = properties();
+            configuration.setPassword(password);
+            assertThrows(IllegalArgumentException.class, () -> new ClickHouseClient(configuration));
+
+            try (var factory = Validation.buildDefaultValidatorFactory()) {
+                assertFalse(factory.getValidator().validate(configuration).isEmpty());
+            }
+        }
+        var configuration = properties();
+        configuration.setEndpoint(URI.create("http://tester:fake-secret@localhost:8123"));
+        var error =
+                assertThrows(
+                        IllegalArgumentException.class, () -> new ClickHouseClient(configuration));
+        assertFalse(error.getMessage().contains("fake-secret"));
+        configuration.setEndpoint(null);
+        assertThrows(IllegalArgumentException.class, () -> new ClickHouseClient(configuration));
+        configuration.setEndpoint(properties().getEndpoint());
+        configuration.setUsername(" ");
+        assertThrows(IllegalArgumentException.class, () -> new ClickHouseClient(configuration));
+        configuration.setUsername("tester");
+        configuration.setDatabase("unsafe;database");
+        assertThrows(IllegalArgumentException.class, () -> new ClickHouseClient(configuration));
+        assertEquals(0, CALLS.get());
+    }
+
     /** 验证地址不能包含凭证、片段或查询，数据库名只能使用安全标识符。 */
     @Test
     void validatesConnectionBoundaries() {

@@ -1,0 +1,9 @@
+# 固定跨平台源码与文档的换行，避免 Windows 检出引入 CRLF 差异。
+*.java text eol=lf
+*.ts text eol=lf
+*.tsx text eol=lf
+*.mjs text eol=lf
+*.sql text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.md text eol=lf

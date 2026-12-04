@@ -143,6 +143,20 @@
         <configuration>
           <!-- 独立 Boot 可执行 JAR 的类位于 BOOT-INF，集成测试直接使用原始 classes 目录。 -->
           <classesDirectory>${project.build.outputDirectory}</classesDirectory>
+          <excludes><exclude>**/*MiddlewareIT.java</exclude></excludes>
+          <systemPropertyVariables><hub.repo-root>${maven.multiModuleProjectDirectory}</hub.repo-root></systemPropertyVariables>
+        </configuration>
+        <executions><execution><goals><goal>integration-test</goal><goal>verify</goal></goals></execution></executions>
+      </plugin></plugins></build>
+    </profile>
+    <!-- 显式运行已有中间件的验收；与会写临时 Schema 的 database-it 分开。 -->
+    <profile>
+      <id>middleware-it</id>
+      <build><plugins><plugin>
+        <groupId>org.apache.maven.plugins</groupId><artifactId>maven-failsafe-plugin</artifactId><version>3.2.5</version>
+        <configuration>
+          <classesDirectory>${project.build.outputDirectory}</classesDirectory>
+          <includes><include>**/*MiddlewareIT.java</include></includes>
           <systemPropertyVariables><hub.repo-root>${maven.multiModuleProjectDirectory}</hub.repo-root></systemPropertyVariables>
         </configuration>
         <executions><execution><goals><goal>integration-test</goal><goal>verify</goal></goals></execution></executions>
