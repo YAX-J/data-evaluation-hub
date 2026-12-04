@@ -4,14 +4,10 @@ import com.hub.core.enums.ErrorCode;
 import com.hub.core.exception.HubException;
 import java.util.List;
 
-/**
- * 模型字段约束工具，统一检查空值、数值范围及集合元素，不执行业务流程。
- */
+/** 模型字段约束工具，统一检查空值、数值范围及集合元素，不执行业务流程。 */
 public final class ContractChecks {
 
-    /**
-     * 禁止实例化该工具类。
-     */
+    /** 禁止实例化该工具类。 */
     private ContractChecks() {}
 
     /**
@@ -56,6 +52,7 @@ public final class ContractChecks {
     public static List<String> strings(List<String> values, String field) {
         required(values, field);
         values.forEach(value -> text(value, field + " entry"));
+
         return List.copyOf(values);
     }
 
@@ -68,7 +65,8 @@ public final class ContractChecks {
      */
     public static String hash(String value) {
         if (value == null || !value.matches("[0-9a-f]{64}")) {
-            throw new HubException(ErrorCode.INVALID_ARGUMENT, "contentHash must be lowercase SHA-256 hex");
+            throw new HubException(
+                    ErrorCode.INVALID_ARGUMENT, "contentHash must be lowercase SHA-256 hex");
         }
         return value;
     }
@@ -85,6 +83,7 @@ public final class ContractChecks {
     public static <T> List<T> elements(List<T> values, String field) {
         required(values, field);
         values.forEach(value -> required(value, field + " entry"));
+
         return List.copyOf(values);
     }
 
@@ -99,9 +98,11 @@ public final class ContractChecks {
      */
     public static <T> List<T> nonEmptyElements(List<T> values, String field) {
         var copy = elements(values, field);
+
         if (copy.isEmpty()) {
             throw new HubException(ErrorCode.INVALID_ARGUMENT, field + " must not be empty");
         }
+
         return copy;
     }
 
@@ -169,11 +170,18 @@ public final class ContractChecks {
      * @return 通过范围检查的数值。
      * @throws com.hub.core.exception.HubException 字段或结构不满足约束时抛出。
      */
-    public static double range(Double value, double minimum, double maximum, String field) {
+    public static double range(
+            Double value,
+            double minimum,
+            double maximum,
+            String field) {
         double checked = finite(required(value, field), field);
+
         if (checked < minimum || checked > maximum) {
-            throw new HubException(ErrorCode.INVALID_ARGUMENT, field + " is outside its allowed range");
+            throw new HubException(
+                    ErrorCode.INVALID_ARGUMENT, field + " is outside its allowed range");
         }
+
         return checked;
     }
 }

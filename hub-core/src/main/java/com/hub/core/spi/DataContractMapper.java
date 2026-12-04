@@ -5,9 +5,7 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import java.util.Map;
 
-/**
- * 字段映射执行接口规范，业务模块负责实现路径读取、必填检查和输出组装。
- */
+/** 字段映射执行接口规范，业务模块负责实现路径读取、必填检查和输出组装。 */
 public interface DataContractMapper {
 
     /**
@@ -18,5 +16,7 @@ public interface DataContractMapper {
      * @return 深层不可修改的标准字段结果。
      * @throws com.hub.core.exception.HubException 输入或业务规则不满足要求时抛出。
      */
-    Map<String, Object> extract(@NotNull @Valid DataContract contract, @NotNull Map<String, Object> payload);
+    Map<String, Object> extract(
+            @NotNull @Valid DataContract contract,
+            @NotNull Map<String, Object> payload);
 }

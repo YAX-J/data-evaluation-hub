@@ -31,6 +31,7 @@ import { formatDate, parseObject, validateDag } from '../lib/pipeline';
 import type { Pipeline } from '../services/contracts';
 
 type OperatorNode = Node<{ label: string; pluginId: string; config: Record<string, unknown> }>;
+
 export default function PipelineEditor() {
   const { pipelineId } = useParams();
   const { projectId, ready, can } = useWorkspace();
@@ -62,7 +63,9 @@ export default function PipelineEditor() {
   const [addForm] = Form.useForm<{ pluginId: string; label: string; config: string }>();
   const selectedNode = nodes.find((node) => node.id === selected);
   useEffect(() => {
-    if (!query.data || initialized.current === query.data.id) return;
+    if (!query.data || initialized.current === query.data.id) {
+      return;
+    }
     initialized.current = query.data.id;
     setName(query.data.name);
     setDescription(query.data.description);
@@ -78,7 +81,9 @@ export default function PipelineEditor() {
   }, [query.data, setNodes, setEdges]);
   useEffect(() => {
     const handler = (event: BeforeUnloadEvent) => {
-      if (dirty) event.preventDefault();
+      if (dirty) {
+        event.preventDefault();
+      }
     };
     window.addEventListener('beforeunload', handler);
     return () => window.removeEventListener('beforeunload', handler);
@@ -93,10 +98,14 @@ export default function PipelineEditor() {
     }));
   const save = useMutation({
     mutationFn: () => {
-      if (!name.trim()) throw new Error('请输入流水线名称。');
+      if (!name.trim()) {
+        throw new Error('请输入流水线名称。');
+      }
       const serialized = serialize();
       const issue = validateDag(serialized, edges);
-      if (issue) throw new Error(issue);
+      if (issue) {
+        throw new Error(issue);
+      }
       return api.savePipeline(projectId, pipelineId, {
         name: name.trim(),
         description,
@@ -108,8 +117,9 @@ export default function PipelineEditor() {
       setDirty(false);
       void message.success('流水线已保存');
       void client.invalidateQueries({ queryKey: ['project', projectId] });
-      if (!pipelineId)
+      if (!pipelineId) {
         void navigate(`/pipelines/${encodeURIComponent(result.id)}`, { replace: true });
+      }
     },
     onError: (error) => void message.error(errorMessage(error)),
   });
@@ -189,11 +199,15 @@ export default function PipelineEditor() {
             edges={edges}
             onNodesChange={(changes) => {
               onNodesChange(changes);
-              if (changes.some((change) => change.type !== 'select')) setDirty(true);
+              if (changes.some((change) => change.type !== 'select')) {
+                setDirty(true);
+              }
             }}
             onEdgesChange={(changes) => {
               onEdgesChange(changes);
-              if (changes.some((change) => change.type !== 'select')) setDirty(true);
+              if (changes.some((change) => change.type !== 'select')) {
+                setDirty(true);
+              }
             }}
             onConnect={connect}
             onNodeDoubleClick={(_, node) => {
@@ -217,6 +231,16 @@ export default function PipelineEditor() {
       </div>
     </>
   );
+  const renderCanvas = () => {
+    if (!ready) {
+      return <Alert type="info" message="连接控制面并选择项目后创建流水线。" />;
+    } else if (pipelineId) {
+      return <QueryState query={query}>{() => canvas}</QueryState>;
+    } else {
+      return canvas;
+    }
+  };
+
   return (
     <>
       <Link
@@ -263,13 +287,7 @@ export default function PipelineEditor() {
           </>
         }
       />
-      {!ready ? (
-        <Alert type="info" message="连接控制面并选择项目后创建流水线。" />
-      ) : pipelineId ? (
-        <QueryState query={query}>{() => canvas}</QueryState>
-      ) : (
-        canvas
-      )}
+      {renderCanvas()}
       {pipelineId && (
         <section className="panel">
           <div className="section-heading">
@@ -376,7 +394,9 @@ export default function PipelineEditor() {
             disabled={!editable}
             onClick={() => {
               try {
-                if (!nodeLabel.trim()) throw new Error('请输入节点名称');
+                if (!nodeLabel.trim()) {
+                  throw new Error('请输入节点名称');
+                }
                 const config = parseObject(nodeConfig);
                 setNodes((current) =>
                   current.map((node) =>

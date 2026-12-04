@@ -11,14 +11,10 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/**
- * 模型载荷的结构校验和深层防御性复制工具，保留数值类型与对象字段顺序。
- */
+/** 模型载荷的结构校验和深层防御性复制工具，保留数值类型与对象字段顺序。 */
 public final class PayloadSnapshot {
 
-    /**
-     * 禁止实例化该工具类。
-     */
+    /** 禁止实例化该工具类。 */
     private PayloadSnapshot() {}
 
     /**
@@ -32,8 +28,10 @@ public final class PayloadSnapshot {
         if (value == null) {
             throw new HubException(ErrorCode.INVALID_ARGUMENT, "payload is required");
         }
+
         @SuppressWarnings("unchecked")
         var result = (Map<String, Object>) freeze(value, new IdentityHashMap<>(), 0);
+
         return result;
     }
 
@@ -58,7 +56,10 @@ public final class PayloadSnapshot {
      * @return 通过结构检查的不可变 JSON 值。
      * @throws com.hub.core.exception.HubException 字段或结构不满足约束时抛出。
      */
-    private static Object freeze(Object value, IdentityHashMap<Object, Boolean> ancestors, int depth) {
+    private static Object freeze(
+            Object value,
+            IdentityHashMap<Object, Boolean> ancestors,
+            int depth) {
         if (depth > 128) {
             throw invalid("JSON nesting exceeds 128 levels");
         }
@@ -66,15 +67,21 @@ public final class PayloadSnapshot {
             return value;
         }
         if (value instanceof Number number) {
-            if (!(number instanceof Byte || number instanceof Short || number instanceof Integer
-                    || number instanceof Long || number instanceof Float || number instanceof Double
-                    || number instanceof BigInteger || number instanceof BigDecimal)) {
+            if (!(number instanceof Byte
+                    || number instanceof Short
+                    || number instanceof Integer
+                    || number instanceof Long
+                    || number instanceof Float
+                    || number instanceof Double
+                    || number instanceof BigInteger
+                    || number instanceof BigDecimal)) {
                 throw invalid("Unsupported JSON number type");
             }
-            if ((number instanceof Double d && !Double.isFinite(d))
-                    || (number instanceof Float f && !Float.isFinite(f))) {
+            if ((number instanceof Double doubleValue && !Double.isFinite(doubleValue))
+                    || (number instanceof Float floatValue && !Float.isFinite(floatValue))) {
                 throw invalid("JSON numbers must be finite");
             }
+
             // 这里只检查数值合法性并保留类型，数值规范化属于业务模块。
             return number;
         }
@@ -82,6 +89,7 @@ public final class PayloadSnapshot {
         if (ancestors.put(value, Boolean.TRUE) != null) {
             throw invalid("Cyclic JSON payload");
         }
+
         try {
             if (value instanceof Map<?, ?> map) {
                 var copy = new LinkedHashMap<String, Object>();
@@ -91,6 +99,7 @@ public final class PayloadSnapshot {
                     }
                     copy.put(key, freeze(entry.getValue(), ancestors, depth + 1));
                 }
+
                 return Collections.unmodifiableMap(copy);
             }
             if (value instanceof List<?> list) {
@@ -98,6 +107,7 @@ public final class PayloadSnapshot {
                 for (Object item : list) {
                     copy.add(freeze(item, ancestors, depth + 1));
                 }
+
                 return Collections.unmodifiableList(copy);
             }
             throw invalid("Payload values must be JSON scalars, maps or lists");

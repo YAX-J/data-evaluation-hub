@@ -4,9 +4,7 @@ import com.hub.core.model.DataSample;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 
-/**
- * 样本规范化与内容指纹验证接口规范，具体算法由业务模块实现。
- */
+/** 样本规范化与内容指纹验证接口规范，具体算法由业务模块实现。 */
 public interface DataSampleFactory {
 
     /**

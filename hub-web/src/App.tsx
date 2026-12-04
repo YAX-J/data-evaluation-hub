@@ -58,19 +58,33 @@ import { replaceSession } from './services/session';
 import { CreateModal, NameFields, NotFound } from './components/common';
 
 const Overview = lazy(() => import('./pages/Overview'));
+
 const Datasets = lazy(() => import('./pages/Datasets'));
+
 const DatasetDetail = lazy(() => import('./pages/DatasetDetail'));
+
 const Pipelines = lazy(() => import('./pages/Pipelines'));
+
 const PipelineEditor = lazy(() => import('./pages/PipelineEditor'));
+
 const Suts = lazy(() => import('./pages/Suts'));
+
 const Suites = lazy(() => import('./pages/Suites'));
+
 const Evaluations = lazy(() => import('./pages/Evaluations'));
+
 const EvaluationDetail = lazy(() => import('./pages/EvaluationDetail'));
+
 const Leaderboard = lazy(() => import('./pages/Leaderboard'));
+
 const Arena = lazy(() => import('./pages/Arena'));
+
 const Gates = lazy(() => import('./pages/Gates'));
+
 const Plugins = lazy(() => import('./pages/Plugins'));
+
 const Credentials = lazy(() => import('./pages/Credentials'));
+
 const SettingsPage = lazy(() => import('./pages/Settings'));
 
 const groups = [
@@ -209,8 +223,9 @@ function Shell() {
     session.data === null ||
     (session.error && 'status' in session.error && session.error.status === 401);
   const projectOptions = projects.data?.items.map((p) => ({ value: p.id, label: p.name })) || [];
-  if (project && !projectOptions.some((option) => option.value === project.id))
+  if (project && !projectOptions.some((option) => option.value === project.id)) {
     projectOptions.unshift({ value: project.id, label: project.name });
+  }
   const connectionProblem = session.isError || isUnauthorized || projects.isError;
   const nav = (
     <>
@@ -231,6 +246,16 @@ function Shell() {
       </div>
     </>
   );
+  const resolveConnectionStatus = () => {
+    if (session.isPending) {
+      return '连接中';
+    } else if (workspace.authenticated) {
+      return '已连接控制面';
+    } else {
+      return '控制面未连接';
+    }
+  };
+
   return (
     <div className={`workspace${collapsed ? ' rail-collapsed' : ''}`}>
       <a href="#main-content" className="skip-link">
@@ -321,11 +346,7 @@ function Shell() {
             <Tooltip title={API_BASE}>
               <span className={`connection-badge ${workspace.authenticated ? 'connected' : ''}`}>
                 <span />
-                {session.isPending
-                  ? '连接中'
-                  : workspace.authenticated
-                    ? '已连接控制面'
-                    : '控制面未连接'}
+                {resolveConnectionStatus()}
               </span>
             </Tooltip>
             <Link className="help-link" to="/settings">
@@ -490,6 +511,7 @@ const client = new QueryClient({
     mutations: { retry: false },
   },
 });
+
 export default function App() {
   return (
     <ErrorBoundary>

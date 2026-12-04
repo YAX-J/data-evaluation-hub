@@ -14,9 +14,7 @@ import java.util.Map;
 import lombok.Builder;
 import lombok.Data;
 
-/**
- * 统一样本领域模型，保存身份、分区、来源和原始内容；构造时不计算或验证内容指纹。
- */
+/** 统一样本领域模型，保存身份、分区、来源和原始内容；构造时不计算或验证内容指纹。 */
 @Data
 public final class DataSample {
 
@@ -62,13 +60,14 @@ public final class DataSample {
      */
     @Builder
     @JsonCreator
-    public DataSample(@JsonProperty("sampleId") String sampleId,
-                      @JsonProperty("modality") Modality modality,
-                      @JsonProperty("split") DataSplit split,
-                      @JsonProperty("sourceLineage") List<String> sourceLineage,
-                      @JsonProperty("tags") List<String> tags,
-                      @JsonProperty("payload") Map<String, Object> payload,
-                      @JsonProperty("contentHash") String contentHash) {
+    public DataSample(
+            @JsonProperty("sampleId") String sampleId,
+            @JsonProperty("modality") Modality modality,
+            @JsonProperty("split") DataSplit split,
+            @JsonProperty("sourceLineage") List<String> sourceLineage,
+            @JsonProperty("tags") List<String> tags,
+            @JsonProperty("payload") Map<String, Object> payload,
+            @JsonProperty("contentHash") String contentHash) {
         this.sampleId = ContractChecks.text(sampleId, "sampleId");
         this.modality = ContractChecks.required(modality, "modality");
         this.split = ContractChecks.required(split, "split");
@@ -89,8 +88,13 @@ public final class DataSample {
      * @param payload 待复制、规范化或提取的 JSON 载荷。
      * @throws com.hub.core.exception.HubException 字段不满足构造约束时抛出。
      */
-    public DataSample(String sampleId, Modality modality, DataSplit split, List<String> sourceLineage,
-                      List<String> tags, Map<String, Object> payload) {
+    public DataSample(
+            String sampleId,
+            Modality modality,
+            DataSplit split,
+            List<String> sourceLineage,
+            List<String> tags,
+            Map<String, Object> payload) {
         this(sampleId, modality, split, sourceLineage, tags, payload, null);
     }
 }

@@ -131,13 +131,29 @@ export default function Gates() {
                       {
                         title: '判定结果',
                         dataIndex: 'status',
-                        render: (value) => (
-                          <Tag
-                            color={value === 'PASS' ? 'green' : value === 'FAIL' ? 'red' : 'gold'}
-                          >
-                            {value === 'PASS' ? '通过' : value === 'FAIL' ? '阻断' : '警告'}
-                          </Tag>
-                        ),
+                        render: (value) => {
+                          const resolveGateColor = () => {
+                            if (value === 'PASS') {
+                              return 'green';
+                            } else if (value === 'FAIL') {
+                              return 'red';
+                            } else {
+                              return 'gold';
+                            }
+                          };
+
+                          const resolveGateLabel = () => {
+                            if (value === 'PASS') {
+                              return '通过';
+                            } else if (value === 'FAIL') {
+                              return '阻断';
+                            } else {
+                              return '警告';
+                            }
+                          };
+
+                          return <Tag color={resolveGateColor()}>{resolveGateLabel()}</Tag>;
+                        },
                       },
                       {
                         title: '判定说明',
@@ -181,8 +197,9 @@ export default function Gates() {
               (rule) => rule.maxRegression != null || rule.maxRegressionRatio != null,
             ) &&
             !values.baselineTaskId
-          )
+          ) {
             throw new Error('配置回归容忍度时必须选择基线任务。');
+          }
           return api.createGate(projectId, {
             ...values,
             baselineTaskId: values.baselineTaskId || null,
@@ -224,7 +241,9 @@ export default function Gates() {
           rules={[
             {
               validator: async (_, value) => {
-                if (!value?.length) throw new Error('至少配置一条规则');
+                if (!value?.length) {
+                  throw new Error('至少配置一条规则');
+                }
               },
             },
           ]}

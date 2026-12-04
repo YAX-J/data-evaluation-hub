@@ -16,8 +16,10 @@ public final class ClickHouseClient implements AutoCloseable {
 
     /** 绑定评测数据库的请求地址。 */
     private final URI endpoint;
+
     /** 当前连接的认证头，不进入日志或异常消息。 */
     private final String authorization;
+
     /** 复用连接的 HTTP 客户端，禁止跟随重定向传递凭证。 */
     private final HttpClient client;
 
@@ -27,12 +29,24 @@ public final class ClickHouseClient implements AutoCloseable {
      * @param properties 已通过约束校验的分析库配置。
      */
     public ClickHouseClient(ClickHouseProperties properties) {
-        endpoint = URI.create(properties.getEndpoint().toASCIIString() + "?database="
-                + URLEncoder.encode(properties.getDatabase(), StandardCharsets.UTF_8) + "&wait_end_of_query=1");
-        authorization = "Basic " + Base64.getEncoder().encodeToString(
-                (properties.getUsername() + ":" + properties.getPassword()).getBytes(StandardCharsets.UTF_8));
-        client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3))
-                .followRedirects(HttpClient.Redirect.NEVER).build();
+        endpoint =
+                URI.create(
+                        properties.getEndpoint().toASCIIString()
+                                + "?database="
+                                + URLEncoder.encode(
+                                        properties.getDatabase(), StandardCharsets.UTF_8)
+                                + "&wait_end_of_query=1");
+        authorization =
+                "Basic "
+                        + Base64.getEncoder()
+                                .encodeToString(
+                                        (properties.getUsername() + ":" + properties.getPassword())
+                                                .getBytes(StandardCharsets.UTF_8));
+        client =
+                HttpClient.newBuilder()
+                        .connectTimeout(Duration.ofSeconds(3))
+                        .followRedirects(HttpClient.Redirect.NEVER)
+                        .build();
     }
 
     /**
@@ -42,6 +56,7 @@ public final class ClickHouseClient implements AutoCloseable {
      */
     public void initializeSchema() throws IOException {
         var resource = new ClassPathResource("analytics/migration/V1__eval_sample_results.sql");
+
         try (var input = resource.getInputStream()) {
             execute(new String(input.readAllBytes(), StandardCharsets.UTF_8));
         }
@@ -59,15 +74,26 @@ public final class ClickHouseClient implements AutoCloseable {
         if (sql == null || sql.isBlank()) {
             throw new IllegalArgumentException("ClickHouse SQL is required");
         }
-        var request = HttpRequest.newBuilder(endpoint).timeout(Duration.ofSeconds(10))
-                .header("Authorization", authorization).header("Content-Type", "text/plain; charset=utf-8")
-                .POST(HttpRequest.BodyPublishers.ofString(sql, StandardCharsets.UTF_8)).build();
+
+        var request =
+                HttpRequest.newBuilder(endpoint)
+                        .timeout(Duration.ofSeconds(10))
+                        .header("Authorization", authorization)
+                        .header("Content-Type", "text/plain; charset=utf-8")
+                        .POST(HttpRequest.BodyPublishers.ofString(sql, StandardCharsets.UTF_8))
+                        .build();
+
         try {
-            var response = client.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            var response =
+                    client.send(
+                            request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+
             if (response.statusCode() != 200) {
                 // 服务端错误正文可能含 SQL 和数据片段，不能回显给健康端点或调用方。
-                throw new IllegalStateException("ClickHouse returned HTTP " + response.statusCode());
+                throw new IllegalStateException(
+                        "ClickHouse returned HTTP " + response.statusCode());
             }
+
             return response.body();
         } catch (InterruptedException exception) {
             Thread.currentThread().interrupt();

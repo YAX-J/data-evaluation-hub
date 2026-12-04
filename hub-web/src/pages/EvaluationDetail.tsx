@@ -243,6 +243,7 @@ function Badcases({ taskId }: { taskId: string }) {
     </>
   );
 }
+
 function Comparison({ taskId }: { taskId: string }) {
   const [baselineId, setBaselineId] = useState<string>();
   const query = useProjectQuery(
@@ -250,20 +251,18 @@ function Comparison({ taskId }: { taskId: string }) {
     (p, signal) => api.compare(p, taskId, baselineId!, signal),
     { enabled: !!baselineId && baselineId !== taskId },
   );
-  return (
-    <>
-      <div className="comparison-select">
-        <label>基线评测任务</label>
-        <ResourceSelect kind="tasks" completedOnly value={baselineId} onChange={setBaselineId} />
-      </div>
-      {baselineId === taskId ? (
-        <Alert type="warning" message="请选择不同于当前任务的基线。" />
-      ) : !baselineId ? (
+  const renderComparison = () => {
+    if (baselineId === taskId) {
+      return <Alert type="warning" message="请选择不同于当前任务的基线。" />;
+    } else if (!baselineId) {
+      return (
         <EmptyState
           title="选择基线以查看逐样本变化"
           description="比较相同评测口径下的样本输出与得分变化。"
         />
-      ) : (
+      );
+    } else {
+      return (
         <QueryState query={query}>
           {(data) => (
             <>
@@ -300,19 +299,41 @@ function Comparison({ taskId }: { taskId: string }) {
                   {
                     title: '分数变化',
                     dataIndex: 'delta',
-                    render: (value) => (
-                      <Tag color={value < 0 ? 'red' : value > 0 ? 'green' : 'default'}>
-                        {value > 0 ? '+' : ''}
-                        {value}
-                      </Tag>
-                    ),
+                    render: (value) => {
+                      const resolveDeltaColor = () => {
+                        if (value < 0) {
+                          return 'red';
+                        } else if (value > 0) {
+                          return 'green';
+                        } else {
+                          return 'default';
+                        }
+                      };
+
+                      return (
+                        <Tag color={resolveDeltaColor()}>
+                          {value > 0 ? '+' : ''}
+                          {value}
+                        </Tag>
+                      );
+                    },
                   },
                 ]}
               />
             </>
           )}
         </QueryState>
-      )}
+      );
+    }
+  };
+
+  return (
+    <>
+      <div className="comparison-select">
+        <label>基线评测任务</label>
+        <ResourceSelect kind="tasks" completedOnly value={baselineId} onChange={setBaselineId} />
+      </div>
+      {renderComparison()}
     </>
   );
 }

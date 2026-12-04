@@ -1,8 +1,9 @@
 package com.hub.controlplane.infrastructure;
 
-import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.Mockito.*;
-
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 import java.util.List;
 import org.apache.kafka.clients.admin.AdminClient;
 import org.apache.kafka.clients.admin.DescribeClusterResult;
@@ -20,8 +21,14 @@ class KafkaConnectivityConfigurationTest {
         var client = mock(AdminClient.class);
         var result = mock(DescribeClusterResult.class);
         when(client.describeCluster()).thenReturn(result);
-        when(result.nodes()).thenReturn(KafkaFuture.completedFuture(List.of(new Node(1, "broker", 9092))));
-        assertEquals(Status.UP, new KafkaConnectivityConfiguration().kafkaHealthIndicator(client).health().getStatus());
+        when(result.nodes())
+                .thenReturn(KafkaFuture.completedFuture(List.of(new Node(1, "broker", 9092))));
+        assertEquals(
+                Status.UP,
+                new KafkaConnectivityConfiguration()
+                        .kafkaHealthIndicator(client)
+                        .health()
+                        .getStatus());
     }
 
     /** 验证空集群不被当作可用连接。 */
@@ -31,7 +38,12 @@ class KafkaConnectivityConfigurationTest {
         var result = mock(DescribeClusterResult.class);
         when(client.describeCluster()).thenReturn(result);
         when(result.nodes()).thenReturn(KafkaFuture.completedFuture(List.of()));
-        assertEquals(Status.DOWN, new KafkaConnectivityConfiguration().kafkaHealthIndicator(client).health().getStatus());
+        assertEquals(
+                Status.DOWN,
+                new KafkaConnectivityConfiguration()
+                        .kafkaHealthIndicator(client)
+                        .health()
+                        .getStatus());
     }
 
     /** 验证认证或元数据错误不会在健康详情中回显敏感内容。 */

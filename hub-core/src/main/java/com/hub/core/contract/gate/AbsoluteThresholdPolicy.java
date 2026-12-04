@@ -9,9 +9,7 @@ import jakarta.validation.constraints.NotNull;
 import lombok.Builder;
 import lombok.Data;
 
-/**
- * 绝对阈值规则声明，阈值使用原始指标单位；构造时不执行指标比较。
- */
+/** 绝对阈值规则声明，阈值使用原始指标单位；构造时不执行指标比较。 */
 @Data
 public final class AbsoluteThresholdPolicy implements GatePolicy {
 
@@ -42,13 +40,15 @@ public final class AbsoluteThresholdPolicy implements GatePolicy {
      */
     @Builder
     @JsonCreator
-    public AbsoluteThresholdPolicy(@JsonProperty("ruleId") String ruleId,
+    public AbsoluteThresholdPolicy(
+            @JsonProperty("ruleId") String ruleId,
             @JsonProperty("metric") String metric,
             @JsonProperty("operator") ComparisonOperator operator,
             @JsonProperty("threshold") Double threshold) {
         this.ruleId = ContractChecks.text(ruleId, "ruleId");
         this.metric = ContractChecks.text(metric, "metric");
         this.operator = ContractChecks.required(operator, "operator");
-        this.threshold = ContractChecks.finite(ContractChecks.required(threshold, "threshold"), "threshold");
+        this.threshold =
+                ContractChecks.finite(ContractChecks.required(threshold, "threshold"), "threshold");
     }
 }

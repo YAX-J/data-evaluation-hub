@@ -7,9 +7,7 @@ import com.hub.core.vo.sut.PredictionResult;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 
-/**
- * 成对评测接口，针对同一样本的左右预测输出给出结果；位置消偏由评测引擎执行。
- */
+/** 成对评测接口，针对同一样本的左右预测输出给出结果；位置消偏由评测引擎执行。 */
 public interface PairwiseEvaluator extends Evaluator {
 
     /**
@@ -23,8 +21,9 @@ public interface PairwiseEvaluator extends Evaluator {
      */
     @NotNull
     @Valid
-    PairwiseResult evaluate(@NotNull @Valid DataSample sample,
-                            @NotNull @Valid PredictionResult left,
-                            @NotNull @Valid PredictionResult right,
-                            @NotNull @Valid EvaluationContext context);
+    PairwiseResult evaluate(
+            @NotNull @Valid DataSample sample,
+            @NotNull @Valid PredictionResult left,
+            @NotNull @Valid PredictionResult right,
+            @NotNull @Valid EvaluationContext context);
 }

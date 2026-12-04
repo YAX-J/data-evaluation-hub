@@ -14,11 +14,15 @@ export class ApiError extends Error {
 }
 
 export const API_BASE = (import.meta.env.VITE_API_BASE_URL || '/api/v1').replace(/\/$/, '');
+
 const TIMEOUT = 30_000;
+
 const pendingOperations = new Map<string, { key: string; createdAt: number }>();
+
 export function clearPendingOperations() {
   pendingOperations.clear();
 }
+
 function csrfToken(): string | undefined {
   const value = document.cookie
     .split('; ')
@@ -34,24 +38,27 @@ export async function request<T>(
 ): Promise<T> {
   const headers = new Headers(init.headers);
   headers.set('Accept', 'application/json');
-  if (init.body && !(init.body instanceof FormData))
+  if (init.body && !(init.body instanceof FormData)) {
     headers.set('Content-Type', 'application/json');
+  }
   if (init.method && !['GET', 'HEAD'].includes(init.method)) {
     const token = csrfToken();
-    if (token) headers.set('X-XSRF-TOKEN', token);
+    if (token) {
+      headers.set('X-XSRF-TOKEN', token);
+    }
   }
-  // Reuse a submission key when the prior response was lost. A new successful
-  // submission can use a new key even if its input happens to be identical.
+  // 上次响应丢失时复用提交键；成功完成后，相同输入也可以使用新的提交键。
   const operation = headers.has('Idempotency-Key')
     ? `${init.method}:${path}:${String(init.body)}`
     : undefined;
   if (operation) {
     const previous = pendingOperations.get(operation);
-    if (previous && Date.now() - previous.createdAt < 10 * 60_000)
+    if (previous && Date.now() - previous.createdAt < 10 * 60_000) {
       headers.set('Idempotency-Key', previous.key);
-    else {
-      if (pendingOperations.size >= 64)
+    } else {
+      if (pendingOperations.size >= 64) {
         pendingOperations.delete(pendingOperations.keys().next().value!);
+      }
       pendingOperations.set(operation, {
         key: headers.get('Idempotency-Key')!,
         createdAt: Date.now(),
@@ -70,25 +77,32 @@ export async function request<T>(
       signal,
     });
   } catch (error) {
-    if (init.signal?.aborted) throw error;
+    if (init.signal?.aborted) {
+      throw error;
+    }
     throw new ApiError(
       signal.aborted ? '请求超时，请稍后重试。' : '无法连接控制面服务，请检查后端服务与代理配置。',
       0,
       signal.aborted ? 'TIMEOUT' : 'NETWORK_ERROR',
     );
   }
-  if (response.status === 401) window.dispatchEvent(new Event('hub:unauthorized'));
+  if (response.status === 401) {
+    window.dispatchEvent(new Event('hub:unauthorized'));
+  }
   if (
     operation &&
     response.status >= 400 &&
     response.status < 500 &&
     ![408, 429].includes(response.status)
-  )
+  ) {
     pendingOperations.delete(operation);
+  }
   if (response.status === 204) {
     const empty = schema.safeParse(undefined);
     if (empty.success) {
-      if (operation) pendingOperations.delete(operation);
+      if (operation) {
+        pendingOperations.delete(operation);
+      }
       return empty.data;
     }
     throw new ApiError('接口返回了空响应，请检查接口契约。', 204, 'INVALID_RESPONSE');
@@ -107,12 +121,17 @@ export async function request<T>(
   }
   if (!response.ok) {
     const parsed = errorSchema.safeParse(payload);
-    const fallback =
-      response.status === 401
-        ? '会话已过期，请重新登录。'
-        : response.status === 403
-          ? '没有访问此资源的权限。'
-          : `请求失败（HTTP ${response.status}）。`;
+    const resolveFallbackMessage = () => {
+      if (response.status === 401) {
+        return '会话已过期，请重新登录。';
+      } else if (response.status === 403) {
+        return '没有访问此资源的权限。';
+      } else {
+        return `请求失败（HTTP ${response.status}）。`;
+      }
+    };
+
+    const fallback = resolveFallbackMessage();
     throw new ApiError(
       parsed.success ? parsed.data.message : fallback,
       response.status,
@@ -121,13 +140,16 @@ export async function request<T>(
     );
   }
   const parsed = schema.safeParse(payload);
-  if (!parsed.success)
+  if (!parsed.success) {
     throw new ApiError(
       '接口响应与约定的数据结构不一致，请联系平台管理员。',
       response.status,
       'INVALID_RESPONSE',
     );
-  if (operation) pendingOperations.delete(operation);
+  }
+  if (operation) {
+    pendingOperations.delete(operation);
+  }
   return parsed.data;
 }
 
@@ -135,13 +157,18 @@ export const json = (body: unknown, method = 'POST'): RequestInit => ({
   method,
   body: JSON.stringify(body),
 });
+
 export const segment = (value: string) => encodeURIComponent(value);
+
 export const projectPath = (projectId: string, path: string) =>
   `/projects/${segment(projectId)}${path}`;
+
 export function search(params: Record<string, string | number | undefined>) {
   const query = new URLSearchParams();
   Object.entries(params).forEach(([key, value]) => {
-    if (value !== undefined && value !== '') query.set(key, String(value));
+    if (value !== undefined && value !== '') {
+      query.set(key, String(value));
+    }
   });
   return query.size ? `?${query}` : '';
 }

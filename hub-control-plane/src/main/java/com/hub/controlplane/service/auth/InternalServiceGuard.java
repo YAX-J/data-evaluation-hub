@@ -14,18 +14,26 @@ import org.springframework.stereotype.Service;
 @Profile("middleware")
 @RequiredArgsConstructor
 public class InternalServiceGuard {
+
     /** 从部署环境注入的服务密钥。 */
     private final GovernanceProperties properties;
 
     /**
      * 使用恒定时间比较校验内部服务密钥，未配置时关闭内部授权入口。
+     *
      * @param actual 请求服务密钥。
      */
     public void require(String actual) {
-        var expected=properties.getInternalToken();
-        if (expected==null || expected.length()<32) throw new HubException(ErrorCode.SERVICE_UNAVAILABLE,"内部授权尚未配置");
-        if (actual==null || !MessageDigest.isEqual(expected.getBytes(StandardCharsets.UTF_8),actual.getBytes(StandardCharsets.UTF_8))) {
-            throw new HubException(ErrorCode.FORBIDDEN,"内部服务身份无效");
+        var expected = properties.getInternalToken();
+
+        if (expected == null || expected.length() < 32) {
+            throw new HubException(ErrorCode.SERVICE_UNAVAILABLE, "内部授权尚未配置");
+        }
+        if (actual == null
+                || !MessageDigest.isEqual(
+                        expected.getBytes(StandardCharsets.UTF_8),
+                        actual.getBytes(StandardCharsets.UTF_8))) {
+            throw new HubException(ErrorCode.FORBIDDEN, "内部服务身份无效");
         }
     }
 }

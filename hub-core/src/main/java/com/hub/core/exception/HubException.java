@@ -4,9 +4,7 @@ import com.hub.core.enums.ErrorCode;
 import java.util.Objects;
 import lombok.Getter;
 
-/**
- * 统一领域异常基类，携带稳定错误码、可读消息及可选的原始异常原因。
- */
+/** 统一领域异常基类，携带稳定错误码、可读消息及可选的原始异常原因。 */
 public class HubException extends RuntimeException {
 
     /** 稳定领域错误码，由调用方映射为协议层响应。 */
@@ -33,7 +31,10 @@ public class HubException extends RuntimeException {
      * @param cause 需要保留的原始异常原因。
      * @throws NullPointerException 错误码为空时抛出。
      */
-    public HubException(ErrorCode errorCode, String message, Throwable cause) {
+    public HubException(
+            ErrorCode errorCode,
+            String message,
+            Throwable cause) {
         super(message, cause);
         this.errorCode = Objects.requireNonNull(errorCode, "errorCode");
     }

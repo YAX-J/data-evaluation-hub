@@ -10,9 +10,7 @@ import java.util.HashSet;
 import org.springframework.stereotype.Service;
 import org.springframework.validation.annotation.Validated;
 
-/**
- * 版本元数据规则校验服务；不访问数据库或对象存储，也不代替资源归属与权限校验。
- */
+/** 版本元数据规则校验服务；不访问数据库或对象存储，也不代替资源归属与权限校验。 */
 @Service
 @Validated
 public class DatasetVersionService {
@@ -27,17 +25,27 @@ public class DatasetVersionService {
         if (version == null) {
             throw new HubException(ErrorCode.INVALID_ARGUMENT, "version is required");
         }
+
         // 保存稳定定位地址，拒绝凭证、临时签名参数和片段。
         var uri = version.getStorageUri();
-        if (!uri.isAbsolute() || uri.getRawUserInfo() != null
-                || uri.getRawQuery() != null || uri.getRawFragment() != null) {
-            throw new HubException(ErrorCode.INVALID_ARGUMENT,
+
+        if (!uri.isAbsolute()
+                || uri.getRawUserInfo() != null
+                || uri.getRawQuery() != null
+                || uri.getRawFragment() != null) {
+            throw new HubException(
+                    ErrorCode.INVALID_ARGUMENT,
                     "storageUri must be absolute and contain no credentials, query or fragment");
         }
+
         // 此处只检查单个版本的父引用；完整图、版本存在与归属另由资源服务校验。
         var parents = version.getParentVersionIds();
-        if (parents.contains(version.getVersionId()) || new HashSet<>(parents).size() != parents.size()) {
-            throw new HubException(ErrorCode.INVALID_LINEAGE, "Parent versions must be unique and exclude this version");
+
+        if (parents.contains(version.getVersionId())
+                || new HashSet<>(parents).size() != parents.size()) {
+            throw new HubException(
+                    ErrorCode.INVALID_LINEAGE,
+                    "Parent versions must be unique and exclude this version");
         }
     }
 
@@ -52,7 +60,8 @@ public class DatasetVersionService {
             throw new HubException(ErrorCode.INVALID_ARGUMENT, "lineage edge is required");
         }
         if (edge.getParentVersionId().equals(edge.getChildVersionId())) {
-            throw new HubException(ErrorCode.INVALID_LINEAGE, "A lineage edge cannot reference itself");
+            throw new HubException(
+                    ErrorCode.INVALID_LINEAGE, "A lineage edge cannot reference itself");
         }
     }
 }

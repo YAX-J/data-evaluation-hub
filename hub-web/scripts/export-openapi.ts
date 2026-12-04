@@ -17,6 +17,7 @@ type Operation = {
   query?: string[];
   multipart?: boolean;
 };
+
 const operations: Operation[] = [
   {
     method: 'get',
@@ -489,13 +490,18 @@ const extras = {
   InviteMember: schemas.MemberWrite,
   ImportDataset: z.object({ version: z.string().min(1), split: z.enum(['TRAIN', 'EVAL', 'GOLD']) }),
 };
+
 const components: Record<string, unknown> = {};
+
 for (const [name, schema] of Object.entries({ ...schemas, ...extras })) {
   const { $schema, ...json } = z.toJSONSchema(schema, { io: 'input' });
   components[name] = json;
 }
+
 const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` });
+
 const paths: Record<string, Record<string, unknown>> = {};
+
 for (const operation of operations) {
   const parameters: unknown[] = [...operation.path.matchAll(/\{(\w+)\}/g)].map((match) => ({
     in: 'path',
@@ -511,7 +517,7 @@ for (const operation of operations) {
     for (const [name, value] of [
       ['page', 1],
       ['pageSize', 20],
-    ] as const)
+    ] as const) {
       parameters.push({
         in: 'query',
         name,
@@ -522,6 +528,7 @@ for (const operation of operations) {
           default: value,
         },
       });
+    }
     parameters.push({
       in: 'query',
       name: 'query',
@@ -529,14 +536,15 @@ for (const operation of operations) {
       description: '按名称或相关资源名搜索',
     });
   }
-  for (const name of operation.query || [])
+  for (const name of operation.query || []) {
     parameters.push({
       in: 'query',
       name,
       required: true,
       schema: { type: 'string', minLength: 1 },
     });
-  if (operation.idempotent)
+  }
+  if (operation.idempotent) {
     parameters.push({
       in: 'header',
       name: 'Idempotency-Key',
@@ -545,9 +553,11 @@ for (const operation of operations) {
       description:
         '以项目、当前主体、接口与请求体为作用域；重复请求返回相同结果；同键不同请求体返回 409',
     });
-  const responseSchema = operation.response
-    ? operation.paged
-      ? {
+  }
+  const resolveResponseSchema = () => {
+    if (operation.response) {
+      if (operation.paged) {
+        return {
           type: 'object',
           required: ['items', 'total', 'page', 'pageSize'],
           properties: {
@@ -556,9 +566,16 @@ for (const operation of operations) {
             page: { type: 'integer', minimum: 1 },
             pageSize: { type: 'integer', minimum: 1 },
           },
-        }
-      : ref(operation.response)
-    : undefined;
+        };
+      } else {
+        return ref(operation.response);
+      }
+    } else {
+      return undefined;
+    }
+  };
+
+  const responseSchema = resolveResponseSchema();
   const responses: Record<string, unknown> = {
     [operation.response ? '200' : '204']: {
       description: '成功。直接返回 JSON，不套额外 data/code 包装。',
@@ -575,8 +592,9 @@ for (const operation of operations) {
     429: '配额或速率限制',
     500: '服务错误',
     503: '依赖不可用',
-  }))
+  })) {
     responses[code] = { description, content: { 'application/json': { schema: ref('ApiError') } } };
+  }
   const entry: Record<string, unknown> = {
     summary: operation.summary,
     operationId: `${operation.method}_${operation.path.replace(/[^a-zA-Z0-9]+/g, '_')}`,
@@ -588,12 +606,13 @@ for (const operation of operations) {
     parameters,
     responses,
   };
-  if (operation.body)
+  if (operation.body) {
     entry.requestBody = {
       required: true,
       content: { 'application/json': { schema: ref(operation.body) } },
     };
-  if (operation.multipart)
+  }
+  if (operation.multipart) {
     entry.requestBody = {
       required: true,
       content: {
@@ -618,8 +637,10 @@ for (const operation of operations) {
         },
       },
     };
+  }
   (paths[operation.path] ||= {})[operation.method] = entry;
 }
+
 const spec = {
   openapi: '3.1.0',
   info: {
@@ -649,11 +670,15 @@ const spec = {
     },
   },
 };
+
 const target = fileURLToPath(new URL('../../docs/api/openapi.json', import.meta.url));
+
 const content = `${JSON.stringify(spec, null, 2)}\n`;
+
 if (process.argv.includes('--check')) {
-  if (readFileSync(target, 'utf8') !== content)
+  if (readFileSync(target, 'utf8') !== content) {
     throw new Error('接口契约已变化，请运行 npm run api:export 并审阅变更。');
+  }
   console.log('OpenAPI 与前端运行时契约一致。');
 } else {
   writeFileSync(target, content);

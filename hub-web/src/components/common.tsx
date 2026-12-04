@@ -40,6 +40,7 @@ export function PageHeader({
     </div>
   );
 }
+
 const statusNames: Record<Status, [string, string]> = {
   DRAFT: ['草稿', 'default'],
   PENDING: ['待处理', 'default'],
@@ -54,10 +55,12 @@ const statusNames: Record<Status, [string, string]> = {
   ACTIVE: ['可用', 'success'],
   DISABLED: ['已停用', 'default'],
 };
+
 export function StatusTag({ status }: { status: Status }) {
   const [label, color] = statusNames[status];
   return <Tag color={color}>{label}</Tag>;
 }
+
 export function ErrorPanel({ error, retry }: { error: unknown; retry?: () => unknown }) {
   return (
     <Alert
@@ -76,6 +79,7 @@ export function ErrorPanel({ error, retry }: { error: unknown; retry?: () => unk
     />
   );
 }
+
 export function QueryState<T>({
   query,
   children,
@@ -90,18 +94,26 @@ export function QueryState<T>({
   action?: ReactNode;
 }) {
   const { ready } = useWorkspace();
-  if (!ready)
+  if (!ready) {
     return (
       <EmptyState
         title="选择项目后开始工作"
         description="连接控制面并选择有权限的项目，查看该空间的数据与任务。"
       />
     );
-  if (query.isPending) return <Skeleton active paragraph={{ rows: 5 }} className="panel" />;
-  if (query.isError) return <ErrorPanel error={query.error} retry={query.refetch} />;
-  if (empty) return <EmptyState title={emptyText} action={action} />;
+  }
+  if (query.isPending) {
+    return <Skeleton active paragraph={{ rows: 5 }} className="panel" />;
+  }
+  if (query.isError) {
+    return <ErrorPanel error={query.error} retry={query.refetch} />;
+  }
+  if (empty) {
+    return <EmptyState title={emptyText} action={action} />;
+  }
   return children(query.data);
 }
+
 export function EmptyState({
   title,
   description,
@@ -122,6 +134,7 @@ export function EmptyState({
     </div>
   );
 }
+
 export function PermissionButton({
   permission,
   ...props
@@ -135,6 +148,7 @@ export function PermissionButton({
     />
   );
 }
+
 export function useListState() {
   const [page, setPage] = useState(1);
   const [query, setQuery] = useState('');
@@ -148,6 +162,7 @@ export function useListState() {
     },
   };
 }
+
 export function ListToolbar({
   search,
   onSearch,
@@ -174,7 +189,9 @@ export function ListToolbar({
             value={input}
             onChange={(event) => {
               setInput(event.target.value);
-              if (!event.target.value) onSearch('');
+              if (!event.target.value) {
+                onSearch('');
+              }
             }}
             onSearch={onSearch}
             className="search-field"
@@ -188,6 +205,7 @@ export function ListToolbar({
     </div>
   );
 }
+
 export function DataTable<T extends object>({
   query,
   columns,
@@ -229,9 +247,11 @@ export function DataTable<T extends object>({
     </QueryState>
   );
 }
+
 export function JsonView({ value }: { value: unknown }) {
   return <pre className="json-view">{JSON.stringify(value, null, 2)}</pre>;
 }
+
 export function JsonField({
   name = 'config',
   label = '参数配置',
@@ -249,8 +269,9 @@ export function JsonField({
         {
           validator: async (_, value) => {
             const data: unknown = JSON.parse(value);
-            if (!data || typeof data !== 'object' || Array.isArray(data))
+            if (!data || typeof data !== 'object' || Array.isArray(data)) {
               throw new Error('请输入有效 JSON 对象');
+            }
           },
         },
       ]}
@@ -259,6 +280,7 @@ export function JsonField({
     </Form.Item>
   );
 }
+
 export function CreateModal<T extends object, R>({
   open,
   onClose,
@@ -290,7 +312,9 @@ export function CreateModal<T extends object, R>({
   const latestInitialValues = useRef(initialValues);
   latestInitialValues.current = initialValues;
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      return;
+    }
     // 每次打开使用最新服务端快照；只在打开边界重置，后台刷新不会覆盖正在输入的内容。
     form.resetFields();
     form.setFieldsValue(
@@ -307,7 +331,9 @@ export function CreateModal<T extends object, R>({
     onSuccess: (result, _, context) => {
       void client.invalidateQueries({ queryKey: ['project', context.projectId] });
       void client.invalidateQueries({ queryKey: ['projects'] });
-      if (currentProject.current !== context.projectId) return;
+      if (currentProject.current !== context.projectId) {
+        return;
+      }
       void message.success(`${submitText}成功`);
       onSuccess?.(result);
       form.resetFields();
@@ -348,6 +374,7 @@ export function CreateModal<T extends object, R>({
     </Modal>
   );
 }
+
 export function NameFields() {
   return (
     <>
@@ -366,6 +393,7 @@ export function NameFields() {
     </>
   );
 }
+
 export function Chart({
   option,
   label,
@@ -380,9 +408,13 @@ export function Chart({
     let disposed = false;
     let instance: import('echarts').ECharts | undefined;
     const observer = new ResizeObserver(() => instance?.resize());
-    if (ref.current) observer.observe(ref.current);
+    if (ref.current) {
+      observer.observe(ref.current);
+    }
     void import('../lib/charts').then(({ echarts }) => {
-      if (disposed || !ref.current) return;
+      if (disposed || !ref.current) {
+        return;
+      }
       instance = echarts.init(ref.current);
       instance.setOption({
         ...option,
@@ -397,6 +429,7 @@ export function Chart({
   }, [option]);
   return <div ref={ref} role="img" aria-label={label} style={{ height, width: '100%' }} />;
 }
+
 export function NotFound() {
   return (
     <Result
@@ -407,4 +440,5 @@ export function NotFound() {
     />
   );
 }
+
 export const plusIcon = <Plus size={16} />;

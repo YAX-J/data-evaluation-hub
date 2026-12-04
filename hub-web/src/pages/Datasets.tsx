@@ -26,7 +26,9 @@ export const modalityNames = {
   VIDEO: '视频',
   STRUCTURED: '结构化',
 };
+
 const visibilityNames = { PRIVATE: '项目私有', SHARED: '受控共享', PUBLIC: '组织公开' };
+
 export default function Datasets() {
   const { projectId } = useWorkspace();
   const list = useListState();

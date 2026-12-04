@@ -34,9 +34,13 @@ public class ClickHouseConfiguration {
     public HealthIndicator clickHouseHealthIndicator(ClickHouseClient client) {
         return () -> {
             try {
-                return "1".equals(client.execute("SELECT 1").strip()) ? Health.up().build() : Health.down().build();
+                return "1".equals(client.execute("SELECT 1").strip())
+                        ? Health.up().build()
+                        : Health.down().build();
             } catch (Exception exception) {
-                return Health.down().withDetail("error", exception.getClass().getSimpleName()).build();
+                return Health.down()
+                        .withDetail("error", exception.getClass().getSimpleName())
+                        .build();
             }
         };
     }

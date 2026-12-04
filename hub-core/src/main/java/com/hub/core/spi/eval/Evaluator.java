@@ -4,9 +4,7 @@ import com.hub.core.enums.EvalMode;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 
-/**
- * 评测插件的公共元数据接口，统一声明指标标识、版本和评测模式。
- */
+/** 评测插件的公共元数据接口，统一声明指标标识、版本和评测模式。 */
 public interface Evaluator {
 
     /**

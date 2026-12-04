@@ -28,6 +28,7 @@ import {
   StatusTag,
   useListState,
 } from '../components/common';
+
 /** 从实际执行目录登记项目插件版本。 */
 export default function Plugins() {
   const { projectId, ready, can } = useWorkspace();
@@ -198,6 +199,7 @@ export default function Plugins() {
     </>
   );
 }
+
 /** 常用字段按 Schema 生成表单，复杂结构使用 JSON，最终由服务端校验。 */
 function PluginConfiguration({
   projectId,
@@ -242,8 +244,9 @@ function PluginConfiguration({
               ),
             )
           : JSON.parse(String(values.jsonText || '{}'));
-      if (!params || Array.isArray(params) || typeof params !== 'object')
+      if (!params || Array.isArray(params) || typeof params !== 'object') {
         throw new Error('配置必须为 JSON 对象');
+      }
       setResult(await api.validatePlugin(projectId, plugin.id, params));
     } catch (e) {
       setError(e instanceof SyntaxError ? new Error('JSON 格式不正确，请检查配置。') : e);
@@ -283,34 +286,49 @@ function PluginConfiguration({
         preserve={false}
       >
         {simple && mode === 'form' ? (
-          Object.entries(properties!).map(([name, p]) => (
-            <Form.Item
-              key={name}
-              name={['parameters', name]}
-              label={name}
-              initialValue={p.type === 'boolean' ? false : undefined}
-              valuePropName={p.type === 'boolean' ? 'checked' : 'value'}
-              rules={[{ required: required.includes(name), message: '请填写必填字段' }]}
-            >
-              {Array.isArray(p.enum) ? (
-                <Select
-                  allowClear
-                  options={p.enum.map((value) => ({ value: String(value), label: String(value) }))}
-                />
-              ) : p.type === 'boolean' ? (
-                <Switch />
-              ) : p.type === 'number' || p.type === 'integer' ? (
-                <InputNumber
-                  style={{ width: '100%' }}
-                  min={typeof p.minimum === 'number' ? p.minimum : undefined}
-                  max={typeof p.maximum === 'number' ? p.maximum : undefined}
-                  precision={p.type === 'integer' ? 0 : undefined}
-                />
-              ) : (
-                <Input maxLength={typeof p.maxLength === 'number' ? p.maxLength : undefined} />
-              )}
-            </Form.Item>
-          ))
+          Object.entries(properties!).map(([name, p]) => {
+            const renderParameterInput = () => {
+              if (Array.isArray(p.enum)) {
+                return (
+                  <Select
+                    allowClear
+                    options={p.enum.map((value) => ({
+                      value: String(value),
+                      label: String(value),
+                    }))}
+                  />
+                );
+              } else if (p.type === 'boolean') {
+                return <Switch />;
+              } else if (p.type === 'number' || p.type === 'integer') {
+                return (
+                  <InputNumber
+                    style={{ width: '100%' }}
+                    min={typeof p.minimum === 'number' ? p.minimum : undefined}
+                    max={typeof p.maximum === 'number' ? p.maximum : undefined}
+                    precision={p.type === 'integer' ? 0 : undefined}
+                  />
+                );
+              } else {
+                return (
+                  <Input maxLength={typeof p.maxLength === 'number' ? p.maxLength : undefined} />
+                );
+              }
+            };
+
+            return (
+              <Form.Item
+                key={name}
+                name={['parameters', name]}
+                label={name}
+                initialValue={p.type === 'boolean' ? false : undefined}
+                valuePropName={p.type === 'boolean' ? 'checked' : 'value'}
+                rules={[{ required: required.includes(name), message: '请填写必填字段' }]}
+              >
+                {renderParameterInput()}
+              </Form.Item>
+            );
+          })
         ) : (
           <Form.Item name="jsonText" label="JSON 配置" rules={[{ required: true }]}>
             <Input.TextArea rows={8} maxLength={65536} />

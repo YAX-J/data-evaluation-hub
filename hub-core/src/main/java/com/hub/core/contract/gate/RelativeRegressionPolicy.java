@@ -10,9 +10,7 @@ import jakarta.validation.constraints.NotNull;
 import lombok.Builder;
 import lombok.Data;
 
-/**
- * 相对基线退化规则声明，保存容忍度、单位和指标方向；回归计算由业务引擎执行。
- */
+/** 相对基线退化规则声明，保存容忍度、单位和指标方向；回归计算由业务引擎执行。 */
 @Data
 public final class RelativeRegressionPolicy implements GatePolicy {
 
@@ -49,7 +47,8 @@ public final class RelativeRegressionPolicy implements GatePolicy {
      */
     @Builder
     @JsonCreator
-    public RelativeRegressionPolicy(@JsonProperty("ruleId") String ruleId,
+    public RelativeRegressionPolicy(
+            @JsonProperty("ruleId") String ruleId,
             @JsonProperty("metric") String metric,
             @JsonProperty("unit") RegressionUnit unit,
             @JsonProperty("tolerance") Double tolerance,

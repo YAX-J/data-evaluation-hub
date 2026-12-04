@@ -1,7 +1,9 @@
 package com.hub.eval.analytics;
 
-import static org.junit.jupiter.api.Assertions.*;
-
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.sun.net.httpserver.HttpServer;
 import jakarta.validation.Validation;
 import java.io.IOException;
@@ -20,14 +22,19 @@ class ClickHouseClientTest {
 
     /** 测试上游返回的 HTTP 状态。 */
     private static final AtomicInteger STATUS = new AtomicInteger(200);
+
     /** 测试上游接收的请求次数。 */
     private static final AtomicInteger CALLS = new AtomicInteger();
+
     /** 最近请求的 UTF-8 正文。 */
     private static final AtomicReference<String> BODY = new AtomicReference<>();
+
     /** 最近请求的查询参数。 */
     private static final AtomicReference<String> QUERY = new AtomicReference<>();
+
     /** 最近请求的测试认证头，仅包含固定假凭证。 */
     private static final AtomicReference<String> AUTHORIZATION = new AtomicReference<>();
+
     /** 当前测试独占的随机端口 HTTP 上游。 */
     private static final HttpServer SERVER = startServer();
 
@@ -48,7 +55,12 @@ class ClickHouseClientTest {
             assertEquals("1\n", client.execute("SELECT '中文'"));
             assertEquals("SELECT '中文'", BODY.get());
             assertEquals("database=hub_eval&wait_end_of_query=1", QUERY.get());
-            assertEquals("Basic " + Base64.getEncoder().encodeToString("tester:fake-secret".getBytes(StandardCharsets.UTF_8)), AUTHORIZATION.get());
+            assertEquals(
+                    "Basic "
+                            + Base64.getEncoder()
+                                    .encodeToString(
+                                            "tester:fake-secret".getBytes(StandardCharsets.UTF_8)),
+                    AUTHORIZATION.get());
         }
     }
 
@@ -56,6 +68,7 @@ class ClickHouseClientTest {
     @Test
     void rejectsFailedResponseWithoutLeakingBodyOrRetrying() {
         STATUS.set(500);
+
         try (var client = new ClickHouseClient(properties())) {
             var error = assertThrows(IllegalStateException.class, () -> client.execute("SELECT 1"));
             assertEquals("ClickHouse returned HTTP 500", error.getMessage());
@@ -68,6 +81,7 @@ class ClickHouseClientTest {
     @Test
     void refusesRedirects() {
         STATUS.set(302);
+
         try (var client = new ClickHouseClient(properties())) {
             assertThrows(IllegalStateException.class, () -> client.execute("SELECT 1"));
             assertEquals(1, CALLS.get());
@@ -91,7 +105,13 @@ class ClickHouseClientTest {
             var validator = factory.getValidator();
             var properties = properties();
             assertTrue(validator.validate(properties).isEmpty());
-            for (String value : new String[]{"file:///tmp/data", "http://user:secret@localhost:8123", "http://localhost:8123?query=SELECT", "http://localhost:8123#fragment"}) {
+            for (String value :
+                    new String[] {
+                        "file:///tmp/data",
+                        "http://user:secret@localhost:8123",
+                        "http://localhost:8123?query=SELECT",
+                        "http://localhost:8123#fragment"
+                    }) {
                 properties.setEndpoint(URI.create(value));
                 assertFalse(validator.validate(properties).isEmpty());
             }
@@ -113,6 +133,7 @@ class ClickHouseClientTest {
         properties.setDatabase("hub_eval");
         properties.setUsername("tester");
         properties.setPassword("fake-secret");
+
         return properties;
     }
 
@@ -124,19 +145,37 @@ class ClickHouseClientTest {
     private static HttpServer startServer() {
         try {
             var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-            server.createContext("/", exchange -> {
-                CALLS.incrementAndGet();
-                BODY.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
-                QUERY.set(exchange.getRequestURI().getRawQuery());
-                AUTHORIZATION.set(exchange.getRequestHeaders().getFirst("Authorization"));
-                if (STATUS.get() == 302) {
-                    exchange.getResponseHeaders().set("Location", "http://127.0.0.1:" + server.getAddress().getPort() + "/redirected");
-                }
-                byte[] body = (STATUS.get() == 200 ? "1\n" : "private-data: SQL server error").getBytes(StandardCharsets.UTF_8);
-                exchange.sendResponseHeaders(STATUS.get(), body.length);
-                try (var output = exchange.getResponseBody()) { output.write(body); }
-            });
+            server.createContext(
+                    "/",
+                    exchange -> {
+                        CALLS.incrementAndGet();
+                        BODY.set(
+                                new String(
+                                        exchange.getRequestBody().readAllBytes(),
+                                        StandardCharsets.UTF_8));
+                        QUERY.set(exchange.getRequestURI().getRawQuery());
+                        AUTHORIZATION.set(exchange.getRequestHeaders().getFirst("Authorization"));
+
+                        if (STATUS.get() == 302) {
+                            exchange.getResponseHeaders()
+                                    .set(
+                                            "Location",
+                                            "http://127.0.0.1:"
+                                                    + server.getAddress().getPort()
+                                                    + "/redirected");
+                        }
+
+                        byte[] body =
+                                (STATUS.get() == 200 ? "1\n" : "private-data: SQL server error")
+                                        .getBytes(StandardCharsets.UTF_8);
+                        exchange.sendResponseHeaders(STATUS.get(), body.length);
+
+                        try (var output = exchange.getResponseBody()) {
+                            output.write(body);
+                        }
+                    });
             server.start();
+
             return server;
         } catch (IOException exception) {
             throw new IllegalStateException("无法启动 ClickHouse HTTP 测试上游", exception);

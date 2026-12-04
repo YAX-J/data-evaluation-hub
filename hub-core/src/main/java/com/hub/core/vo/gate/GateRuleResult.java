@@ -9,9 +9,7 @@ import jakarta.validation.constraints.NotNull;
 import lombok.Builder;
 import lombok.Data;
 
-/**
- * 单条门禁规则的判定数据；不可用的当前值或基线值保留为空。
- */
+/** 单条门禁规则的判定数据；不可用的当前值或基线值保留为空。 */
 @Data
 public final class GateRuleResult {
 
@@ -50,7 +48,8 @@ public final class GateRuleResult {
      */
     @Builder
     @JsonCreator
-    public GateRuleResult(@JsonProperty("ruleId") String ruleId,
+    public GateRuleResult(
+            @JsonProperty("ruleId") String ruleId,
             @JsonProperty("metric") String metric,
             @JsonProperty("status") GateStatus status,
             @JsonProperty("reason") String reason,

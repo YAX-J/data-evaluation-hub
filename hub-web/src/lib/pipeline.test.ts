@@ -9,11 +9,13 @@ const node = (id: string): Pipeline['nodes'][number] => ({
   position: { x: 0, y: 0 },
   config: {},
 });
+
 const edge = (source: string, target: string, id = `${source}-${target}`) => ({
   id,
   source,
   target,
 });
+
 describe('DAG integrity before persistence', () => {
   it('accepts a single operator and a branching acyclic pipeline', () => {
     expect(validateDag([node('a')], [])).toBeUndefined();
@@ -47,10 +49,12 @@ describe('DAG integrity before persistence', () => {
     ).toContain('ID');
   });
 });
+
 describe('operator configuration validation', () => {
   it('accepts objects and rejects arrays, null and malformed JSON', () => {
     expect(parseObject('{"threshold":0.8}')).toEqual({ threshold: 0.8 });
-    for (const input of ['[]', 'null', '42', '{', '"text"'])
+    for (const input of ['[]', 'null', '42', '{', '"text"']) {
       expect(() => parseObject(input)).toThrow();
+    }
   });
 });

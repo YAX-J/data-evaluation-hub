@@ -1,11 +1,15 @@
 package com.hub.core.vo.project;
 
-import com.fasterxml.jackson.annotation.JsonIgnore;
-import com.hub.core.enums.*;
-import jakarta.validation.constraints.*;
-import lombok.*;
-import java.time.*;
-import java.util.*;
+import com.hub.core.enums.Permission;
+import com.hub.core.enums.ProjectRole;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import java.time.OffsetDateTime;
+import java.util.List;
+import lombok.AllArgsConstructor;
+import lombok.Builder;
+import lombok.Data;
+import lombok.NoArgsConstructor;
 
 /** 已授权项目及当前成员角色。 */
 @Data
@@ -13,6 +17,7 @@ import java.util.*;
 @AllArgsConstructor
 @Builder
 public class ProjectVO {
+
     /** 项目标识。 */
     @NotBlank
     private String id;
@@ -36,5 +41,4 @@ public class ProjectVO {
     /** 创建时间。 */
     @NotNull
     private OffsetDateTime createdAt;
-
 }

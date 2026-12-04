@@ -7,9 +7,7 @@ import com.hub.core.vo.sut.PredictionResult;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 
-/**
- * 单点评测接口，针对一个样本及其预测结果生成归一化指标得分。
- */
+/** 单点评测接口，针对一个样本及其预测结果生成归一化指标得分。 */
 public interface PointwiseEvaluator extends Evaluator {
 
     /**
@@ -22,7 +20,8 @@ public interface PointwiseEvaluator extends Evaluator {
      */
     @NotNull
     @Valid
-    MetricScore evaluate(@NotNull @Valid DataSample sample,
-                         @NotNull @Valid PredictionResult prediction,
-                         @NotNull @Valid EvaluationContext context);
+    MetricScore evaluate(
+            @NotNull @Valid DataSample sample,
+            @NotNull @Valid PredictionResult prediction,
+            @NotNull @Valid EvaluationContext context);
 }

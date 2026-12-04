@@ -13,9 +13,7 @@ import java.util.Map;
 import org.springframework.stereotype.Service;
 import org.springframework.validation.annotation.Validated;
 
-/**
- * 样本规范化及内容指纹服务，为不可变样本生成或验证确定性哈希。
- */
+/** 样本规范化及内容指纹服务，为不可变样本生成或验证确定性哈希。 */
 @Service
 @Validated
 public class DataSampleService implements DataSampleFactory {
@@ -33,12 +31,20 @@ public class DataSampleService implements DataSampleFactory {
         // 先规范化稳定快照，避免字段顺序和等值数值表示影响指纹。
         Map<String, Object> normalized = CanonicalJson.snapshot(source.getPayload());
         String hash = fingerprint(source.getModality(), normalized);
+
         // 已有指纹必须验证，不能通过覆盖指纹掩盖内容变化。
         if (source.getContentHash() != null && !hash.equals(source.getContentHash())) {
             throw mismatch();
         }
-        return new DataSample(source.getSampleId(), source.getModality(), source.getSplit(),
-                source.getSourceLineage(), source.getTags(), normalized, hash);
+
+        return new DataSample(
+                source.getSampleId(),
+                source.getModality(),
+                source.getSplit(),
+                source.getSourceLineage(),
+                source.getTags(),
+                normalized,
+                hash);
     }
 
     /**
@@ -50,8 +56,13 @@ public class DataSampleService implements DataSampleFactory {
     @Override
     public void verify(DataSample sample) {
         requireSample(sample);
-        if (sample.getContentHash() == null || !sample.getContentHash().equals(
-                fingerprint(sample.getModality(), CanonicalJson.snapshot(sample.getPayload())))) {
+
+        if (sample.getContentHash() == null
+                || !sample.getContentHash()
+                        .equals(
+                                fingerprint(
+                                        sample.getModality(),
+                                        CanonicalJson.snapshot(sample.getPayload())))) {
             throw mismatch();
         }
     }
@@ -65,10 +76,14 @@ public class DataSampleService implements DataSampleFactory {
      */
     private static String fingerprint(Modality modality, Map<String, Object> payload) {
         // v1 编码包含模态和载荷，不包含身份、分区、来源与标签。
-        String input = "hub-sample-v1\n" + modality.name() + "\n" + CanonicalJson.canonical(payload);
+        String input =
+                "hub-sample-v1\n" + modality.name() + "\n" + CanonicalJson.canonical(payload);
+
         try {
-            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
-                    .digest(input.getBytes(StandardCharsets.UTF_8)));
+            return HexFormat.of()
+                    .formatHex(
+                            MessageDigest.getInstance("SHA-256")
+                                    .digest(input.getBytes(StandardCharsets.UTF_8)));
         } catch (NoSuchAlgorithmException exception) {
             throw new IllegalStateException("SHA-256 is required by the Java platform", exception);
         }
@@ -92,6 +107,8 @@ public class DataSampleService implements DataSampleFactory {
      * @return 不包含样本正文的领域异常。
      */
     private static HubException mismatch() {
-        return new HubException(ErrorCode.CONTENT_HASH_MISMATCH, "Sample contentHash is missing or does not match its content");
+        return new HubException(
+                ErrorCode.CONTENT_HASH_MISMATCH,
+                "Sample contentHash is missing or does not match its content");
     }
 }

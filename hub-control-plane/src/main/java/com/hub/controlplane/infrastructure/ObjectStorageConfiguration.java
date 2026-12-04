@@ -25,9 +25,13 @@ public class ObjectStorageConfiguration {
      */
     @Bean
     public MinioClient objectStorageClient(ObjectStorageProperties properties) {
-        var client = MinioClient.builder().endpoint(properties.getEndpoint())
-                .credentials(properties.getAccessKey(), properties.getSecretKey()).build();
+        var client =
+                MinioClient.builder()
+                        .endpoint(properties.getEndpoint())
+                        .credentials(properties.getAccessKey(), properties.getSecretKey())
+                        .build();
         client.setTimeout(3000, 10000, 10000);
+
         return client;
     }
 
@@ -39,20 +43,33 @@ public class ObjectStorageConfiguration {
      * @return 对象存储真实可用性检查器。
      */
     @Bean
-    public HealthIndicator objectStorageHealthIndicator(MinioClient client, ObjectStorageProperties properties) {
+    public HealthIndicator objectStorageHealthIndicator(
+            MinioClient client,
+            ObjectStorageProperties properties) {
         return () -> {
             try {
-                if (!client.bucketExists(BucketExistsArgs.builder().bucket(properties.getBucket()).build())) {
+                if (!client.bucketExists(
+                        BucketExistsArgs.builder().bucket(properties.getBucket()).build())) {
                     return Health.down().withDetail("reason", "Bucket is not provisioned").build();
                 }
-                var versioning = client.getBucketVersioning(
-                        GetBucketVersioningArgs.builder().bucket(properties.getBucket()).build());
+
+                var versioning =
+                        client.getBucketVersioning(
+                                GetBucketVersioningArgs.builder()
+                                        .bucket(properties.getBucket())
+                                        .build());
+
                 if (versioning.status() != VersioningConfiguration.Status.ENABLED) {
-                    return Health.down().withDetail("reason", "Bucket versioning is required").build();
+                    return Health.down()
+                            .withDetail("reason", "Bucket versioning is required")
+                            .build();
                 }
+
                 return Health.up().build();
             } catch (Exception exception) {
-                return Health.down().withDetail("error", exception.getClass().getSimpleName()).build();
+                return Health.down()
+                        .withDetail("error", exception.getClass().getSimpleName())
+                        .build();
             }
         };
     }

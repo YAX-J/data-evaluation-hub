@@ -1,7 +1,7 @@
 package com.hub.core.spi;
 
-import static org.junit.jupiter.api.Assertions.*;
-
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.hub.core.bo.eval.EvaluationContext;
 import com.hub.core.bo.pipeline.PipelineContext;
 import com.hub.core.dto.sut.SutConfig;
@@ -32,28 +32,27 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
-/**
- * 插件方法约束测试，验证调用参数、返回值、元数据及列表元素上的校验声明。
- */
+/** 插件方法约束测试，验证调用参数、返回值、元数据及列表元素上的校验声明。 */
 class PluginMethodValidationTest {
 
     /** 供测试执行字段和方法约束校验的工厂，测试结束后关闭。 */
     private static ValidatorFactory factory;
 
-    /**
-     * 创建测试用字段和方法校验工厂，使用无需表达式语言的消息插值器。
-     */
+    /** 创建测试用字段和方法校验工厂，使用无需表达式语言的消息插值器。 */
     @BeforeAll
     static void initializeValidation() {
-        factory = Validation.byDefaultProvider().configure()
-                .messageInterpolator(new ParameterMessageInterpolator()).buildValidatorFactory();
+        factory =
+                Validation.byDefaultProvider()
+                        .configure()
+                        .messageInterpolator(new ParameterMessageInterpolator())
+                        .buildValidatorFactory();
     }
 
-    /**
-     * 关闭测试校验工厂并释放相关资源。
-     */
+    /** 关闭测试校验工厂并释放相关资源。 */
     @AfterAll
-    static void closeValidation() { factory.close(); }
+    static void closeValidation() {
+        factory.close();
+    }
 
     /**
      * 验证插件方法的每个必填参数及返回值都能被显式方法校验发现空引用。
@@ -64,15 +63,21 @@ class PluginMethodValidationTest {
      */
     @ParameterizedTest
     @MethodSource("invocations")
-    void validatesEveryInvocationParameterAndRequiredResult(Object plugin, Method method, Object[] parameters) {
+    void validatesEveryInvocationParameterAndRequiredResult(
+            Object plugin,
+            Method method,
+            Object[] parameters) {
         var executable = factory.getValidator().forExecutables();
         assertTrue(executable.validateParameters(plugin, method, parameters).isEmpty());
         for (int index = 0; index < parameters.length; index++) {
             Object[] invalid = parameters.clone();
             invalid[index] = null;
-            assertFalse(executable.validateParameters(plugin, method, invalid).isEmpty(), method + " parameter " + index);
+            assertFalse(
+                    executable.validateParameters(plugin, method, invalid).isEmpty(),
+                    method + " parameter " + index);
         }
-        assertFalse(executable.validateReturnValue(plugin, method, null).isEmpty(), method.toString());
+        assertFalse(
+                executable.validateReturnValue(plugin, method, null).isEmpty(), method.toString());
     }
 
     /**
@@ -88,14 +93,42 @@ class PluginMethodValidationTest {
         var prediction = sut.predict(sample, config);
         var pipeline = new PipelineContext("p", "run", "v1", DataSplit.EVAL, Map.of());
         var eval = new EvaluationContext("p", "eval", "suite@1", Map.of());
+
         return Stream.of(
-                Arguments.of(sut, SutAdapter.class.getMethod("predict", DataSample.class, SutConfig.class), new Object[]{sample, config}),
-                Arguments.of(sut, SutAdapter.class.getMethod("canonicalConfigHash", SutConfig.class), new Object[]{config}),
-                Arguments.of(new SpiFixtures.FilterRow(), RowOperator.class.getMethod("apply", DataSample.class, PipelineContext.class), new Object[]{sample, pipeline}),
-                Arguments.of(new SpiFixtures.IdentityBatch(), BatchOperator.class.getMethod("apply", List.class, PipelineContext.class), new Object[]{List.of(sample), pipeline}),
-                Arguments.of(new SpiFixtures.Pointwise(), PointwiseEvaluator.class.getMethod("evaluate", DataSample.class, PredictionResult.class, EvaluationContext.class), new Object[]{sample, prediction, eval}),
-                Arguments.of(new SpiFixtures.Pairwise(), PairwiseEvaluator.class.getMethod("evaluate", DataSample.class, PredictionResult.class, PredictionResult.class, EvaluationContext.class), new Object[]{sample, prediction, prediction, eval})
-        );
+                Arguments.of(
+                        sut,
+                        SutAdapter.class.getMethod("predict", DataSample.class, SutConfig.class),
+                        new Object[] {sample, config}),
+                Arguments.of(
+                        sut,
+                        SutAdapter.class.getMethod("canonicalConfigHash", SutConfig.class),
+                        new Object[] {config}),
+                Arguments.of(
+                        new SpiFixtures.FilterRow(),
+                        RowOperator.class.getMethod(
+                                "apply", DataSample.class, PipelineContext.class),
+                        new Object[] {sample, pipeline}),
+                Arguments.of(
+                        new SpiFixtures.IdentityBatch(),
+                        BatchOperator.class.getMethod("apply", List.class, PipelineContext.class),
+                        new Object[] {List.of(sample), pipeline}),
+                Arguments.of(
+                        new SpiFixtures.Pointwise(),
+                        PointwiseEvaluator.class.getMethod(
+                                "evaluate",
+                                DataSample.class,
+                                PredictionResult.class,
+                                EvaluationContext.class),
+                        new Object[] {sample, prediction, eval}),
+                Arguments.of(
+                        new SpiFixtures.Pairwise(),
+                        PairwiseEvaluator.class.getMethod(
+                                "evaluate",
+                                DataSample.class,
+                                PredictionResult.class,
+                                PredictionResult.class,
+                                EvaluationContext.class),
+                        new Object[] {sample, prediction, prediction, eval}));
     }
 
     /**
@@ -107,14 +140,23 @@ class PluginMethodValidationTest {
     void rejectsNullElementsWhilePermittingEmptyOperatorResults() throws Exception {
         var executable = factory.getValidator().forExecutables();
         var row = new SpiFixtures.FilterRow();
-        var rowMethod = RowOperator.class.getMethod("apply", DataSample.class, PipelineContext.class);
+        var rowMethod =
+                RowOperator.class.getMethod("apply", DataSample.class, PipelineContext.class);
         assertTrue(executable.validateReturnValue(row, rowMethod, List.of()).isEmpty());
-        assertFalse(executable.validateReturnValue(row, rowMethod, Arrays.asList((DataSample) null)).isEmpty());
+        assertFalse(
+                executable
+                        .validateReturnValue(row, rowMethod, Arrays.asList((DataSample) null))
+                        .isEmpty());
         var batch = new SpiFixtures.IdentityBatch();
         var method = BatchOperator.class.getMethod("apply", List.class, PipelineContext.class);
         var context = new PipelineContext("p", "run", "v1", DataSplit.EVAL, Map.of());
-        assertFalse(executable.validateParameters(batch, method,
-                new Object[]{Arrays.asList((DataSample) null), context}).isEmpty());
+        assertFalse(
+                executable
+                        .validateParameters(
+                                batch,
+                                method,
+                                new Object[] {Arrays.asList((DataSample) null), context})
+                        .isEmpty());
     }
 
     /**
@@ -126,15 +168,39 @@ class PluginMethodValidationTest {
     void validatesPluginIdentityModeAndHashMetadata() throws Exception {
         var executable = factory.getValidator().forExecutables();
         var sut = new SpiFixtures.EchoSut();
-        assertFalse(executable.validateReturnValue(sut, SutAdapter.class.getMethod("type"), " ").isEmpty());
-        assertFalse(executable.validateReturnValue(sut, SutAdapter.class.getMethod("canonicalConfigHash", SutConfig.class), "bad").isEmpty());
+        assertFalse(
+                executable
+                        .validateReturnValue(sut, SutAdapter.class.getMethod("type"), " ")
+                        .isEmpty());
+        assertFalse(
+                executable
+                        .validateReturnValue(
+                                sut,
+                                SutAdapter.class.getMethod("canonicalConfigHash", SutConfig.class),
+                                "bad")
+                        .isEmpty());
         var row = new SpiFixtures.FilterRow();
-        assertFalse(executable.validateReturnValue(row, DataOperator.class.getMethod("id"), "").isEmpty());
-        assertFalse(executable.validateReturnValue(row, DataOperator.class.getMethod("version"), "").isEmpty());
+        assertFalse(
+                executable
+                        .validateReturnValue(row, DataOperator.class.getMethod("id"), "")
+                        .isEmpty());
+        assertFalse(
+                executable
+                        .validateReturnValue(row, DataOperator.class.getMethod("version"), "")
+                        .isEmpty());
         var point = new SpiFixtures.Pointwise();
-        assertFalse(executable.validateReturnValue(point, Evaluator.class.getMethod("id"), "").isEmpty());
-        assertFalse(executable.validateReturnValue(point, Evaluator.class.getMethod("version"), "").isEmpty());
-        assertFalse(executable.validateReturnValue(point, Evaluator.class.getMethod("evalMode"), null).isEmpty());
+        assertFalse(
+                executable
+                        .validateReturnValue(point, Evaluator.class.getMethod("id"), "")
+                        .isEmpty());
+        assertFalse(
+                executable
+                        .validateReturnValue(point, Evaluator.class.getMethod("version"), "")
+                        .isEmpty());
+        assertFalse(
+                executable
+                        .validateReturnValue(point, Evaluator.class.getMethod("evalMode"), null)
+                        .isEmpty());
     }
 
     /**
@@ -143,6 +209,7 @@ class PluginMethodValidationTest {
      * @return 当前场景使用的测试样本。
      */
     private static DataSample sample() {
-        return new DataSample("s", Modality.TEXT, DataSplit.EVAL, List.of(), List.of(), Map.of(), "b".repeat(64));
+        return new DataSample(
+                "s", Modality.TEXT, DataSplit.EVAL, List.of(), List.of(), Map.of(), "b".repeat(64));
     }
 }

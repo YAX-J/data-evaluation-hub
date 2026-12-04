@@ -1,11 +1,13 @@
 package com.hub.core.vo.auth;
 
-import com.fasterxml.jackson.annotation.JsonIgnore;
-import com.hub.core.enums.*;
-import jakarta.validation.constraints.*;
-import lombok.*;
-import java.time.*;
-import java.util.*;
+import com.hub.core.enums.Permission;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import java.util.List;
+import lombok.AllArgsConstructor;
+import lombok.Builder;
+import lombok.Data;
+import lombok.NoArgsConstructor;
 
 /** 当前真实账号及组织级权限；不包含凭证。 */
 @Data
@@ -13,6 +15,7 @@ import java.util.*;
 @AllArgsConstructor
 @Builder
 public class SessionVO {
+
     /** 主体标识。 */
     @NotBlank
     private String id;
@@ -28,5 +31,4 @@ public class SessionVO {
     /** 组织级权限，不包含其他项目权限。 */
     @NotNull
     private List<Permission> permissions;
-
 }

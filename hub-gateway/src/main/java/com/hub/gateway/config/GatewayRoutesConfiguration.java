@@ -2,7 +2,6 @@ package com.hub.gateway.config;
 
 import static org.springframework.cloud.gateway.support.RouteMetadataUtils.CONNECT_TIMEOUT_ATTR;
 import static org.springframework.cloud.gateway.support.RouteMetadataUtils.RESPONSE_TIMEOUT_ATTR;
-
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.cloud.gateway.route.RouteLocator;
 import org.springframework.cloud.gateway.route.builder.RouteLocatorBuilder;
@@ -24,26 +23,58 @@ public class GatewayRoutesConfiguration {
     @Bean
     public RouteLocator hubRoutes(RouteLocatorBuilder builder, GatewayRoutesProperties properties) {
         return builder.routes()
-                .route("hub-pipeline", route -> route.order(10)
-                        .path("/api/v1/projects/{projectId}/pipelines", "/api/v1/projects/{projectId}/pipelines/**")
-                        .metadata(CONNECT_TIMEOUT_ATTR, properties.getConnectTimeoutMillis())
-                        .metadata(RESPONSE_TIMEOUT_ATTR, properties.getResponseTimeoutMillis())
-                        .uri(properties.getPipelineUri()))
-                .route("hub-eval-engine", route -> route.order(20)
-                        .path("/api/v1/projects/{projectId}/suts", "/api/v1/projects/{projectId}/suts/**",
-                                "/api/v1/projects/{projectId}/suites", "/api/v1/projects/{projectId}/suites/**",
-                                "/api/v1/projects/{projectId}/evaluations", "/api/v1/projects/{projectId}/evaluations/**",
-                                "/api/v1/projects/{projectId}/leaderboard", "/api/v1/projects/{projectId}/leaderboard/**",
-                                "/api/v1/projects/{projectId}/gates", "/api/v1/projects/{projectId}/gates/**",
-                                "/api/v1/projects/{projectId}/gate-results", "/api/v1/projects/{projectId}/gate-results/**",
-                                "/api/v1/projects/{projectId}/arena", "/api/v1/projects/{projectId}/arena/**")
-                        .metadata(CONNECT_TIMEOUT_ATTR, properties.getConnectTimeoutMillis())
-                        .metadata(RESPONSE_TIMEOUT_ATTR, properties.getResponseTimeoutMillis())
-                        .uri(properties.getEvalEngineUri()))
-                .route("hub-control-plane", route -> route.order(100).path("/api/v1/**")
-                        .metadata(CONNECT_TIMEOUT_ATTR, properties.getConnectTimeoutMillis())
-                        .metadata(RESPONSE_TIMEOUT_ATTR, properties.getResponseTimeoutMillis())
-                        .uri(properties.getControlPlaneUri()))
+                .route(
+                        "hub-pipeline",
+                        route ->
+                                route.order(10)
+                                        .path(
+                                                "/api/v1/projects/{projectId}/pipelines",
+                                                "/api/v1/projects/{projectId}/pipelines/**")
+                                        .metadata(
+                                                CONNECT_TIMEOUT_ATTR,
+                                                properties.getConnectTimeoutMillis())
+                                        .metadata(
+                                                RESPONSE_TIMEOUT_ATTR,
+                                                properties.getResponseTimeoutMillis())
+                                        .uri(properties.getPipelineUri()))
+                .route(
+                        "hub-eval-engine",
+                        route ->
+                                route.order(20)
+                                        .path(
+                                                "/api/v1/projects/{projectId}/suts",
+                                                "/api/v1/projects/{projectId}/suts/**",
+                                                "/api/v1/projects/{projectId}/suites",
+                                                "/api/v1/projects/{projectId}/suites/**",
+                                                "/api/v1/projects/{projectId}/evaluations",
+                                                "/api/v1/projects/{projectId}/evaluations/**",
+                                                "/api/v1/projects/{projectId}/leaderboard",
+                                                "/api/v1/projects/{projectId}/leaderboard/**",
+                                                "/api/v1/projects/{projectId}/gates",
+                                                "/api/v1/projects/{projectId}/gates/**",
+                                                "/api/v1/projects/{projectId}/gate-results",
+                                                "/api/v1/projects/{projectId}/gate-results/**",
+                                                "/api/v1/projects/{projectId}/arena",
+                                                "/api/v1/projects/{projectId}/arena/**")
+                                        .metadata(
+                                                CONNECT_TIMEOUT_ATTR,
+                                                properties.getConnectTimeoutMillis())
+                                        .metadata(
+                                                RESPONSE_TIMEOUT_ATTR,
+                                                properties.getResponseTimeoutMillis())
+                                        .uri(properties.getEvalEngineUri()))
+                .route(
+                        "hub-control-plane",
+                        route ->
+                                route.order(100)
+                                        .path("/api/v1/**")
+                                        .metadata(
+                                                CONNECT_TIMEOUT_ATTR,
+                                                properties.getConnectTimeoutMillis())
+                                        .metadata(
+                                                RESPONSE_TIMEOUT_ATTR,
+                                                properties.getResponseTimeoutMillis())
+                                        .uri(properties.getControlPlaneUri()))
                 .build();
     }
 }

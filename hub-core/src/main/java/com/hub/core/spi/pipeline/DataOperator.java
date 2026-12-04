@@ -2,9 +2,7 @@ package com.hub.core.spi.pipeline;
 
 import jakarta.validation.constraints.NotBlank;
 
-/**
- * 逐条和批量算子的公共元数据接口，统一声明插件标识与版本。
- */
+/** 逐条和批量算子的公共元数据接口，统一声明插件标识与版本。 */
 public interface DataOperator {
 
     /**

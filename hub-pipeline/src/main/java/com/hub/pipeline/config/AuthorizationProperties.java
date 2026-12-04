@@ -8,6 +8,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 @Data
 @ConfigurationProperties("hub.authorization")
 public class AuthorizationProperties {
+
     /** 至少三十二位的受控服务密钥，不进入日志。 */
     @ToString.Exclude
     private String internalToken;

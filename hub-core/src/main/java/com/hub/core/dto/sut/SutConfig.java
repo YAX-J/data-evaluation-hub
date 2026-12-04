@@ -12,9 +12,7 @@ import lombok.Builder;
 import lombok.Data;
 import lombok.ToString;
 
-/**
- * 被测对象调用配置，固定项目和服务版本；只保存凭证引用，不保存明文密钥。
- */
+/** 被测对象调用配置，固定项目和服务版本；只保存凭证引用，不保存明文密钥。 */
 @Data
 public final class SutConfig {
 
@@ -51,7 +49,8 @@ public final class SutConfig {
      */
     @Builder
     @JsonCreator
-    public SutConfig(@JsonProperty("projectId") String projectId,
+    public SutConfig(
+            @JsonProperty("projectId") String projectId,
             @JsonProperty("sutVersion") String sutVersion,
             @JsonProperty("endpoint") URI endpoint,
             @JsonProperty("credentialRef") String credentialRef,
@@ -59,7 +58,8 @@ public final class SutConfig {
         this.projectId = ContractChecks.text(projectId, "projectId");
         this.sutVersion = ContractChecks.text(sutVersion, "sutVersion");
         this.endpoint = endpoint;
-        this.credentialRef = credentialRef == null ? null : ContractChecks.text(credentialRef, "credentialRef");
+        this.credentialRef =
+                credentialRef == null ? null : ContractChecks.text(credentialRef, "credentialRef");
         this.parameters = PayloadSnapshot.snapshot(parameters);
     }
 }

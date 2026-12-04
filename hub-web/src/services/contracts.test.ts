@@ -43,8 +43,9 @@ describe('domain contract boundaries', () => {
     expect(resourceStatusSchema.safeParse({ status: 'ACTIVE', expectedRevision: 0 }).success).toBe(
       false,
     );
-    for (const permission of ['PLUGIN_MANAGE', 'CREDENTIAL_MANAGE', 'CREDENTIAL_USE'])
+    for (const permission of ['PLUGIN_MANAGE', 'CREDENTIAL_MANAGE', 'CREDENTIAL_USE']) {
       expect(permissionSchema.safeParse(permission).success).toBe(true);
+    }
   });
   it('requires explicit project permissions rather than inferring privileges from role text', () => {
     expect(
@@ -58,10 +59,12 @@ describe('domain contract boundaries', () => {
     ).toBe(false);
   });
   it('accepts the four governed roles and rejects legacy role names', () => {
-    for (const role of ['PROJECT_ADMIN', 'DEVELOPER', 'EVALUATOR', 'VIEWER'])
+    for (const role of ['PROJECT_ADMIN', 'DEVELOPER', 'EVALUATOR', 'VIEWER']) {
       expect(projectRoleSchema.safeParse(role).success).toBe(true);
-    for (const role of ['ADMIN', 'EDITOR', 'OWNER', ''])
+    }
+    for (const role of ['ADMIN', 'EDITOR', 'OWNER', '']) {
       expect(projectRoleSchema.safeParse(role).success).toBe(false);
+    }
   });
   it('keeps quota writes nonnegative and within the JSON safe integer range', () => {
     expect(quotaWriteSchema.safeParse({ storageLimitBytes: 0, monthlyTokenLimit: 0 }).success).toBe(
@@ -86,8 +89,9 @@ describe('domain contract boundaries', () => {
       { concurrency: 257 },
       { samplingRate: 0 },
       { samplingRate: 2 },
-    ])
+    ]) {
       expect(createEvalSchema.safeParse({ ...input, ...invalid }).success).toBe(false);
+    }
   });
   it('requires valid paginated envelopes and nonnegative totals', () => {
     expect(

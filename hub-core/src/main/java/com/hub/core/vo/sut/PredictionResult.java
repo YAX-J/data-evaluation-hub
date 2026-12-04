@@ -13,9 +13,7 @@ import lombok.Builder;
 import lombok.Data;
 import lombok.ToString;
 
-/**
- * 被测对象的预测结果与观测数据；未知耗时和 Token 数保留为空。
- */
+/** 被测对象的预测结果与观测数据；未知耗时和 Token 数保留为空。 */
 @Data
 public final class PredictionResult {
 
@@ -68,7 +66,8 @@ public final class PredictionResult {
      */
     @Builder
     @JsonCreator
-    public PredictionResult(@JsonProperty("sampleId") String sampleId,
+    public PredictionResult(
+            @JsonProperty("sampleId") String sampleId,
             @JsonProperty("sutVersion") String sutVersion,
             @JsonProperty("output") Map<String, Object> output,
             @JsonProperty("latencyMs") Long latencyMs,

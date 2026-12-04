@@ -5,6 +5,7 @@ import type { z } from 'zod';
 import type { sessionSchema } from './contracts';
 
 type Session = z.infer<typeof sessionSchema>;
+
 const user: Session = {
   id: 'user',
   name: '联调账号',

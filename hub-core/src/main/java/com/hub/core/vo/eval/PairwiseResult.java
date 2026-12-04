@@ -10,9 +10,7 @@ import jakarta.validation.constraints.NotNull;
 import lombok.Builder;
 import lombok.Data;
 
-/**
- * 成对评测结果，显式记录左右得分、胜负或待复核状态，不在模型中推算胜者。
- */
+/** 成对评测结果，显式记录左右得分、胜负或待复核状态，不在模型中推算胜者。 */
 @Data
 public final class PairwiseResult {
 
@@ -45,7 +43,8 @@ public final class PairwiseResult {
      */
     @Builder
     @JsonCreator
-    public PairwiseResult(@JsonProperty("outcome") PairwiseOutcome outcome,
+    public PairwiseResult(
+            @JsonProperty("outcome") PairwiseOutcome outcome,
             @JsonProperty("leftScore") MetricScore leftScore,
             @JsonProperty("rightScore") MetricScore rightScore,
             @JsonProperty("reason") String reason) {

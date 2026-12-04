@@ -8,6 +8,7 @@ import {
   AriaComponent,
 } from 'echarts/components';
 import { CanvasRenderer } from 'echarts/renderers';
+
 echarts.use([
   BarChart,
   LineChart,
@@ -19,4 +20,5 @@ echarts.use([
   AriaComponent,
   CanvasRenderer,
 ]);
+
 export { echarts };

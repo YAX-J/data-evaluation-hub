@@ -22,15 +22,21 @@ public class RequestTraceFilter implements GlobalFilter, Ordered {
     @Override
     public Mono<Void> filter(ServerWebExchange exchange, GatewayFilterChain chain) {
         String requestId = UUID.randomUUID().toString();
-        var request = exchange.getRequest().mutate().headers(headers -> {
-            headers.remove("X-User-Id");
-            headers.remove("X-Project-Id");
-            headers.remove("X-Roles");
-            headers.remove("X-Internal-Token");
-            headers.remove("X-Hub-Service-Token");
-            headers.set("X-Request-Id", requestId);
-        }).build();
+        var request =
+                exchange.getRequest()
+                        .mutate()
+                        .headers(
+                                headers -> {
+                                    headers.remove("X-User-Id");
+                                    headers.remove("X-Project-Id");
+                                    headers.remove("X-Roles");
+                                    headers.remove("X-Internal-Token");
+                                    headers.remove("X-Hub-Service-Token");
+                                    headers.set("X-Request-Id", requestId);
+                                })
+                        .build();
         exchange.getResponse().getHeaders().set("X-Request-Id", requestId);
+
         return chain.filter(exchange.mutate().request(request).build());
     }
 

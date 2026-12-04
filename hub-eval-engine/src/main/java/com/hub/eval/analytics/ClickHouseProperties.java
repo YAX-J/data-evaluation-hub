@@ -39,11 +39,15 @@ public class ClickHouseProperties {
      *
      * @return 地址为空或符合约束时为真，空值另由 NotNull 检查。
      */
-    @AssertTrue(message = "ClickHouse endpoint must use HTTP(S) without credentials, query or fragment")
+    @AssertTrue(
+            message = "ClickHouse endpoint must use HTTP(S) without credentials, query or fragment")
     public boolean isEndpointValid() {
-        return endpoint == null || (("http".equalsIgnoreCase(endpoint.getScheme())
-                || "https".equalsIgnoreCase(endpoint.getScheme())) && endpoint.getHost() != null
-                && endpoint.getRawUserInfo() == null && endpoint.getRawQuery() == null
-                && endpoint.getRawFragment() == null);
+        return endpoint == null
+                || (("http".equalsIgnoreCase(endpoint.getScheme())
+                                || "https".equalsIgnoreCase(endpoint.getScheme()))
+                        && endpoint.getHost() != null
+                        && endpoint.getRawUserInfo() == null
+                        && endpoint.getRawQuery() == null
+                        && endpoint.getRawFragment() == null);
     }
 }

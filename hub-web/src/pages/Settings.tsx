@@ -76,8 +76,11 @@ export default function Settings() {
       input:
         { kind: 'remove'; subject: string; project: string } | { kind: 'archive'; project: string },
     ) => {
-      if (input.kind === 'archive') await api.archiveProject(input.project);
-      else await api.removeMember(input.project, input.subject);
+      if (input.kind === 'archive') {
+        await api.archiveProject(input.project);
+      } else {
+        await api.removeMember(input.project, input.subject);
+      }
       return input;
     },
     onSuccess: (input) => {

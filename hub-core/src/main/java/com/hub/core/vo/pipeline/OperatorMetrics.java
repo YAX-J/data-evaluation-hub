@@ -7,9 +7,7 @@ import jakarta.validation.constraints.PositiveOrZero;
 import lombok.Builder;
 import lombok.Data;
 
-/**
- * 算子执行计数与耗时的数据载体；扩展算子的输出数量可以大于输入数量。
- */
+/** 算子执行计数与耗时的数据载体；扩展算子的输出数量可以大于输入数量。 */
 @Data
 public final class OperatorMetrics {
 
@@ -45,7 +43,8 @@ public final class OperatorMetrics {
      */
     @Builder
     @JsonCreator
-    public OperatorMetrics(@JsonProperty("inputCount") long inputCount,
+    public OperatorMetrics(
+            @JsonProperty("inputCount") long inputCount,
             @JsonProperty("outputCount") long outputCount,
             @JsonProperty("filteredCount") long filteredCount,
             @JsonProperty("errorCount") long errorCount,

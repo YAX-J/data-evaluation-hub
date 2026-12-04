@@ -14,14 +14,19 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.reactive.server.WebTestClient;
 
 /** 验证网关的服务名路由真正使用负载均衡，并保留无实例时的失败语义。 */
-@SpringBootTest(classes = HubGatewayApplication.class, webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-        properties = {"hub.gateway.pipeline-uri=lb://hub-pipeline",
-                "hub.gateway.eval-engine-uri=lb://missing-evaluation-service"})
+@SpringBootTest(
+        classes = HubGatewayApplication.class,
+        webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+        properties = {
+            "hub.gateway.pipeline-uri=lb://hub-pipeline",
+            "hub.gateway.eval-engine-uri=lb://missing-evaluation-service"
+        })
 @ActiveProfiles("local")
 class GatewayDiscoveryIntegrationTest {
 
     /** 注册到测试发现客户端的真实 HTTP 上游。 */
     private static final HttpServer UPSTREAM = startUpstream();
+
     /** 连接当前随机端口网关的客户端。 */
     private final WebTestClient client;
 
@@ -42,15 +47,22 @@ class GatewayDiscoveryIntegrationTest {
      */
     @DynamicPropertySource
     static void registerInstance(DynamicPropertyRegistry registry) {
-        registry.add("spring.cloud.discovery.client.simple.instances.hub-pipeline[0].uri",
+        registry.add(
+                "spring.cloud.discovery.client.simple.instances.hub-pipeline[0].uri",
                 () -> "http://127.0.0.1:" + UPSTREAM.getAddress().getPort());
     }
 
     /** 验证服务名解析得到实例后，仍然保留原始项目路径。 */
     @Test
     void resolvesServiceNameBeforeForwarding() {
-        client.get().uri("/api/v1/projects/p/pipelines").exchange().expectStatus().isOk()
-                .expectBody().jsonPath("$.path").isEqualTo("/api/v1/projects/p/pipelines");
+        client.get()
+                .uri("/api/v1/projects/p/pipelines")
+                .exchange()
+                .expectStatus()
+                .isOk()
+                .expectBody()
+                .jsonPath("$.path")
+                .isEqualTo("/api/v1/projects/p/pipelines");
     }
 
     /** 验证没有可用实例时返回 503，而不是伪造成功或退回其他服务。 */
@@ -67,16 +79,21 @@ class GatewayDiscoveryIntegrationTest {
     private static HttpServer startUpstream() {
         try {
             var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-            server.createContext("/", exchange -> {
-                byte[] response = ("{\"path\":\"" + exchange.getRequestURI().getPath() + "\"}")
-                        .getBytes(StandardCharsets.UTF_8);
-                exchange.getResponseHeaders().set("Content-Type", "application/json");
-                exchange.sendResponseHeaders(200, response.length);
-                try (var output = exchange.getResponseBody()) {
-                    output.write(response);
-                }
-            });
+            server.createContext(
+                    "/",
+                    exchange -> {
+                        byte[] response =
+                                ("{\"path\":\"" + exchange.getRequestURI().getPath() + "\"}")
+                                        .getBytes(StandardCharsets.UTF_8);
+                        exchange.getResponseHeaders().set("Content-Type", "application/json");
+                        exchange.sendResponseHeaders(200, response.length);
+
+                        try (var output = exchange.getResponseBody()) {
+                            output.write(response);
+                        }
+                    });
             server.start();
+
             return server;
         } catch (IOException exception) {
             throw new IllegalStateException("无法启动服务发现测试上游", exception);

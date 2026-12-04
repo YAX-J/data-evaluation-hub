@@ -11,9 +11,7 @@ import lombok.Builder;
 import lombok.Data;
 import lombok.ToString;
 
-/**
- * 评测调用上下文，固定项目、评测任务、套件版本及插件参数。
- */
+/** 评测调用上下文，固定项目、评测任务、套件版本及插件参数。 */
 @Data
 public final class EvaluationContext {
 
@@ -45,7 +43,8 @@ public final class EvaluationContext {
      */
     @Builder
     @JsonCreator
-    public EvaluationContext(@JsonProperty("projectId") String projectId,
+    public EvaluationContext(
+            @JsonProperty("projectId") String projectId,
             @JsonProperty("evalTaskId") String evalTaskId,
             @JsonProperty("suiteVersion") String suiteVersion,
             @JsonProperty("parameters") Map<String, Object> parameters) {

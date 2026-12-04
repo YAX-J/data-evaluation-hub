@@ -1,8 +1,11 @@
 import { z } from 'zod';
 
 const id = z.string().min(1);
+
 const count = z.number().int().nonnegative();
+
 const timestamp = z.string().datetime({ offset: true });
+
 export const permissionSchema = z.enum([
   'PROJECT_CREATE',
   'USER_MANAGE',
@@ -18,13 +21,16 @@ export const permissionSchema = z.enum([
   'CREDENTIAL_MANAGE',
   'CREDENTIAL_USE',
 ]);
+
 export const projectRoleSchema = z.enum(['PROJECT_ADMIN', 'DEVELOPER', 'EVALUATOR', 'VIEWER']);
+
 export const sessionSchema = z.object({
   id,
   name: z.string(),
   email: z.string(),
   permissions: z.array(permissionSchema),
 });
+
 export const projectSchema = z.object({
   id,
   name: z.string(),
@@ -33,6 +39,7 @@ export const projectSchema = z.object({
   permissions: z.array(permissionSchema),
   createdAt: timestamp,
 });
+
 export const page = <T extends z.ZodType>(schema: T) =>
   z.object({
     items: z.array(schema),
@@ -40,6 +47,7 @@ export const page = <T extends z.ZodType>(schema: T) =>
     page: z.number().int().positive(),
     pageSize: z.number().int().positive(),
   });
+
 export const statusSchema = z.enum([
   'DRAFT',
   'PENDING',
@@ -54,6 +62,7 @@ export const statusSchema = z.enum([
   'ACTIVE',
   'DISABLED',
 ]);
+
 export const datasetSchema = z.object({
   id,
   name: z.string(),
@@ -64,6 +73,7 @@ export const datasetSchema = z.object({
   sampleCount: count,
   updatedAt: timestamp,
 });
+
 export const versionSchema = z.object({
   id,
   version: z.string(),
@@ -76,6 +86,7 @@ export const versionSchema = z.object({
   privacyStatus: z.enum(['PENDING', 'PASSED', 'FAILED']),
   leakageStatus: z.enum(['PENDING', 'PASSED', 'FAILED']),
 });
+
 export const sampleSchema = z.object({
   id,
   modality: z.string(),
@@ -83,6 +94,7 @@ export const sampleSchema = z.object({
   payload: z.record(z.string(), z.unknown()),
   tags: z.array(z.string()),
 });
+
 export const lineageSchema = z.object({
   nodes: z.array(
     z.object({
@@ -93,6 +105,7 @@ export const lineageSchema = z.object({
   ),
   edges: z.array(z.object({ id, source: id, target: id })),
 });
+
 export const pluginSchema = z.object({
   id,
   pluginId: id,
@@ -109,6 +122,7 @@ export const pluginSchema = z.object({
   configSchema: z.record(z.string(), z.unknown()),
   status: z.enum(['ACTIVE', 'DISABLED']),
 });
+
 /** 已部署插件元信息与项目登记使用同一契约。 */
 export const pluginDescriptorSchema = pluginSchema.omit({
   id: true,
@@ -119,6 +133,7 @@ export const pluginDescriptorSchema = pluginSchema.omit({
   updatedAt: true,
   status: true,
 });
+
 export const pluginCatalogSchema = z.array(
   z.object({
     executionService: z.enum(['PIPELINE', 'EVAL_ENGINE']),
@@ -126,6 +141,7 @@ export const pluginCatalogSchema = z.array(
     fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
   }),
 );
+
 export const pluginRegisterSchema = z.object({
   executionService: z.enum(['PIPELINE', 'EVAL_ENGINE']),
   kind: z.enum(['OPERATOR', 'EVALUATOR', 'ADAPTER']),
@@ -133,18 +149,23 @@ export const pluginRegisterSchema = z.object({
   version: id,
   fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
 });
+
 export const resourceStatusSchema = z.object({
   status: z.enum(['ACTIVE', 'DISABLED']),
   expectedRevision: z.number().int().positive(),
 });
+
 export const revisionSchema = z.object({ expectedRevision: z.number().int().positive() });
+
 export const pluginValidateSchema = z.object({
   parameters: z.record(z.string(), z.unknown()).meta({ writeOnly: true }),
 });
+
 export const schemaValidationSchema = z.object({
   valid: z.boolean(),
   violations: z.array(z.object({ path: z.string(), keyword: z.string() })),
 });
+
 export const credentialSchema = z.object({
   id,
   name: z.string(),
@@ -156,6 +177,7 @@ export const credentialSchema = z.object({
   createdAt: timestamp,
   updatedAt: timestamp,
 });
+
 export const credentialWriteSchema = z.object({
   name: z.string().trim().min(1).max(100),
   description: z.string().max(1000),
@@ -168,7 +190,9 @@ export const credentialWriteSchema = z.object({
     .meta({ writeOnly: true }),
   expectedRevision: z.number().int().nonnegative().optional(),
 });
+
 export const vaultStatusSchema = z.object({ enabled: z.boolean(), available: z.boolean() });
+
 export const pipelineNodeSchema = z.object({
   id,
   pluginId: id,
@@ -176,7 +200,9 @@ export const pipelineNodeSchema = z.object({
   position: z.object({ x: z.number(), y: z.number() }),
   config: z.record(z.string(), z.unknown()),
 });
+
 export const pipelineEdgeSchema = z.object({ id, source: id, target: id });
+
 export const pipelineSchema = z.object({
   id,
   name: z.string(),
@@ -185,6 +211,7 @@ export const pipelineSchema = z.object({
   edges: z.array(pipelineEdgeSchema),
   updatedAt: timestamp,
 });
+
 export const runSchema = z.object({
   id,
   name: z.string(),
@@ -194,6 +221,7 @@ export const runSchema = z.object({
   error: z.string().nullable(),
   outputVersionId: id.nullable(),
 });
+
 export const sutSchema = z.object({
   id,
   name: z.string(),
@@ -205,6 +233,7 @@ export const sutSchema = z.object({
   status: statusSchema,
   createdAt: timestamp,
 });
+
 export const suiteSchema = z.object({
   id,
   name: z.string(),
@@ -214,12 +243,14 @@ export const suiteSchema = z.object({
   config: z.record(z.string(), z.unknown()),
   createdAt: timestamp,
 });
+
 export const evalTaskSchema = runSchema.extend({
   suiteId: id,
   sutIds: z.array(id),
   completedSamples: count,
   totalSamples: count,
 });
+
 export const reportSchema = z.object({
   taskId: id,
   name: z.string(),
@@ -249,6 +280,7 @@ export const reportSchema = z.object({
     currency: z.string(),
   }),
 });
+
 export const badcaseSchema = z.object({
   id,
   sampleId: id,
@@ -259,6 +291,7 @@ export const badcaseSchema = z.object({
   score: z.number().nullable(),
   feedbackDatasetVersionId: id.nullable(),
 });
+
 export const comparisonSchema = z.object({
   improved: count,
   unchanged: count,
@@ -267,6 +300,7 @@ export const comparisonSchema = z.object({
     z.object({ sampleId: id, baseline: z.string(), candidate: z.string(), delta: z.number() }),
   ),
 });
+
 export const leaderboardSchema = z.object({
   sutId: id,
   sutName: z.string(),
@@ -277,6 +311,7 @@ export const leaderboardSchema = z.object({
   currency: z.string(),
   evaluatedAt: timestamp,
 });
+
 export const gateRuleSchema = z.object({
   metric: z.string().min(1),
   operator: z.enum(['GTE', 'LTE', 'EQ']),
@@ -285,6 +320,7 @@ export const gateRuleSchema = z.object({
   maxRegressionRatio: z.number().nonnegative().nullable(),
   hardBlocker: z.boolean(),
 });
+
 export const gateSchema = z.object({
   id,
   name: z.string(),
@@ -295,6 +331,7 @@ export const gateSchema = z.object({
   enabled: z.boolean(),
   updatedAt: timestamp,
 });
+
 export const gateResultSchema = z.object({
   id,
   policyId: id,
@@ -306,6 +343,7 @@ export const gateResultSchema = z.object({
   mrId: z.string().nullable(),
   pipelineUrl: z.string().nullable(),
 });
+
 export const arenaSchema = z.object({
   id,
   prompt: z.string(),
@@ -314,6 +352,7 @@ export const arenaSchema = z.object({
   dimensions: z.array(z.string()),
   expiresAt: timestamp,
 });
+
 export const activitySchema = z.object({
   id,
   title: z.string(),
@@ -321,6 +360,7 @@ export const activitySchema = z.object({
   status: statusSchema,
   createdAt: timestamp,
 });
+
 export const overviewSchema = z.object({
   datasetCount: count,
   sampleCount: count,
@@ -331,6 +371,7 @@ export const overviewSchema = z.object({
   activities: z.array(activitySchema),
   trend: z.array(z.object({ date: z.string(), completed: count, failed: count })),
 });
+
 export const healthSchema = z.object({
   status: z.enum(['UP', 'DEGRADED', 'DOWN']),
   version: z.string(),
@@ -342,18 +383,22 @@ export const healthSchema = z.object({
     }),
   ),
 });
+
 export const memberSchema = z.object({
   id,
   name: z.string(),
   email: z.string(),
   role: projectRoleSchema,
 });
+
 // 配额计数必须在 JavaScript 安全整数范围内，避免大整数被静默舍入后重新提交。
 const safeCount = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
+
 export const quotaWriteSchema = z.object({
   storageLimitBytes: safeCount,
   monthlyTokenLimit: safeCount,
 });
+
 export const quotaSchema = quotaWriteSchema.extend({
   storageUsedBytes: safeCount,
   storageReservedBytes: safeCount,
@@ -361,6 +406,7 @@ export const quotaSchema = quotaWriteSchema.extend({
   monthlyTokensReserved: safeCount,
   month: z.string().regex(/^\d{4}-\d{2}$/),
 });
+
 export const auditEventSchema = z.object({
   id,
   projectId: id,
@@ -369,8 +415,11 @@ export const auditEventSchema = z.object({
   resourceId: id,
   createdAt: timestamp,
 });
+
 export const memberWriteSchema = z.object({ email: z.email().max(200), role: projectRoleSchema });
+
 export const memberRoleWriteSchema = z.object({ role: projectRoleSchema });
+
 export const createUserSchema = z.object({
   username: z.string().regex(/^[A-Za-z0-9_.@-]{3,100}$/),
   name: z.string().trim().min(1).max(100),
@@ -385,6 +434,7 @@ export const createUserSchema = z.object({
     ),
   projectCreator: z.boolean(),
 });
+
 export const errorSchema = z.object({
   code: z.string(),
   message: z.string(),
@@ -395,11 +445,13 @@ export const createProjectSchema = z.object({
   name: z.string().trim().min(1).max(80),
   description: z.string().max(1000),
 });
+
 export const createDatasetSchema = z.object({
   name: z.string().trim().min(1).max(80),
   description: z.string().max(1000),
   modality: datasetSchema.shape.modality,
 });
+
 export const createSutSchema = sutSchema
   .pick({
     name: true,
@@ -415,15 +467,19 @@ export const createSutSchema = sutSchema
     endpoint: z.url().refine((v) => /^https?:/.test(v), '服务地址必须使用 HTTP 或 HTTPS'),
     credentialRef: z.string().trim().min(1),
   });
+
 export const createSuiteSchema = suiteSchema
   .omit({ id: true, createdAt: true })
   .extend({ name: z.string().trim().min(1), evaluatorIds: z.array(id).min(1) });
+
 export const createPipelineSchema = pipelineSchema
   .omit({ id: true, updatedAt: true })
   .extend({ name: z.string().trim().min(1), nodes: z.array(pipelineNodeSchema).min(1) });
+
 export const createGateSchema = gateSchema
   .omit({ id: true, updatedAt: true })
   .extend({ name: z.string().trim().min(1) });
+
 export const createEvalSchema = z.object({
   name: z.string().trim().min(1),
   suiteId: id,
@@ -431,6 +487,7 @@ export const createEvalSchema = z.object({
   concurrency: z.number().int().min(1).max(256),
   samplingRate: z.number().min(0.01).max(1),
 });
+
 export const voteSchema = z.object({
   preference: z.enum(['LEFT', 'RIGHT', 'TIE', 'BOTH_BAD']),
   reason: z.string().max(4000),
@@ -438,17 +495,29 @@ export const voteSchema = z.object({
 });
 
 export type Permission = z.infer<typeof permissionSchema>;
+
 export type Project = z.infer<typeof projectSchema>;
+
 export type Dataset = z.infer<typeof datasetSchema>;
+
 export type DatasetVersion = z.infer<typeof versionSchema>;
+
 export type Pipeline = z.infer<typeof pipelineSchema>;
+
 export type Sut = z.infer<typeof sutSchema>;
+
 export type Suite = z.infer<typeof suiteSchema>;
+
 export type EvalTask = z.infer<typeof evalTaskSchema>;
+
 export type Report = z.infer<typeof reportSchema>;
+
 export type Gate = z.infer<typeof gateSchema>;
+
 export type Plugin = z.infer<typeof pluginSchema>;
+
 export type Status = z.infer<typeof statusSchema>;
+
 export type Page<T> = { items: T[]; total: number; page: number; pageSize: number };
 
 export const schemas = {

@@ -1,9 +1,14 @@
 package com.hub.controlplane.infrastructure;
 
-import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.*;
-
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
+import static org.mockito.Mockito.when;
 import io.minio.BucketExistsArgs;
 import io.minio.GetBucketVersioningArgs;
 import io.minio.MinioClient;
@@ -18,14 +23,23 @@ class ObjectStorageConfigurationTest {
     /** 验证配置开关与字段绑定能创建真实 SDK 客户端，关闭时不要求远程连接参数。 */
     @Test
     void bindsEnabledClientWithoutRequiringStorageForDisabledMode() {
-        var runner = new ApplicationContextRunner().withUserConfiguration(ObjectStorageConfiguration.class);
-        runner.run(context -> assertNull(context.getBeanProvider(MinioClient.class).getIfAvailable()));
-        runner.withPropertyValues("hub.object-storage.enabled=true", "hub.object-storage.endpoint=http://127.0.0.1:9000",
-                "hub.object-storage.access-key=tester", "hub.object-storage.secret-key=fake-secret")
-                .run(context -> {
-                    assertNotNull(context.getBean(MinioClient.class));
-                    assertEquals("hub-datasets", context.getBean(ObjectStorageProperties.class).getBucket());
-                });
+        var runner =
+                new ApplicationContextRunner()
+                        .withUserConfiguration(ObjectStorageConfiguration.class);
+        runner.run(
+                context -> assertNull(context.getBeanProvider(MinioClient.class).getIfAvailable()));
+        runner.withPropertyValues(
+                        "hub.object-storage.enabled=true",
+                        "hub.object-storage.endpoint=http://127.0.0.1:9000",
+                        "hub.object-storage.access-key=tester",
+                        "hub.object-storage.secret-key=fake-secret")
+                .run(
+                        context -> {
+                            assertNotNull(context.getBean(MinioClient.class));
+                            assertEquals(
+                                    "hub-datasets",
+                                    context.getBean(ObjectStorageProperties.class).getBucket());
+                        });
     }
 
     /**
@@ -38,8 +52,12 @@ class ObjectStorageConfigurationTest {
         var client = mock(MinioClient.class);
         when(client.bucketExists(any(BucketExistsArgs.class))).thenReturn(true);
         when(client.getBucketVersioning(any(GetBucketVersioningArgs.class)))
-                .thenReturn(new VersioningConfiguration(VersioningConfiguration.Status.ENABLED, null));
-        var health = new ObjectStorageConfiguration().objectStorageHealthIndicator(client, properties()).health();
+                .thenReturn(
+                        new VersioningConfiguration(VersioningConfiguration.Status.ENABLED, null));
+        var health =
+                new ObjectStorageConfiguration()
+                        .objectStorageHealthIndicator(client, properties())
+                        .health();
         assertEquals(Status.UP, health.getStatus());
     }
 
@@ -52,7 +70,10 @@ class ObjectStorageConfigurationTest {
     void rejectsMissingBucketWithoutProvisioningIt() throws Exception {
         var client = mock(MinioClient.class);
         when(client.bucketExists(any(BucketExistsArgs.class))).thenReturn(false);
-        var health = new ObjectStorageConfiguration().objectStorageHealthIndicator(client, properties()).health();
+        var health =
+                new ObjectStorageConfiguration()
+                        .objectStorageHealthIndicator(client, properties())
+                        .health();
         assertEquals(Status.DOWN, health.getStatus());
         verify(client).bucketExists(any(BucketExistsArgs.class));
         verifyNoMoreInteractions(client);
@@ -68,8 +89,15 @@ class ObjectStorageConfigurationTest {
         var client = mock(MinioClient.class);
         when(client.bucketExists(any(BucketExistsArgs.class))).thenReturn(true);
         when(client.getBucketVersioning(any(GetBucketVersioningArgs.class)))
-                .thenReturn(new VersioningConfiguration(VersioningConfiguration.Status.SUSPENDED, null));
-        assertEquals(Status.DOWN, new ObjectStorageConfiguration().objectStorageHealthIndicator(client, properties()).health().getStatus());
+                .thenReturn(
+                        new VersioningConfiguration(
+                                VersioningConfiguration.Status.SUSPENDED, null));
+        assertEquals(
+                Status.DOWN,
+                new ObjectStorageConfiguration()
+                        .objectStorageHealthIndicator(client, properties())
+                        .health()
+                        .getStatus());
     }
 
     /**
@@ -80,8 +108,12 @@ class ObjectStorageConfigurationTest {
     @Test
     void hidesRemoteFailureDetailsAndSecrets() throws Exception {
         var client = mock(MinioClient.class);
-        when(client.bucketExists(any(BucketExistsArgs.class))).thenThrow(new IllegalStateException("fake-secret"));
-        var health = new ObjectStorageConfiguration().objectStorageHealthIndicator(client, properties()).health();
+        when(client.bucketExists(any(BucketExistsArgs.class)))
+                .thenThrow(new IllegalStateException("fake-secret"));
+        var health =
+                new ObjectStorageConfiguration()
+                        .objectStorageHealthIndicator(client, properties())
+                        .health();
         assertEquals(Status.DOWN, health.getStatus());
         assertFalse(health.toString().contains("fake-secret"));
         assertFalse(properties().toString().contains("fake-secret"));
@@ -98,6 +130,7 @@ class ObjectStorageConfigurationTest {
         properties.setAccessKey("tester");
         properties.setSecretKey("fake-secret");
         properties.setBucket("hub-datasets");
+
         return properties;
     }
 }

@@ -11,9 +11,7 @@ import java.util.List;
 import lombok.Builder;
 import lombok.Data;
 
-/**
- * 数据集不可变版本的元数据模型；发布、父版本关系和存储地址规则由控制面校验。
- */
+/** 数据集不可变版本的元数据模型；发布、父版本关系和存储地址规则由控制面校验。 */
 @Data
 public final class DatasetVersion {
 
@@ -65,14 +63,15 @@ public final class DatasetVersion {
      */
     @Builder
     @JsonCreator
-    public DatasetVersion(@JsonProperty("versionId") String versionId,
-                          @JsonProperty("projectId") String projectId,
-                          @JsonProperty("datasetId") String datasetId,
-                          @JsonProperty("version") String version,
-                          @JsonProperty("contentHash") String contentHash,
-                          @JsonProperty("storageUri") URI storageUri,
-                          @JsonProperty("schemaJson") String schemaJson,
-                          @JsonProperty("parentVersionIds") List<String> parentVersionIds) {
+    public DatasetVersion(
+            @JsonProperty("versionId") String versionId,
+            @JsonProperty("projectId") String projectId,
+            @JsonProperty("datasetId") String datasetId,
+            @JsonProperty("version") String version,
+            @JsonProperty("contentHash") String contentHash,
+            @JsonProperty("storageUri") URI storageUri,
+            @JsonProperty("schemaJson") String schemaJson,
+            @JsonProperty("parentVersionIds") List<String> parentVersionIds) {
         this.versionId = ContractChecks.text(versionId, "versionId");
         this.projectId = ContractChecks.text(projectId, "projectId");
         this.datasetId = ContractChecks.text(datasetId, "datasetId");

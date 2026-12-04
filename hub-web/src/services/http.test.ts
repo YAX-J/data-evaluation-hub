@@ -7,6 +7,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
+
 const setup = () => {
   vi.stubGlobal('document', { cookie: 'XSRF-TOKEN=encoded%20csrf' });
   vi.stubGlobal('window', new EventTarget());

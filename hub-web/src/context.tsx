@@ -21,7 +21,9 @@ function useWorkspaceState() {
       try {
         return await api.me(signal);
       } catch (error) {
-        if (error instanceof ApiError && error.status === 401) return null;
+        if (error instanceof ApiError && error.status === 401) {
+          return null;
+        }
         throw error;
       }
     },
@@ -41,7 +43,9 @@ function useWorkspaceState() {
 
   function switchProject(value: string) {
     const target = projects.data?.items.find((item) => item.id === value);
-    if (!target) return;
+    if (!target) {
+      return;
+    }
     void queryClient.cancelQueries({ queryKey: ['project'] });
     queryClient.removeQueries({ queryKey: ['project'] });
     setSelected(target);
@@ -49,15 +53,18 @@ function useWorkspaceState() {
     try {
       localStorage.setItem('hub:project', value);
     } catch {
-      /* storage is optional */
+      // 浏览器存储不可用时，仍保留当前会话中的项目选择。
     }
   }
 
   useEffect(() => {
-    if (!projects.data) return;
+    if (!projects.data) {
+      return;
+    }
     const current = projects.data.items.find((item) => item.id === projectId);
-    if (current) setSelected(current);
-    else if (!projectSearch && projectPage === 1 && !selected) {
+    if (current) {
+      setSelected(current);
+    } else if (!projectSearch && projectPage === 1 && !selected) {
       const first = projects.data.items[0];
       setProjectId(first?.id || '');
       setSelected(first);
@@ -104,15 +111,20 @@ function useWorkspaceState() {
 }
 
 const WorkspaceContext = createContext<ReturnType<typeof useWorkspaceState> | null>(null);
+
 export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const value = useWorkspaceState();
   return <WorkspaceContext.Provider value={value}>{children}</WorkspaceContext.Provider>;
 }
+
 export function useWorkspace() {
   const value = useContext(WorkspaceContext);
-  if (!value) throw new Error('WorkspaceProvider is required');
+  if (!value) {
+    throw new Error('WorkspaceProvider is required');
+  }
   return value;
 }
+
 export function useProjectQuery<T>(
   key: unknown[],
   fetcher: (project: string, signal: AbortSignal) => Promise<T>,
@@ -122,8 +134,9 @@ export function useProjectQuery<T>(
   return useQuery({
     queryKey: ['project', projectId, ...key],
     queryFn: ({ signal }) => {
-      if (!ready || !projectId)
+      if (!ready || !projectId) {
         throw new ApiError('请先连接控制面并选择项目。', 0, 'PROJECT_REQUIRED');
+      }
       return fetcher(projectId, signal);
     },
     enabled: ready && options?.enabled !== false,
@@ -137,9 +150,13 @@ export function useProjectQuery<T>(
     refetchIntervalInBackground: false,
   });
 }
+
 export function errorMessage(error: unknown) {
-  if (error instanceof ApiError)
+  if (error instanceof ApiError) {
     return `${error.message}${error.traceId ? `（追踪编号：${error.traceId}）` : ''}`;
-  if (error instanceof Error) return error.message;
+  }
+  if (error instanceof Error) {
+    return error.message;
+  }
   return '操作失败，请稍后重试。';
 }

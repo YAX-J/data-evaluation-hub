@@ -7,9 +7,7 @@ import jakarta.validation.constraints.NotBlank;
 import lombok.Builder;
 import lombok.Data;
 
-/**
- * 父版本到子版本的血缘声明，保留生产操作及运行标识；关系合法性由控制面判断。
- */
+/** 父版本到子版本的血缘声明，保留生产操作及运行标识；关系合法性由控制面判断。 */
 @Data
 public final class LineageEdge {
 
@@ -45,11 +43,12 @@ public final class LineageEdge {
      */
     @Builder
     @JsonCreator
-    public LineageEdge(@JsonProperty("projectId") String projectId,
-                       @JsonProperty("parentVersionId") String parentVersionId,
-                       @JsonProperty("childVersionId") String childVersionId,
-                       @JsonProperty("operation") String operation,
-                       @JsonProperty("runId") String runId) {
+    public LineageEdge(
+            @JsonProperty("projectId") String projectId,
+            @JsonProperty("parentVersionId") String parentVersionId,
+            @JsonProperty("childVersionId") String childVersionId,
+            @JsonProperty("operation") String operation,
+            @JsonProperty("runId") String runId) {
         this.projectId = ContractChecks.text(projectId, "projectId");
         this.parentVersionId = ContractChecks.text(parentVersionId, "parentVersionId");
         this.childVersionId = ContractChecks.text(childVersionId, "childVersionId");

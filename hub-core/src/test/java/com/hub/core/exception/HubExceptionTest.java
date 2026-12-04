@@ -1,18 +1,16 @@
 package com.hub.core.exception;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import com.hub.core.enums.ErrorCode;
 import org.junit.jupiter.api.Test;
 
-import static org.junit.jupiter.api.Assertions.*;
-
-/**
- * 领域异常测试，验证错误码、消息和原始原因的保留行为。
- */
+/** 领域异常测试，验证错误码、消息和原始原因的保留行为。 */
 class HubExceptionTest {
 
-    /**
-     * 验证领域异常保留错误码、可读消息及可选原始原因，并拒绝缺失错误码。
-     */
+    /** 验证领域异常保留错误码、可读消息及可选原始原因，并拒绝缺失错误码。 */
     @Test
     void preservesStableCodeReadableMessageAndOptionalCause() {
         var cause = new IllegalArgumentException("failure");

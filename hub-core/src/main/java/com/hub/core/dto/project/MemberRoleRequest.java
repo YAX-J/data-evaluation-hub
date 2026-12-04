@@ -1,11 +1,11 @@
 package com.hub.core.dto.project;
 
-import com.fasterxml.jackson.annotation.JsonIgnore;
-import com.hub.core.enums.*;
-import jakarta.validation.constraints.*;
-import lombok.*;
-import java.time.*;
-import java.util.*;
+import com.hub.core.enums.ProjectRole;
+import jakarta.validation.constraints.NotNull;
+import lombok.AllArgsConstructor;
+import lombok.Builder;
+import lombok.Data;
+import lombok.NoArgsConstructor;
 
 /** 更新成员项目角色。 */
 @Data
@@ -13,8 +13,8 @@ import java.util.*;
 @AllArgsConstructor
 @Builder
 public class MemberRoleRequest {
+
     /** 新的项目角色。 */
     @NotNull
     private ProjectRole role;
-
 }

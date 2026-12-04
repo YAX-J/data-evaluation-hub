@@ -10,5 +10,6 @@ import org.springframework.cloud.openfeign.EnableFeignClients;
 /** 按需装配内部客户端；关闭时不会创建代理或强制要求服务发现环境。 */
 @AutoConfiguration
 @ConditionalOnProperty(prefix = "hub.clients", name = "enabled", havingValue = "true")
-@EnableFeignClients(clients = {ControlPlaneClient.class, PipelineClient.class, EvaluationClient.class})
+@EnableFeignClients(
+        clients = {ControlPlaneClient.class, PipelineClient.class, EvaluationClient.class})
 public class HubClientsAutoConfiguration {}

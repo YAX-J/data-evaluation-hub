@@ -1,5 +1,6 @@
 package com.hub.controlplane;
 
+import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -7,7 +8,9 @@ import org.springframework.boot.test.web.client.TestRestTemplate;
 import org.springframework.test.context.ActiveProfiles;
 
 /** 验证真实服务入口可以独立启动，并提供探活和 OpenAPI 描述。 */
-@SpringBootTest(classes = HubControlPlaneApplication.class, webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@SpringBootTest(
+        classes = HubControlPlaneApplication.class,
+        webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @ActiveProfiles("local")
 class ApplicationStartupTest {
 
@@ -28,15 +31,15 @@ class ApplicationStartupTest {
     @Test
     void startsIndependentlyAndExposesHealth() {
         var response = client.getForEntity("/actuator/health", String.class);
-        org.junit.jupiter.api.Assertions.assertEquals(200, response.getStatusCode().value());
-        org.junit.jupiter.api.Assertions.assertTrue(response.getBody().contains("\"status\":\"UP\""));
+        Assertions.assertEquals(200, response.getStatusCode().value());
+        Assertions.assertTrue(response.getBody().contains("\"status\":\"UP\""));
     }
 
     /** 验证 OpenAPI 描述可以从真实服务访问，不伪造尚未实现的业务接口。 */
     @Test
     void exposesOpenApiDescription() {
         var response = client.getForEntity("/v3/api-docs", String.class);
-        org.junit.jupiter.api.Assertions.assertEquals(200, response.getStatusCode().value());
-        org.junit.jupiter.api.Assertions.assertTrue(response.getBody().contains("\"openapi\""));
+        Assertions.assertEquals(200, response.getStatusCode().value());
+        Assertions.assertTrue(response.getBody().contains("\"openapi\""));
     }
 }

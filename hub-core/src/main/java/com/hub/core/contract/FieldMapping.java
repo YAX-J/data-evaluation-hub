@@ -11,9 +11,7 @@ import java.util.Set;
 import lombok.Builder;
 import lombok.Data;
 
-/**
- * 单条字段映射声明，使用 JSON Pointer 描述来源路径，并约束标准目标和必填属性。
- */
+/** 单条字段映射声明，使用 JSON Pointer 描述来源路径，并约束标准目标和必填属性。 */
 @Data
 public final class FieldMapping {
 
@@ -42,9 +40,10 @@ public final class FieldMapping {
      */
     @Builder
     @JsonCreator
-    public FieldMapping(@JsonProperty("sourcePath") String sourcePath,
-                        @JsonProperty("targetField") String targetField,
-                        @JsonProperty("required") boolean required) {
+    public FieldMapping(
+            @JsonProperty("sourcePath") String sourcePath,
+            @JsonProperty("targetField") String targetField,
+            @JsonProperty("required") boolean required) {
         if (sourcePath == null || (!sourcePath.isEmpty() && !sourcePath.startsWith("/"))) {
             throw invalid("sourcePath must be a JSON Pointer with valid ~0/~1 escapes");
         }

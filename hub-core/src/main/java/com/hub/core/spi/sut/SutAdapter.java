@@ -8,9 +8,7 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 
-/**
- * 与厂商无关的被测对象适配接口，声明插件类型、预测调用和规范化配置哈希。
- */
+/** 与厂商无关的被测对象适配接口，声明插件类型、预测调用和规范化配置哈希。 */
 public interface SutAdapter {
 
     /**

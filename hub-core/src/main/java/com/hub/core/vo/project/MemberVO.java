@@ -1,11 +1,12 @@
 package com.hub.core.vo.project;
 
-import com.fasterxml.jackson.annotation.JsonIgnore;
-import com.hub.core.enums.*;
-import jakarta.validation.constraints.*;
-import lombok.*;
-import java.time.*;
-import java.util.*;
+import com.hub.core.enums.ProjectRole;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import lombok.AllArgsConstructor;
+import lombok.Builder;
+import lombok.Data;
+import lombok.NoArgsConstructor;
 
 /** 已有账号的项目成员视图。 */
 @Data
@@ -13,6 +14,7 @@ import java.util.*;
 @AllArgsConstructor
 @Builder
 public class MemberVO {
+
     /** 账号标识。 */
     @NotBlank
     private String id;
@@ -28,5 +30,4 @@ public class MemberVO {
     /** 项目角色。 */
     @NotNull
     private ProjectRole role;
-
 }

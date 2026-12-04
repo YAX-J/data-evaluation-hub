@@ -1,5 +1,10 @@
 package com.hub.core.model;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.hub.core.contract.DataContract;
 import com.hub.core.contract.FieldMapping;
@@ -13,11 +18,7 @@ import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 
-import static org.junit.jupiter.api.Assertions.*;
-
-/**
- * 核心模型测试，验证字段约束、JSON 恢复、深层不可变性及业务职责边界。
- */
+/** 核心模型测试，验证字段约束、JSON 恢复、深层不可变性及业务职责边界。 */
 class ContractModelsTest {
 
     /** 用于验证 JSON 序列化与恢复行为的对象映射器。 */
@@ -29,19 +30,28 @@ class ContractModelsTest {
      * @throws Exception 测试对象的 JSON 序列化或恢复失败时抛出。
      */
     @Test
-    void draftsRemainDataAndDoNotCalculateFingerprintsDuringConstructionOrJsonRestoration() throws Exception {
-        var draft = new DataSample("s", Modality.TEXT, DataSplit.EVAL, List.of(), List.of(), Map.of("x", 1));
+    void draftsRemainDataAndDoNotCalculateFingerprintsDuringConstructionOrJsonRestoration()
+            throws Exception {
+        var draft =
+                new DataSample(
+                        "s", Modality.TEXT, DataSplit.EVAL, List.of(), List.of(), Map.of("x", 1));
         assertNull(draft.getContentHash());
         assertInstanceOf(Integer.class, draft.getPayload().get("x"));
         assertEquals(draft, mapper.readValue(mapper.writeValueAsString(draft), DataSample.class));
-        var declared = new DataSample("s", Modality.TEXT, DataSplit.EVAL,
-                List.of(), List.of(), Map.of("x", 1), "a".repeat(64));
-        assertEquals(declared, mapper.readValue(mapper.writeValueAsString(declared), DataSample.class));
+        var declared =
+                new DataSample(
+                        "s",
+                        Modality.TEXT,
+                        DataSplit.EVAL,
+                        List.of(),
+                        List.of(),
+                        Map.of("x", 1),
+                        "a".repeat(64));
+        assertEquals(
+                declared, mapper.readValue(mapper.writeValueAsString(declared), DataSample.class));
     }
 
-    /**
-     * 验证构造器和 Builder 对嵌套载荷及标签进行深层防御性复制。
-     */
+    /** 验证构造器和 Builder 对嵌套载荷及标签进行深层防御性复制。 */
     @Test
     void builderAndConstructorFreezeNestedPayloadAndMetadata() {
         var nested = new HashMap<String, Object>();
@@ -49,8 +59,15 @@ class ContractModelsTest {
         nested.put("optional", null);
         var list = new ArrayList<>(List.of(nested));
         var tags = new ArrayList<>(List.of("tag"));
-        var sample = DataSample.builder().sampleId("s").modality(Modality.TEXT).split(DataSplit.GOLD)
-                .sourceLineage(List.of()).tags(tags).payload(Map.of("items", list)).build();
+        var sample =
+                DataSample.builder()
+                        .sampleId("s")
+                        .modality(Modality.TEXT)
+                        .split(DataSplit.GOLD)
+                        .sourceLineage(List.of())
+                        .tags(tags)
+                        .payload(Map.of("items", list))
+                        .build();
         nested.put("question", "changed");
         list.clear();
         tags.clear();
@@ -77,8 +94,11 @@ class ContractModelsTest {
         var contract = new DataContract("qa", "1", mappings);
         mappings.clear();
         assertEquals(2, contract.getFieldMappings().size());
-        assertEquals(contract, mapper.readValue(mapper.writeValueAsString(contract), DataContract.class));
-        assertThrows(UnsupportedOperationException.class, () -> contract.getFieldMappings().clear());
+        assertEquals(
+                contract,
+                mapper.readValue(mapper.writeValueAsString(contract), DataContract.class));
+        assertThrows(
+                UnsupportedOperationException.class, () -> contract.getFieldMappings().clear());
     }
 
     /**
@@ -89,23 +109,35 @@ class ContractModelsTest {
     @Test
     void versionModelsCarryMetadataWhileBusinessServicesDecideLineageValidity() throws Exception {
         var parents = new ArrayList<>(List.of("v2", "v2"));
-        var version = new DatasetVersion("v2", "p", "d", "2", "a".repeat(64), URI.create("relative"), "{}", parents);
+        var version =
+                new DatasetVersion(
+                        "v2", "p", "d", "2", "a".repeat(64), URI.create("relative"), "{}", parents);
         var edge = new LineageEdge("p", "v2", "v2", "normalize@1", "run");
         parents.clear();
         assertEquals(List.of("v2", "v2"), version.getParentVersionIds());
-        assertEquals(version, mapper.readValue(mapper.writeValueAsString(version), DatasetVersion.class));
+        assertEquals(
+                version,
+                mapper.readValue(mapper.writeValueAsString(version), DatasetVersion.class));
         assertEquals(edge, mapper.readValue(mapper.writeValueAsString(edge), LineageEdge.class));
-        assertThrows(UnsupportedOperationException.class, () -> version.getParentVersionIds().clear());
+        assertThrows(
+                UnsupportedOperationException.class, () -> version.getParentVersionIds().clear());
     }
 
-    /**
-     * 验证模型脱离 Spring 容器后仍通过构造入口执行基本字段约束。
-     */
+    /** 验证模型脱离 Spring 容器后仍通过构造入口执行基本字段约束。 */
     @Test
     void fieldConstraintsRemainEnforcedWithoutSpring() {
         assertThrows(HubException.class, () -> DataSample.builder().build());
-        assertThrows(HubException.class, () -> new DataSample("s", Modality.TEXT, DataSplit.EVAL,
-                List.of(), List.of(), Map.of(), "not-a-hash"));
+        assertThrows(
+                HubException.class,
+                () ->
+                        new DataSample(
+                                "s",
+                                Modality.TEXT,
+                                DataSplit.EVAL,
+                                List.of(),
+                                List.of(),
+                                Map.of(),
+                                "not-a-hash"));
         assertThrows(HubException.class, () -> new FieldMapping("/bad~2", "prompt", true));
         assertThrows(HubException.class, () -> new DataContract("qa", "1", List.of()));
     }

@@ -6,7 +6,9 @@ import { api } from '../services/api';
 import { ErrorPanel } from './common';
 
 type Kind = 'datasets' | 'suts' | 'suites' | 'tasks' | 'plugins' | 'versions';
+
 type Option = { value: string; label: string; disabled?: boolean };
+
 export function ResourceSelect({
   kind,
   datasetId,
@@ -111,6 +113,16 @@ export function ResourceSelect({
       last.page * last.pageSize < last.total ? last.page + 1 : undefined,
   });
   const options = query.data?.pages.flatMap((page) => page.items) || [];
+  const resolveEmptyText = () => {
+    if (query.isError) {
+      return '加载失败，请重试';
+    } else if (query.isFetching) {
+      return '正在加载…';
+    } else {
+      return '暂无可选记录';
+    }
+  };
+
   return (
     <div>
       <Select
@@ -123,9 +135,7 @@ export function ResourceSelect({
         disabled={props.disabled || !ready || (kind === 'versions' && !datasetId)}
         style={{ width: '100%', ...props.style }}
         placeholder={props.placeholder || '请选择'}
-        notFoundContent={
-          query.isError ? '加载失败，请重试' : query.isFetching ? '正在加载…' : '暂无可选记录'
-        }
+        notFoundContent={resolveEmptyText()}
         popupRender={(menu) => (
           <>
             {menu}

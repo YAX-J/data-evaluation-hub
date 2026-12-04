@@ -13,8 +13,11 @@ import {
   StatusTag,
   useListState,
 } from '../components/common';
+
 type Credential = z.infer<typeof credentialSchema>;
+
 type Write = z.infer<typeof credentialWriteSchema>;
+
 /** 只写秘密不进入查询缓存、URL 或持久化存储。 */
 export default function Credentials() {
   const { projectId, can, ready } = useWorkspace();
@@ -39,7 +42,9 @@ export default function Credentials() {
     form.resetFields();
   }, [projectId, form]);
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      return;
+    }
     // 弹窗销毁表单后重新挂载，必须在挂载完成后恢复安全元数据；秘密始终留空。
     form.resetFields();
     form.setFieldsValue({
@@ -66,15 +71,20 @@ export default function Credentials() {
     setError(undefined);
     try {
       const body = { ...values, expectedRevision: row?.revision || 0 };
-      if (row) await api.replaceCredential(project, row.id, body);
-      else await api.createCredential(project, body);
+      if (row) {
+        await api.replaceCredential(project, row.id, body);
+      } else {
+        await api.createCredential(project, body);
+      }
       void client.invalidateQueries({ queryKey: ['project', project] });
       if (current.current === project) {
         close();
         void message.success('凭证已保存，秘密值不会再次显示');
       }
     } catch (e) {
-      if (current.current === project) setError(e);
+      if (current.current === project) {
+        setError(e);
+      }
     } finally {
       values.secret = '';
       setBusy(false);
@@ -84,12 +94,14 @@ export default function Credentials() {
     const project = projectId;
     setBusy(true);
     try {
-      if (kind === 'status')
+      if (kind === 'status') {
         await api.credentialStatus(project, row.id, {
           status: row.status === 'ACTIVE' ? 'DISABLED' : 'ACTIVE',
           expectedRevision: row.revision,
         });
-      else await api.rewrapCredential(project, row.id, row.revision);
+      } else {
+        await api.rewrapCredential(project, row.id, row.revision);
+      }
       void client.invalidateQueries({ queryKey: ['project', project] });
       void message.success(kind === 'rewrap' ? '已使用活动主密钥重包' : '状态已更新');
     } catch (e) {
@@ -204,7 +216,9 @@ export default function Credentials() {
         maskClosable={!busy}
         onOk={() => form.submit()}
         onCancel={() => {
-          if (!busy) close();
+          if (!busy) {
+            close();
+          }
         }}
         destroyOnHidden
       >

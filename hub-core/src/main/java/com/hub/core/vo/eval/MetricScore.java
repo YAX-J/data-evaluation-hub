@@ -10,9 +10,7 @@ import jakarta.validation.constraints.NotNull;
 import lombok.Builder;
 import lombok.Data;
 
-/**
- * 单项指标的归一化得分、原始值及通过标记；模型不推导业务评分或通过结论。
- */
+/** 单项指标的归一化得分、原始值及通过标记；模型不推导业务评分或通过结论。 */
 @Data
 public final class MetricScore {
 
@@ -48,7 +46,8 @@ public final class MetricScore {
      */
     @Builder
     @JsonCreator
-    public MetricScore(@JsonProperty("metric") String metric,
+    public MetricScore(
+            @JsonProperty("metric") String metric,
             @JsonProperty("score") Double score,
             @JsonProperty("rawScore") Double rawScore,
             @JsonProperty("passed") boolean passed,

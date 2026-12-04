@@ -28,6 +28,7 @@ public class KafkaConnectivityConfiguration {
         var config = new HashMap<String, Object>(admin.getConfigurationProperties());
         config.put("request.timeout.ms", 3000);
         config.put("default.api.timeout.ms", 5000);
+
         return AdminClient.create(config);
     }
 
@@ -53,12 +54,15 @@ public class KafkaConnectivityConfiguration {
         return () -> {
             try {
                 return client.describeCluster().nodes().get(3, TimeUnit.SECONDS).isEmpty()
-                        ? Health.down().build() : Health.up().build();
+                        ? Health.down().build()
+                        : Health.up().build();
             } catch (InterruptedException exception) {
                 Thread.currentThread().interrupt();
                 return Health.down().withDetail("error", "InterruptedException").build();
             } catch (Exception exception) {
-                return Health.down().withDetail("error", exception.getClass().getSimpleName()).build();
+                return Health.down()
+                        .withDetail("error", exception.getClass().getSimpleName())
+                        .build();
             }
         };
     }

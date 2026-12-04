@@ -6,9 +6,7 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import java.util.List;
 
-/**
- * 逐条算子接口；空结果表示过滤，单个或多个结果表示转换或扩展。
- */
+/** 逐条算子接口；空结果表示过滤，单个或多个结果表示转换或扩展。 */
 public interface RowOperator extends DataOperator {
 
     /**
@@ -19,6 +17,7 @@ public interface RowOperator extends DataOperator {
      * @return 非空引用的结果列表，列表元素不得为空引用。
      */
     @NotNull
-    List<@NotNull @Valid DataSample> apply(@NotNull @Valid DataSample sample,
-                                         @NotNull @Valid PipelineContext context);
+    List<@NotNull @Valid DataSample> apply(
+            @NotNull @Valid DataSample sample,
+            @NotNull @Valid PipelineContext context);
 }

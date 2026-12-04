@@ -7,9 +7,7 @@ import jakarta.validation.constraints.NotBlank;
 import lombok.Builder;
 import lombok.Data;
 
-/**
- * 逐样本安全红线声明，要求对应指标全部通过，不能用聚合平均分替代。
- */
+/** 逐样本安全红线声明，要求对应指标全部通过，不能用聚合平均分替代。 */
 @Data
 public final class HardBlockerPolicy implements GatePolicy {
 
@@ -30,7 +28,8 @@ public final class HardBlockerPolicy implements GatePolicy {
      */
     @Builder
     @JsonCreator
-    public HardBlockerPolicy(@JsonProperty("ruleId") String ruleId,
+    public HardBlockerPolicy(
+            @JsonProperty("ruleId") String ruleId,
             @JsonProperty("metric") String metric) {
         this.ruleId = ContractChecks.text(ruleId, "ruleId");
         this.metric = ContractChecks.text(metric, "metric");

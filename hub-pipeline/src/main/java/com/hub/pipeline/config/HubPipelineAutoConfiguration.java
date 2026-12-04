@@ -8,9 +8,7 @@ import org.springframework.boot.autoconfigure.jackson.Jackson2ObjectMapperBuilde
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 
-/**
- * 流水线自动配置，注册样本和字段映射服务，并配置 JSON 小数精度。
- */
+/** 流水线自动配置，注册样本和字段映射服务，并配置 JSON 小数精度。 */
 @AutoConfiguration
 @Import({DataContractService.class, DataSampleService.class})
 public class HubPipelineAutoConfiguration {
@@ -22,6 +20,7 @@ public class HubPipelineAutoConfiguration {
      */
     @Bean
     public Jackson2ObjectMapperBuilderCustomizer hubPipelineDecimalPrecisionCustomizer() {
-        return builder -> builder.featuresToEnable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS);
+        return builder ->
+                builder.featuresToEnable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS);
     }
 }

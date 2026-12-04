@@ -1,7 +1,9 @@
 package com.hub.core.spi;
 
-import static org.junit.jupiter.api.Assertions.*;
-
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.hub.core.bo.eval.EvaluationContext;
 import com.hub.core.bo.pipeline.PipelineContext;
 import com.hub.core.dto.sut.SutConfig;
@@ -22,14 +24,10 @@ import java.util.Map;
 import java.util.ServiceLoader;
 import org.junit.jupiter.api.Test;
 
-/**
- * 插件发现测试，验证无需 Spring 容器即可通过 ServiceLoader 发现并调用测试提供者。
- */
+/** 插件发现测试，验证无需 Spring 容器即可通过 ServiceLoader 发现并调用测试提供者。 */
 class PluginDiscoveryTest {
 
-    /**
-     * 验证无 Spring 容器和厂商 SDK 时仍可发现并调用被测对象测试桩。
-     */
+    /** 验证无 Spring 容器和厂商 SDK 时仍可发现并调用被测对象测试桩。 */
     @Test
     void discoversAndInvokesSutWithoutASpringContextOrVendorSdk() {
         var sut = discover(SutAdapter.class).getFirst();
@@ -44,40 +42,61 @@ class PluginDiscoveryTest {
         assertNull(result.getInputTokens());
     }
 
-    /**
-     * 验证通过公共算子接口发现逐条和批量提供者，并保留空结果及不可变输出语义。
-     */
+    /** 验证通过公共算子接口发现逐条和批量提供者，并保留空结果及不可变输出语义。 */
     @Test
     void discoversRowAndBatchThroughTheirCommonOperatorType() {
         var plugins = discover(DataOperator.class);
         assertEquals(2, plugins.size());
-        var row = (RowOperator) plugins.stream().filter(RowOperator.class::isInstance).findFirst().orElseThrow();
-        var batch = (BatchOperator) plugins.stream().filter(BatchOperator.class::isInstance).findFirst().orElseThrow();
+        var row =
+                (RowOperator)
+                        plugins.stream()
+                                .filter(RowOperator.class::isInstance)
+                                .findFirst()
+                                .orElseThrow();
+        var batch =
+                (BatchOperator)
+                        plugins.stream()
+                                .filter(BatchOperator.class::isInstance)
+                                .findFirst()
+                                .orElseThrow();
         var context = new PipelineContext("p", "run", "v1", DataSplit.EVAL, Map.of());
         assertTrue(row.apply(sample(), context).isEmpty());
         var source = List.of(sample());
         assertEquals(source, batch.apply(source, context));
-        assertThrows(UnsupportedOperationException.class, () -> batch.apply(source, context).clear());
+        assertThrows(
+                UnsupportedOperationException.class, () -> batch.apply(source, context).clear());
         assertTrue(batch.apply(List.of(), context).isEmpty());
     }
 
-    /**
-     * 验证可发现单点和成对评测提供者，且返回与模式匹配的结果。
-     */
+    /** 验证可发现单点和成对评测提供者，且返回与模式匹配的结果。 */
     @Test
     void discoversBothEvaluationModesAndReturnsTypedResults() {
         var plugins = discover(Evaluator.class);
         assertEquals(2, plugins.size());
-        var point = (PointwiseEvaluator) plugins.stream().filter(PointwiseEvaluator.class::isInstance).findFirst().orElseThrow();
-        var pair = (PairwiseEvaluator) plugins.stream().filter(PairwiseEvaluator.class::isInstance).findFirst().orElseThrow();
+        var point =
+                (PointwiseEvaluator)
+                        plugins.stream()
+                                .filter(PointwiseEvaluator.class::isInstance)
+                                .findFirst()
+                                .orElseThrow();
+        var pair =
+                (PairwiseEvaluator)
+                        plugins.stream()
+                                .filter(PairwiseEvaluator.class::isInstance)
+                                .findFirst()
+                                .orElseThrow();
         var sample = sample();
-        var prediction = discover(SutAdapter.class).getFirst().predict(sample,
-                new SutConfig("p", "model@1", null, null, Map.of()));
+        var prediction =
+                discover(SutAdapter.class)
+                        .getFirst()
+                        .predict(sample, new SutConfig("p", "model@1", null, null, Map.of()));
         var context = new EvaluationContext("p", "eval-1", "suite@1", Map.of());
         assertEquals(EvalMode.POINTWISE, point.evalMode());
         assertEquals(1.0, point.evaluate(sample, prediction, context).getScore());
         assertEquals(EvalMode.PAIRWISE, pair.evalMode());
-        assertEquals(PairwiseOutcome.TIE, pair.evaluate(sample, prediction, prediction, context).getOutcome());
+        assertEquals(
+                PairwiseOutcome.TIE,
+                pair.evaluate(sample, prediction, prediction, context).getOutcome());
     }
 
     /**
@@ -88,7 +107,9 @@ class PluginDiscoveryTest {
      * @return 已实例化的测试插件列表。
      */
     private <T> List<T> discover(Class<T> type) {
-        return ServiceLoader.load(type, getClass().getClassLoader()).stream().map(ServiceLoader.Provider::get).toList();
+        return ServiceLoader.load(type, getClass().getClassLoader()).stream()
+                .map(ServiceLoader.Provider::get)
+                .toList();
     }
 
     /**
@@ -97,6 +118,13 @@ class PluginDiscoveryTest {
      * @return 当前场景使用的测试样本。
      */
     private DataSample sample() {
-        return new DataSample("s1", Modality.TEXT, DataSplit.EVAL, List.of(), List.of(), Map.of("prompt", "hello"), "b".repeat(64));
+        return new DataSample(
+                "s1",
+                Modality.TEXT,
+                DataSplit.EVAL,
+                List.of(),
+                List.of(),
+                Map.of("prompt", "hello"),
+                "b".repeat(64));
     }
 }

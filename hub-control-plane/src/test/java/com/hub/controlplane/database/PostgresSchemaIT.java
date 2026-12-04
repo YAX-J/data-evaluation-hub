@@ -1,7 +1,9 @@
 package com.hub.controlplane.database;
 
-import static org.junit.jupiter.api.Assertions.*;
-
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.DriverManager;
@@ -19,10 +21,13 @@ class PostgresSchemaIT {
 
     /** 只在本次测试中创建的随机 Schema，清理时不触碰业务表。 */
     private static final Map<String, String> SCHEMAS = new LinkedHashMap<>();
+
     /** 专门用于集成测试的数据库连接地址。 */
     private static String jdbcUrl;
+
     /** 具有测试 Schema 创建权限的账号。 */
     private static String username;
+
     /** 测试账号密码，不记录到输出。 */
     private static String password;
 
@@ -36,22 +41,49 @@ class PostgresSchemaIT {
         jdbcUrl = System.getenv("HUB_IT_PG_URL");
         username = System.getenv("HUB_IT_PG_USERNAME");
         password = System.getenv("HUB_IT_PG_PASSWORD");
-        assertNotNull(jdbcUrl, "database-it requires HUB_IT_PG_URL pointing to a dedicated test database");
+        assertNotNull(
+                jdbcUrl,
+                "database-it requires HUB_IT_PG_URL pointing to a dedicated test database");
         assertNotNull(username, "database-it requires HUB_IT_PG_USERNAME");
         assertNotNull(password, "database-it requires HUB_IT_PG_PASSWORD");
-        Path repository = Path.of(System.getProperty("hub.repo-root", "..")).toAbsolutePath().normalize();
-        for (var entry : Map.of("control", "hub-control-plane", "pipeline", "hub-pipeline", "eval", "hub-eval-engine").entrySet()) {
-            String schema = "it_hub_" + entry.getKey() + "_" + UUID.randomUUID().toString().replace("-", "");
+        Path repository =
+                Path.of(System.getProperty("hub.repo-root", "..")).toAbsolutePath().normalize();
+        for (var entry :
+                Map.of(
+                                "control",
+                                "hub-control-plane",
+                                "pipeline",
+                                "hub-pipeline",
+                                "eval",
+                                "hub-eval-engine")
+                        .entrySet()) {
+            String schema =
+                    "it_hub_"
+                            + entry.getKey()
+                            + "_"
+                            + UUID.randomUUID().toString().replace("-", "");
+
             try (var connection = DriverManager.getConnection(jdbcUrl, username, password);
-                 var statement = connection.createStatement()) {
+                    var statement = connection.createStatement()) {
                 statement.execute("CREATE SCHEMA \"" + schema + "\"");
             }
             SCHEMAS.put(entry.getKey(), schema);
-            var flyway = Flyway.configure().dataSource(jdbcUrl, username, password)
-                    .defaultSchema(schema).schemas(schema).createSchemas(false).cleanDisabled(true)
-                    .locations("filesystem:" + repository.resolve(entry.getValue()).resolve("src/main/resources/db/migration"))
-                    .validateMigrationNaming(true).load();
-            assertEquals(entry.getKey().equals("control") ? 3 : 1, flyway.migrate().migrationsExecuted);
+            var flyway =
+                    Flyway.configure()
+                            .dataSource(jdbcUrl, username, password)
+                            .defaultSchema(schema)
+                            .schemas(schema)
+                            .createSchemas(false)
+                            .cleanDisabled(true)
+                            .locations(
+                                    "filesystem:"
+                                            + repository
+                                                    .resolve(entry.getValue())
+                                                    .resolve("src/main/resources/db/migration"))
+                            .validateMigrationNaming(true)
+                            .load();
+            assertEquals(
+                    entry.getKey().equals("control") ? 3 : 1, flyway.migrate().migrationsExecuted);
             assertEquals(0, flyway.migrate().migrationsExecuted, "重复启动不应重新执行已完成迁移");
         }
     }
@@ -66,36 +98,66 @@ class PostgresSchemaIT {
         try (var connection = connection("control")) {
             controlFixtures(connection);
             publish(connection, "child");
-            rejected(connection, "UPDATE dataset_versions SET storage_uri='s3://changed' WHERE version_id='child'", "23514");
+            rejected(
+                    connection,
+                    "UPDATE dataset_versions SET storage_uri='s3://changed' WHERE"
+                        + " version_id='child'",
+                    "23514");
             rejected(connection, "DELETE FROM dataset_versions WHERE version_id='child'", "23514");
         }
     }
 
     /**
      * 在独立 Schema 中从真实 V1 升级，验证历史成员角色兼容和迁移幂等。
+     *
      * @throws SQLException 专用测试数据库不可用。
      */
     @Test
     void upgradesLegacyRolesWithoutChangingV1() throws SQLException {
         String schema = "it_f2_upgrade_" + UUID.randomUUID().toString().replace("-", "");
-        Path repository = Path.of(System.getProperty("hub.repo-root", "..")).toAbsolutePath().normalize();
-        String location = "filesystem:" + repository.resolve("hub-control-plane/src/main/resources/db/migration");
+        Path repository =
+                Path.of(System.getProperty("hub.repo-root", "..")).toAbsolutePath().normalize();
+        String location =
+                "filesystem:"
+                        + repository.resolve("hub-control-plane/src/main/resources/db/migration");
+
         try (var connection = DriverManager.getConnection(jdbcUrl, username, password);
-             var statement = connection.createStatement()) {
+                var statement = connection.createStatement()) {
             statement.execute("CREATE SCHEMA \"" + schema + "\"");
+
             try {
-                var first = Flyway.configure().dataSource(jdbcUrl, username, password).defaultSchema(schema)
-                        .schemas(schema).createSchemas(false).locations(location).target("1").load();
+                var first =
+                        Flyway.configure()
+                                .dataSource(jdbcUrl, username, password)
+                                .defaultSchema(schema)
+                                .schemas(schema)
+                                .createSchemas(false)
+                                .locations(location)
+                                .target("1")
+                                .load();
                 assertEquals(1, first.migrate().migrationsExecuted);
                 connection.setSchema(schema);
                 statement.execute("INSERT INTO projects(project_id,name) VALUES ('legacy','旧项目')");
-                statement.execute("INSERT INTO project_members(project_id,subject_id,role) VALUES " +
-                        "('legacy','admin','ADMIN'),('legacy','editor','EDITOR'),('legacy','viewer','VIEWER')");
-                var upgraded = Flyway.configure().dataSource(jdbcUrl, username, password).defaultSchema(schema)
-                        .schemas(schema).createSchemas(false).locations(location).load();
+                statement.execute(
+                        """
+                            INSERT INTO project_members(project_id,subject_id,role)
+                            VALUES ('legacy','admin','ADMIN'),('legacy','editor','EDITOR'),('legacy',
+                            'viewer','VIEWER')\
+                            """);
+                var upgraded =
+                        Flyway.configure()
+                                .dataSource(jdbcUrl, username, password)
+                                .defaultSchema(schema)
+                                .schemas(schema)
+                                .createSchemas(false)
+                                .locations(location)
+                                .load();
                 assertEquals(2, upgraded.migrate().migrationsExecuted);
                 assertEquals(0, upgraded.migrate().migrationsExecuted);
-                try (var rows = statement.executeQuery("SELECT role FROM project_members ORDER BY subject_id")) {
+
+                try (var rows =
+                        statement.executeQuery(
+                                "SELECT role FROM project_members ORDER BY subject_id")) {
                     assertTrue(rows.next());
                     assertEquals("PROJECT_ADMIN", rows.getString(1));
                     assertTrue(rows.next());
@@ -120,12 +182,36 @@ class PostgresSchemaIT {
         try (var connection = connection("control")) {
             controlFixtures(connection);
             execute(connection, "INSERT INTO projects(project_id,name) VALUES ('p2','Other')");
-            rejected(connection, "INSERT INTO dataset_versions(version_id,project_id,dataset_id,version) VALUES ('bad','p2','d','1')", "23503");
-            rejected(connection, "UPDATE datasets SET visibility='PUBLIC' WHERE dataset_id='d'", "23514");
-            rejected(connection, "UPDATE dataset_versions SET content_hash='invalid' WHERE version_id='child'", "23514");
-            rejected(connection, "INSERT INTO projects(project_id,name) VALUES ('','blank')", "23514");
-            rejected(connection, "INSERT INTO datasets(dataset_id,project_id,name,modality) VALUES ('null-name','p1',NULL,'TEXT')", "23502");
-            rejected(connection, "UPDATE dataset_versions SET status='PUBLISHED' WHERE version_id='child'", "23514");
+            rejected(
+                    connection,
+                    """
+                        INSERT INTO dataset_versions(version_id,project_id,dataset_id,version)
+                        VALUES ('bad','p2','d','1')\
+                        """,
+                    "23503");
+            rejected(
+                    connection,
+                    "UPDATE datasets SET visibility='PUBLIC' WHERE dataset_id='d'",
+                    "23514");
+            rejected(
+                    connection,
+                    "UPDATE dataset_versions SET content_hash='invalid' WHERE version_id='child'",
+                    "23514");
+            rejected(
+                    connection,
+                    "INSERT INTO projects(project_id,name) VALUES ('','blank')",
+                    "23514");
+            rejected(
+                    connection,
+                    """
+                        INSERT INTO datasets(dataset_id,project_id,name,modality)
+                        VALUES ('null-name','p1',NULL,'TEXT')\
+                        """,
+                    "23502");
+            rejected(
+                    connection,
+                    "UPDATE dataset_versions SET status='PUBLISHED' WHERE version_id='child'",
+                    "23514");
         }
     }
 
@@ -138,12 +224,35 @@ class PostgresSchemaIT {
     void freezesPublishedLineage() throws Exception {
         try (var connection = connection("control")) {
             controlFixtures(connection);
-            execute(connection, "INSERT INTO lineage_edges(edge_id,project_id,parent_version_id,child_version_id,operator_version,run_id) VALUES ('edge','p1','parent','child','op@1','run')");
-            rejected(connection, "INSERT INTO lineage_edges(edge_id,project_id,parent_version_id,child_version_id,operator_version,run_id) VALUES ('self','p1','child','child','op@1','run')", "23514");
+            execute(
+                    connection,
+                    """
+                        INSERT INTO lineage_edges(edge_id,project_id,parent_version_id,child_version_id,
+                        operator_version,run_id)
+                        VALUES ('edge','p1','parent','child','op@1','run')\
+                        """);
+            rejected(
+                    connection,
+                    """
+                        INSERT INTO lineage_edges(edge_id,project_id,parent_version_id,child_version_id,
+                        operator_version,run_id)
+                        VALUES ('self','p1','child','child','op@1','run')\
+                        """,
+                    "23514");
             publish(connection, "child");
             rejected(connection, "DELETE FROM lineage_edges WHERE edge_id='edge'", "23514");
-            rejected(connection, "UPDATE lineage_edges SET run_id='changed' WHERE edge_id='edge'", "23514");
-            rejected(connection, "INSERT INTO lineage_edges(edge_id,project_id,parent_version_id,child_version_id,operator_version,run_id) VALUES ('later','p1','parent','child','op@2','run2')", "23514");
+            rejected(
+                    connection,
+                    "UPDATE lineage_edges SET run_id='changed' WHERE edge_id='edge'",
+                    "23514");
+            rejected(
+                    connection,
+                    """
+                        INSERT INTO lineage_edges(edge_id,project_id,parent_version_id,child_version_id,
+                        operator_version,run_id)
+                        VALUES ('later','p1','parent','child','op@2','run2')\
+                        """,
+                    "23514");
         }
     }
 
@@ -155,13 +264,50 @@ class PostgresSchemaIT {
     @Test
     void keepsPipelineSnapshotAndIdempotencyStable() throws Exception {
         try (var connection = connection("pipeline")) {
-            execute(connection, "INSERT INTO pipeline_definitions(pipeline_id,project_id,name,definition) VALUES ('pipe','p1','Pipeline','{}')");
-            String values = "'p1','pipe','actor','once','" + "a".repeat(64) + "','{}','[\"v1\"]','EVAL'";
-            execute(connection, "INSERT INTO pipeline_runs(run_id,project_id,pipeline_id,requested_by,idempotency_key,request_hash,definition_snapshot,input_version_ids,split) VALUES ('run'," + values + ")");
-            execute(connection, "UPDATE pipeline_runs SET progress=50,status='RUNNING' WHERE run_id='run'");
-            rejected(connection, "UPDATE pipeline_runs SET definition_snapshot='{\"changed\":true}' WHERE run_id='run'", "23514");
-            rejected(connection, "INSERT INTO pipeline_runs(run_id,project_id,pipeline_id,requested_by,idempotency_key,request_hash,definition_snapshot,input_version_ids,split) VALUES ('duplicate'," + values + ")", "23505");
-            rejected(connection, "UPDATE pipeline_runs SET progress=101 WHERE run_id='run'", "23514");
+            execute(
+                    connection,
+                    """
+                        INSERT INTO pipeline_definitions(pipeline_id,project_id,name,definition)
+                        VALUES ('pipe','p1','Pipeline','{}')\
+                        """);
+            String values =
+                    "'p1','pipe','actor','once','" + "a".repeat(64) + "','{}','[\"v1\"]','EVAL'";
+            execute(
+                    connection,
+                    """
+                        INSERT INTO pipeline_runs(run_id,project_id,pipeline_id,requested_by,
+                        idempotency_key,request_hash,definition_snapshot,input_version_ids,
+                        split)
+                        VALUES ('run',\
+                        """
+                            + values
+                            + ")");
+            execute(
+                    connection,
+                    "UPDATE pipeline_runs SET progress=50,status='RUNNING' WHERE run_id='run'");
+            rejected(
+                    connection,
+                    """
+                        UPDATE pipeline_runs
+                        SET definition_snapshot='{\"changed\":true}'
+                        WHERE run_id='run'\
+                        """,
+                    "23514");
+            rejected(
+                    connection,
+                    """
+                        INSERT INTO pipeline_runs(run_id,project_id,pipeline_id,requested_by,
+                        idempotency_key,request_hash,definition_snapshot,input_version_ids,
+                        split)
+                        VALUES ('duplicate',\
+                        """
+                            + values
+                            + ")",
+                    "23505");
+            rejected(
+                    connection,
+                    "UPDATE pipeline_runs SET progress=101 WHERE run_id='run'",
+                    "23514");
         }
     }
 
@@ -174,11 +320,37 @@ class PostgresSchemaIT {
     void keepsEvaluationSuitesImmutableAndProjectScoped() throws Exception {
         try (var connection = connection("eval")) {
             evalFixture(connection);
-            rejected(connection, "UPDATE eval_suites SET name='changed' WHERE suite_id='suite'", "23514");
+            rejected(
+                    connection,
+                    "UPDATE eval_suites SET name='changed' WHERE suite_id='suite'",
+                    "23514");
             rejected(connection, "DELETE FROM eval_suites WHERE suite_id='suite'", "23514");
-            rejected(connection, "INSERT INTO eval_suites(suite_id,project_id,name,dataset_id,dataset_version_id,split,evaluator_snapshot) VALUES ('train','p1','bad','d','v','TRAIN','[{}]')", "23514");
-            rejected(connection, "INSERT INTO eval_suites(suite_id,project_id,name,dataset_id,dataset_version_id,split,evaluator_snapshot) VALUES ('empty','p1','bad','d','v','EVAL','[]')", "23514");
-            rejected(connection, "INSERT INTO eval_tasks(task_id,project_id,suite_id,name,requested_by,idempotency_key,request_hash) VALUES ('cross','p2','suite','bad','actor','once','" + "a".repeat(64) + "')", "23503");
+            rejected(
+                    connection,
+                    """
+                        INSERT INTO eval_suites(suite_id,project_id,name,dataset_id,dataset_version_id,
+                        split,evaluator_snapshot)
+                        VALUES ('train','p1','bad','d','v','TRAIN','[{}]')\
+                        """,
+                    "23514");
+            rejected(
+                    connection,
+                    """
+                        INSERT INTO eval_suites(suite_id,project_id,name,dataset_id,dataset_version_id,
+                        split,evaluator_snapshot)
+                        VALUES ('empty','p1','bad','d','v','EVAL','[]')\
+                        """,
+                    "23514");
+            rejected(
+                    connection,
+                    """
+                        INSERT INTO eval_tasks(task_id,project_id,suite_id,name,requested_by,
+                        idempotency_key,request_hash)
+                        VALUES ('cross','p2','suite','bad','actor','once','\
+                        """
+                            + "a".repeat(64)
+                            + "')",
+                    "23503");
         }
     }
 
@@ -191,13 +363,56 @@ class PostgresSchemaIT {
     void preservesGateSuiteConsistencyAndAudit() throws Exception {
         try (var connection = connection("eval")) {
             evalFixture(connection);
-            execute(connection, "INSERT INTO eval_tasks(task_id,project_id,suite_id,name,requested_by,idempotency_key,request_hash) VALUES ('task','p1','suite','Eval','actor','task-once','" + "a".repeat(64) + "')");
-            execute(connection, "INSERT INTO gate_policies(policy_id,project_id,suite_id,name,baseline_task_id,rules) VALUES ('policy','p1','suite','Gate','task','[{}]')");
-            execute(connection, "INSERT INTO gate_executions(execution_id,project_id,policy_id,task_id,suite_id,requested_by,idempotency_key,request_hash,status,policy_snapshot,reasons,rule_results) VALUES ('gate','p1','policy','task','suite','actor','once','" + "a".repeat(64) + "','PASS','{}','[]','[]')");
-            rejected(connection, "UPDATE gate_executions SET status='FAIL' WHERE execution_id='gate'", "23514");
-            rejected(connection, "UPDATE eval_tasks SET config_snapshot='{\"changed\":true}' WHERE task_id='task'", "23514");
-            execute(connection, "INSERT INTO eval_suites(suite_id,project_id,name,dataset_id,dataset_version_id,split,evaluator_snapshot) VALUES ('other','p1','Other','d','v','EVAL','[{}]')");
-            rejected(connection, "INSERT INTO gate_policies(policy_id,project_id,suite_id,name,baseline_task_id,rules) VALUES ('bad','p1','other','bad','task','[{}]')", "23503");
+            execute(
+                    connection,
+                    """
+                        INSERT INTO eval_tasks(task_id,project_id,suite_id,name,requested_by,
+                        idempotency_key,request_hash)
+                        VALUES ('task','p1','suite','Eval','actor','task-once','\
+                        """
+                            + "a".repeat(64)
+                            + "')");
+            execute(
+                    connection,
+                    """
+                        INSERT INTO gate_policies(policy_id,project_id,suite_id,name,baseline_task_id,
+                        rules)
+                        VALUES ('policy','p1','suite','Gate','task','[{}]')\
+                        """);
+            execute(
+                    connection,
+                    """
+                        INSERT INTO gate_executions(execution_id,project_id,policy_id,task_id,
+                        suite_id,requested_by,idempotency_key,request_hash,status,policy_snapshot,
+                        reasons,rule_results)
+                        VALUES ('gate','p1','policy','task','suite','actor','once','\
+                        """
+                            + "a".repeat(64)
+                            + "','PASS','{}','[]','[]')");
+            rejected(
+                    connection,
+                    "UPDATE gate_executions SET status='FAIL' WHERE execution_id='gate'",
+                    "23514");
+            rejected(
+                    connection,
+                    "UPDATE eval_tasks SET config_snapshot='{\"changed\":true}' WHERE"
+                        + " task_id='task'",
+                    "23514");
+            execute(
+                    connection,
+                    """
+                        INSERT INTO eval_suites(suite_id,project_id,name,dataset_id,dataset_version_id,
+                        split,evaluator_snapshot)
+                        VALUES ('other','p1','Other','d','v','EVAL','[{}]')\
+                        """);
+            rejected(
+                    connection,
+                    """
+                        INSERT INTO gate_policies(policy_id,project_id,suite_id,name,baseline_task_id,
+                        rules)
+                        VALUES ('bad','p1','other','bad','task','[{}]')\
+                        """,
+                    "23503");
         }
     }
 
@@ -209,8 +424,18 @@ class PostgresSchemaIT {
      */
     private static void controlFixtures(Connection connection) throws SQLException {
         execute(connection, "INSERT INTO projects(project_id,name) VALUES ('p1','Project')");
-        execute(connection, "INSERT INTO datasets(dataset_id,project_id,name,modality) VALUES ('d','p1','Dataset','TEXT')");
-        execute(connection, "INSERT INTO dataset_versions(version_id,project_id,dataset_id,version) VALUES ('parent','p1','d','1'),('child','p1','d','2')");
+        execute(
+                connection,
+                """
+                    INSERT INTO datasets(dataset_id,project_id,name,modality)
+                    VALUES ('d','p1','Dataset','TEXT')\
+                    """);
+        execute(
+                connection,
+                """
+                    INSERT INTO dataset_versions(version_id,project_id,dataset_id,version)
+                    VALUES ('parent','p1','d','1'),('child','p1','d','2')\
+                    """);
     }
 
     /**
@@ -221,7 +446,14 @@ class PostgresSchemaIT {
      * @throws SQLException 发布操作失败时抛出。
      */
     private static void publish(Connection connection, String versionId) throws SQLException {
-        try (var statement = connection.prepareStatement("UPDATE dataset_versions SET status='PUBLISHED',content_hash=?,storage_uri='s3://hub/data',published_at=now(),privacy_status='PASSED',leakage_status='PASSED' WHERE version_id=?")) {
+        try (var statement =
+                connection.prepareStatement(
+                        """
+                            UPDATE dataset_versions
+                            SET status='PUBLISHED',content_hash=?,storage_uri='s3://hub/data',
+                            published_at=now(),privacy_status='PASSED',leakage_status='PASSED'
+                            WHERE version_id=?\
+                            """)) {
             statement.setString(1, "a".repeat(64));
             statement.setString(2, versionId);
             assertEquals(1, statement.executeUpdate());
@@ -235,7 +467,13 @@ class PostgresSchemaIT {
      * @throws SQLException 测试前置数据创建失败时抛出。
      */
     private static void evalFixture(Connection connection) throws SQLException {
-        execute(connection, "INSERT INTO eval_suites(suite_id,project_id,name,dataset_id,dataset_version_id,split,evaluator_snapshot) VALUES ('suite','p1','Suite','d','v','EVAL','[{}]')");
+        execute(
+                connection,
+                """
+                    INSERT INTO eval_suites(suite_id,project_id,name,dataset_id,dataset_version_id,
+                    split,evaluator_snapshot)
+                    VALUES ('suite','p1','Suite','d','v','EVAL','[{}]')\
+                    """);
     }
 
     /**
@@ -249,6 +487,7 @@ class PostgresSchemaIT {
         var connection = DriverManager.getConnection(jdbcUrl, username, password);
         connection.setSchema(SCHEMAS.get(service));
         connection.setAutoCommit(false);
+
         return connection;
     }
 
@@ -273,7 +512,11 @@ class PostgresSchemaIT {
      * @param sqlState PostgreSQL 应返回的标准错误码。
      * @throws SQLException 创建或回滚保存点失败时抛出。
      */
-    private static void rejected(Connection connection, String sql, String sqlState) throws SQLException {
+    private static void rejected(
+            Connection connection,
+            String sql,
+            String sqlState)
+            throws SQLException {
         var savepoint = connection.setSavepoint();
         var error = assertThrows(SQLException.class, () -> execute(connection, sql));
         assertEquals(sqlState, error.getSQLState());
@@ -287,9 +530,12 @@ class PostgresSchemaIT {
      */
     @AfterAll
     static void dropSchemas() throws SQLException {
-        if (SCHEMAS.isEmpty()) { return; }
+        if (SCHEMAS.isEmpty()) {
+            return;
+        }
+
         try (var connection = DriverManager.getConnection(jdbcUrl, username, password);
-             var statement = connection.createStatement()) {
+                var statement = connection.createStatement()) {
             for (String schema : SCHEMAS.values()) {
                 assertTrue(schema.matches("it_hub_(control|pipeline|eval)_[a-f0-9]{32}"));
                 statement.execute("DROP SCHEMA \"" + schema + "\" CASCADE");

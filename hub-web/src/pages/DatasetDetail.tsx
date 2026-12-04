@@ -65,6 +65,7 @@ function Lineage({ datasetId }: { datasetId: string }) {
     </QueryState>
   );
 }
+
 function Samples({ datasetId, versionId }: { datasetId: string; versionId: string }) {
   const [page, setPage] = useState(1);
   const query = useProjectQuery(['samples', datasetId, versionId, page], (p, signal) =>
@@ -213,32 +214,34 @@ export default function DatasetDetail() {
                     },
                     {
                       title: '合规检查',
-                      render: (_, row) => (
-                        <div>
-                          <Tag
-                            color={
-                              row.privacyStatus === 'PASSED'
-                                ? 'green'
-                                : row.privacyStatus === 'FAILED'
-                                  ? 'red'
-                                  : 'default'
-                            }
-                          >
-                            脱敏 {row.privacyStatus}
-                          </Tag>
-                          <Tag
-                            color={
-                              row.leakageStatus === 'PASSED'
-                                ? 'green'
-                                : row.leakageStatus === 'FAILED'
-                                  ? 'red'
-                                  : 'default'
-                            }
-                          >
-                            防泄漏 {row.leakageStatus}
-                          </Tag>
-                        </div>
-                      ),
+                      render: (_, row) => {
+                        const resolvePrivacyColor = () => {
+                          if (row.privacyStatus === 'PASSED') {
+                            return 'green';
+                          } else if (row.privacyStatus === 'FAILED') {
+                            return 'red';
+                          } else {
+                            return 'default';
+                          }
+                        };
+
+                        const resolveLeakageColor = () => {
+                          if (row.leakageStatus === 'PASSED') {
+                            return 'green';
+                          } else if (row.leakageStatus === 'FAILED') {
+                            return 'red';
+                          } else {
+                            return 'default';
+                          }
+                        };
+
+                        return (
+                          <div>
+                            <Tag color={resolvePrivacyColor()}>脱敏 {row.privacyStatus}</Tag>
+                            <Tag color={resolveLeakageColor()}>防泄漏 {row.leakageStatus}</Tag>
+                          </div>
+                        );
+                      },
                     },
                     { title: '创建时间', dataIndex: 'createdAt', render: formatDate },
                     {
@@ -295,8 +298,12 @@ export default function DatasetDetail() {
         submitText="开始导入"
         initialValues={{ split: 'EVAL' }}
         mutation={async (values) => {
-          if (!file) throw new Error('请选择要上传的数据文件。');
-          if (file.size > 100 * 1024 * 1024) throw new Error('单文件不能超过 100 MB。');
+          if (!file) {
+            throw new Error('请选择要上传的数据文件。');
+          }
+          if (file.size > 100 * 1024 * 1024) {
+            throw new Error('单文件不能超过 100 MB。');
+          }
           const body = new FormData();
           body.set('file', file);
           body.set('version', values.version);

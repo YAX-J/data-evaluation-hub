@@ -12,9 +12,7 @@ import lombok.Builder;
 import lombok.Data;
 import lombok.ToString;
 
-/**
- * 流水线调用上下文，固定项目、运行、输入版本和分区；授权与隔离由编排器负责。
- */
+/** 流水线调用上下文，固定项目、运行、输入版本和分区；授权与隔离由编排器负责。 */
 @Data
 public final class PipelineContext {
 
@@ -51,7 +49,8 @@ public final class PipelineContext {
      */
     @Builder
     @JsonCreator
-    public PipelineContext(@JsonProperty("projectId") String projectId,
+    public PipelineContext(
+            @JsonProperty("projectId") String projectId,
             @JsonProperty("runId") String runId,
             @JsonProperty("inputVersionId") String inputVersionId,
             @JsonProperty("split") DataSplit split,

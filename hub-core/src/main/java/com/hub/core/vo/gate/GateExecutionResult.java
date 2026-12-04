@@ -12,9 +12,7 @@ import java.util.List;
 import lombok.Builder;
 import lombok.Data;
 
-/**
- * 绑定项目与评测任务的门禁执行结果，保存业务引擎给出的总状态和逐条明细。
- */
+/** 绑定项目与评测任务的门禁执行结果，保存业务引擎给出的总状态和逐条明细。 */
 @Data
 public final class GateExecutionResult {
 
@@ -46,7 +44,8 @@ public final class GateExecutionResult {
      */
     @Builder
     @JsonCreator
-    public GateExecutionResult(@JsonProperty("projectId") String projectId,
+    public GateExecutionResult(
+            @JsonProperty("projectId") String projectId,
             @JsonProperty("evalTaskId") String evalTaskId,
             @JsonProperty("status") GateStatus status,
             @JsonProperty("ruleResults") List<GateRuleResult> ruleResults) {
