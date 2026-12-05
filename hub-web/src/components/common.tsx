@@ -46,6 +46,7 @@ const statusNames: Record<Status, [string, string]> = {
   PENDING: ['待处理', 'default'],
   QUEUED: ['排队中', 'gold'],
   RUNNING: ['运行中', 'processing'],
+  PAUSED: ['已暂停', 'default'],
   SUCCEEDED: ['已完成', 'success'],
   FAILED: ['失败', 'error'],
   CANCELLED: ['已取消', 'default'],

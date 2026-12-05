@@ -1,0 +1,229 @@
+package com.hub.controlplane.service.dataset;
+
+import com.hub.controlplane.infrastructure.DatasetObjectStore;
+import com.hub.controlplane.mapper.dataset.DatasetMapper;
+import com.hub.controlplane.mapper.project.ProjectMapper;
+import com.hub.controlplane.mapper.task.TaskMapper;
+import com.hub.controlplane.service.auth.AccountService;
+import com.hub.controlplane.service.project.ProjectAccessService;
+import com.hub.controlplane.service.task.TaskRules;
+import com.hub.controlplane.service.task.TaskService;
+import com.hub.core.bo.dataset.DatasetSampleIndex;
+import com.hub.core.bo.dataset.DatasetShard;
+import com.hub.core.dto.dataset.DatasetImportRequest;
+import com.hub.core.dto.task.TaskSubmitRequest;
+import com.hub.core.dto.task.TaskUpdateRequest;
+import com.hub.core.enums.ErrorCode;
+import com.hub.core.enums.Permission;
+import com.hub.core.enums.TaskStatus;
+import com.hub.core.exception.HubException;
+import com.hub.core.vo.task.TaskLeaseVO;
+import com.hub.core.vo.task.TaskRunVO;
+import java.math.BigDecimal;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import lombok.RequiredArgsConstructor;
+import org.springframework.context.annotation.Profile;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+/** 仅包围数据库状态变更的导入事务，不在上传源文件时长时间持有项目锁。 */
+@Service
+@Profile("middleware")
+@RequiredArgsConstructor
+public class DatasetImportTransactions {
+
+    /** 任务状态机及预算绑定。 */
+    private final TaskService tasks;
+
+    /** 真实任务输入。 */
+    private final TaskMapper taskRows;
+
+    /** 版本及分片目录。 */
+    private final DatasetMapper datasets;
+
+    /** 同事务审计。 */
+    private final ProjectMapper projects;
+
+    /** 重新确认同步提交权限。 */
+    private final ProjectAccessService access;
+
+    /** 同步请求的创建者。 */
+    private final AccountService accounts;
+
+    /** 受控目录规则。 */
+    private final DatasetObjectStore store;
+
+    /** 完整目录摘要。 */
+    private final DatasetFingerprint fingerprint;
+
+    /**
+     * 原子创建草稿、任务、父血缘和配额，重复提交返回原始任务。
+     *
+     * @param project 项目。
+     * @param dataset 数据集。
+     * @param key 提交键。
+     * @param request 真实源对象与预算。
+     * @param options 导入选项。
+     * @return 原始或新任务。
+     */
+    @Transactional
+    public TaskRunVO enqueue(
+            String project,
+            String dataset,
+            String key,
+            TaskSubmitRequest request,
+            DatasetImportRequest options) {
+        access.require(project, Permission.DATASET_WRITE, true);
+        datasets.find(project, dataset)
+                .orElseThrow(() -> new HubException(ErrorCode.NOT_FOUND, "数据集不存在"));
+
+        if (options.getParentVersionId() != null) {
+            var parent =
+                    datasets.version(project, dataset, options.getParentVersionId(), false)
+                            .orElseThrow(
+                                    () -> new HubException(ErrorCode.NOT_FOUND, "父版本不属于当前数据集"));
+
+            if (!parent.getView().getStatus().equals("PUBLISHED")) {
+                throw new HubException(ErrorCode.CONFLICT, "父版本必须已经发布");
+            }
+        }
+
+        var result = tasks.submit(project, key, request);
+        var row = taskRows.find(project, result.getId(), false).orElseThrow();
+        var version = (String) request.getPayload().get("versionId");
+
+        if (version.equals(row.getPayload().get("versionId"))) {
+            datasets.draft(
+                    project,
+                    dataset,
+                    version,
+                    result.getId(),
+                    options,
+                    options.getContract() == null ? "{}" : TaskRules.json(options.getContract()));
+            projects.audit(project, accounts.current().getId(), "DATASET_IMPORT_QUEUED", version);
+        }
+
+        return result;
+    }
+
+    /**
+     * 在版本目录与任务断点之间执行一次原子分片提交，旧租约无法插入任何元数据。
+     *
+     * @param lease 当前领取。
+     * @param shard 已写入的真实 S3 分片。
+     * @param samples 有界目录。
+     * @param progress 按总行数计算的实际进度。
+     * @param normalizedBytes 跨恢复累计的规范化字节数。
+     * @return 最新任务观测。
+     */
+    @Transactional
+    public TaskRunVO append(
+            TaskLeaseVO lease,
+            DatasetShard shard,
+            List<DatasetSampleIndex> samples,
+            int progress,
+            long normalizedBytes) {
+        var task =
+                tasks.requireLease(
+                        lease.getProjectId(), lease.getTask().getId(), lease.getLeaseToken());
+        var project = task.getProjectId();
+        var dataset = (String) task.getPayload().get("datasetId");
+        var version = (String) task.getPayload().get("versionId");
+        var snapshot = datasets.version(project, dataset, version, true).orElseThrow();
+        var existing = datasets.shards(project, version);
+
+        if (!Objects.equals(snapshot.getImportTaskId(), task.getView().getId())
+                || snapshot.getView().isImportComplete()
+                || !snapshot.getView().getStatus().equals("DRAFT")
+                || shard.getIndex() != existing.size()
+                || samples.isEmpty()
+                || samples.size() > 1000
+                || samples.size() != shard.getSampleCount()
+                || samples.getFirst().getOrdinal() != snapshot.getView().getSampleCount()
+                || !shard.getObjectKey()
+                        .startsWith(
+                                store.prefix(project, dataset, version)
+                                        + "attempt-"
+                                        + task.getAttempt()
+                                        + "/")) {
+            throw new HubException(ErrorCode.CONFLICT, "分片与版本或当前断点不一致");
+        }
+
+        var duplicate = datasets.duplicateLine(project, version, samples);
+
+        if (duplicate != 0) {
+            throw new HubException(
+                    ErrorCode.INVALID_PAYLOAD, "IMPORT_DUPLICATE_SAMPLE:line=" + duplicate);
+        }
+        datasets.append(project, version, shard, samples);
+        var rows = snapshot.getView().getSampleCount() + samples.size();
+        var bytes = task.getView().getStorageBytes() + shard.getStorageBytes();
+        var checkpoint =
+                Map.<String, Object>of(
+                        "rows",
+                        rows,
+                        "shards",
+                        shard.getIndex() + 1,
+                        "bytes",
+                        bytes,
+                        "normalizedBytes",
+                        normalizedBytes);
+
+        return tasks.update(
+                project,
+                task.getView().getId(),
+                new TaskUpdateRequest(
+                        lease.getLeaseToken(),
+                        TaskStatus.RUNNING,
+                        progress,
+                        checkpoint,
+                        bytes,
+                        0L,
+                        BigDecimal.ZERO,
+                        null));
+    }
+
+    /**
+     * 在实际清单写入后原子完成草稿与任务，发布仍需人工复核。
+     *
+     * @param lease 当前领取。
+     * @param manifestKey 真实清单对象键。
+     * @param manifestBytes 清单字节数。
+     * @return 已成功完成的任务。
+     */
+    @Transactional
+    public TaskRunVO complete(
+            TaskLeaseVO lease,
+            String manifestKey,
+            long manifestBytes) {
+        var task =
+                tasks.requireLease(
+                        lease.getProjectId(), lease.getTask().getId(), lease.getLeaseToken());
+        var dataset = (String) task.getPayload().get("datasetId");
+        var version = (String) task.getPayload().get("versionId");
+        var snapshot = datasets.version(task.getProjectId(), dataset, version, true).orElseThrow();
+
+        if (!Objects.equals(snapshot.getImportTaskId(), task.getView().getId())
+                || snapshot.getView().getSampleCount() == 0
+                || snapshot.getView().isImportComplete()
+                || !manifestKey.startsWith(store.prefix(task.getProjectId(), dataset, version))) {
+            throw new HubException(ErrorCode.CONFLICT, "导入版本不能完成");
+        }
+
+        var hash = fingerprint.calculate(task.getProjectId(), version);
+        datasets.imported(task.getProjectId(), version, hash, store.uri(manifestKey));
+        datasets.touch(task.getProjectId(), dataset);
+        projects.audit(
+                task.getProjectId(), task.getCreatedBy(), "DATASET_IMPORT_COMPLETED", version);
+
+        return tasks.completeImport(
+                task.getProjectId(),
+                task.getView().getId(),
+                lease.getLeaseToken(),
+                version,
+                task.getView().getStorageBytes() + manifestBytes,
+                task.getView().getCheckpoint());
+    }
+}

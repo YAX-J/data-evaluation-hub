@@ -89,6 +89,11 @@ spring:
   config:
     activate:
       on-profile: middleware
+  servlet:
+    multipart:
+      max-file-size: 100MB
+      max-request-size: 101MB
+      file-size-threshold: 1MB
   datasource:
     url: ${HUB_CONTROL_DB_URL}
     username: ${HUB_CONTROL_DB_USERNAME:hub_control}
@@ -173,6 +178,10 @@ hub:
     keys:
       v1: ${HUB_VAULT_KEY_V1:}
       v2: ${HUB_VAULT_KEY_V2:}
+  tasks:
+    worker-enabled: ${HUB_TASK_WORKER_ENABLED:true}
+    lease-seconds: ${HUB_TASK_LEASE_SECONDS:60}
+    poll-delay-millis: ${HUB_TASK_POLL_DELAY_MILLIS:1000}
 management:
   endpoint:
     health:

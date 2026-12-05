@@ -11,6 +11,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.hub.clients.eval.EvaluationClient;
 import com.hub.clients.pipeline.PipelineClient;
 import com.hub.controlplane.config.GovernanceSecurityConfiguration;
+import com.hub.controlplane.config.TaskExecutionConfiguration;
 import com.hub.controlplane.config.VaultProperties;
 import com.hub.controlplane.controller.auth.AuthController;
 import com.hub.controlplane.controller.auth.InternalAuthorizationController;
@@ -19,11 +20,14 @@ import com.hub.controlplane.controller.credential.CredentialController;
 import com.hub.controlplane.controller.project.ProjectController;
 import com.hub.controlplane.controller.registry.InternalReferenceController;
 import com.hub.controlplane.controller.registry.PluginController;
+import com.hub.controlplane.controller.task.InternalTaskController;
+import com.hub.controlplane.controller.task.TaskController;
 import com.hub.controlplane.mapper.auth.UserAccountMapper;
 import com.hub.controlplane.mapper.credential.CredentialMapper;
 import com.hub.controlplane.mapper.project.ProjectMapper;
 import com.hub.controlplane.mapper.project.QuotaMapper;
 import com.hub.controlplane.mapper.registry.PluginMapper;
+import com.hub.controlplane.mapper.task.TaskMapper;
 import com.hub.controlplane.service.auth.InternalServiceGuard;
 import com.hub.controlplane.service.auth.LoginThrottleService;
 import com.hub.controlplane.service.auth.SessionCsrfService;
@@ -33,6 +37,7 @@ import com.hub.controlplane.service.impl.credential.CredentialServiceImpl;
 import com.hub.controlplane.service.impl.project.ProjectServiceImpl;
 import com.hub.controlplane.service.impl.project.QuotaServiceImpl;
 import com.hub.controlplane.service.impl.registry.PluginServiceImpl;
+import com.hub.controlplane.service.impl.task.TaskServiceImpl;
 import com.hub.controlplane.service.project.ProjectAccessService;
 import com.hub.controlplane.service.registry.PluginCatalogService;
 import com.hub.controlplane.service.registry.PluginSchemaValidator;
@@ -92,9 +97,9 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
             "hub.governance.bootstrap-password=Only-for-integration-tests-2026",
             "management.endpoint.health.group.readiness.include=readinessState,db",
             "spring.autoconfigure.exclude=org.springframework.boot.autoconfigure.kafka.KafkaAutoConfiguration,"
-                + "org.springframework.boot.autoconfigure.data.redis.RedisAutoConfiguration,"
-                + "org.springframework.boot.autoconfigure.data.redis.RedisReactiveAutoConfiguration,"
-                + "org.springframework.boot.autoconfigure.security.servlet.UserDetailsServiceAutoConfiguration"
+                    + "org.springframework.boot.autoconfigure.data.redis.RedisAutoConfiguration,"
+                    + "org.springframework.boot.autoconfigure.data.redis.RedisReactiveAutoConfiguration,"
+                    + "org.springframework.boot.autoconfigure.security.servlet.UserDetailsServiceAutoConfiguration"
         })
 @ActiveProfiles("middleware")
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
@@ -627,7 +632,7 @@ class GovernanceHttpIT {
             try (var rows =
                     statement.executeQuery(
                             "SELECT count(*) FROM spring_session WHERE principal_name IS NOT"
-                                + " NULL")) {
+                                    + " NULL")) {
                 assertTrue(rows.next());
                 assertTrue(rows.getLong(1) > 0);
             }
@@ -1405,6 +1410,297 @@ class GovernanceHttpIT {
                         false));
     }
 
+    /**
+     * 真实 HTTP 提交幂等、内容冲突及超限回滚，取消后预算释放。
+     *
+     * @throws Exception HTTP 或数据库失败。
+     */
+    @Test
+    void durableTaskSubmissionIsIdempotentAndBudgeted() throws Exception {
+        var project = project();
+        var root = "/api/v1/projects/" + project;
+        expect(
+                200,
+                send(
+                        admin,
+                        "PUT",
+                        root + "/quota",
+                        Map.of("storageLimitBytes", 100, "monthlyTokenLimit", 100),
+                        true,
+                        false));
+        var body =
+                Map.of(
+                        "type",
+                        "EVALUATION",
+                        "name",
+                        "真实队列提交",
+                        "payload",
+                        Map.of("suiteId", "suite"),
+                        "storageBytes",
+                        10,
+                        "tokens",
+                        20);
+        var first = expect(200, submitTask(project, "stable-task-key", body));
+        assertEquals("QUEUED", first.get("status").asText());
+        assertEquals(
+                first.get("id"),
+                expect(200, submitTask(project, "stable-task-key", body)).get("id"));
+        var changed = new HashMap<String, Object>(body);
+        changed.put("tokens", 21);
+        expect(409, submitTask(project, "stable-task-key", changed));
+        changed.put("storageBytes", 91);
+        expect(429, submitTask(project, "over-budget", changed));
+        var usage = expect(200, send(admin, "GET", root + "/quota", null, false, false));
+        assertEquals(10, usage.get("storageReservedBytes").asLong());
+        assertEquals(20, usage.get("monthlyTokensReserved").asLong());
+        assertFalse(first.has("leaseToken"));
+        assertFalse(first.has("payload"));
+        var id = first.get("id").asText();
+        expect(200, send(admin, "POST", root + "/tasks/" + id + "/pause", null, true, false));
+        expect(200, send(admin, "POST", root + "/tasks/" + id + "/resume", null, true, false));
+        assertEquals(
+                "CANCELLED",
+                expect(
+                                200,
+                                send(
+                                        admin,
+                                        "POST",
+                                        root + "/tasks/" + id + "/cancel",
+                                        null,
+                                        true,
+                                        false))
+                        .get("status")
+                        .asText());
+        expect(409, send(admin, "POST", root + "/tasks/" + id + "/resume", null, true, false));
+        assertEquals(
+                0,
+                expect(200, send(admin, "GET", root + "/quota", null, false, false))
+                        .get("storageReservedBytes")
+                        .asLong());
+    }
+
+    /**
+     * 门禁优先领取、断点重领和旧租约隔离均在真实数据库中验证。
+     *
+     * @throws Exception HTTP 或数据库失败。
+     */
+    @Test
+    void taskPriorityAndExpiredLeasePreserveCheckpointAndRejectOldWorker() throws Exception {
+        var project = project();
+        var low =
+                expect(
+                                200,
+                                submitTask(
+                                        project,
+                                        "low",
+                                        Map.of(
+                                                "type",
+                                                "EVALUATION",
+                                                "name",
+                                                "普通评测",
+                                                "payload",
+                                                Map.of(),
+                                                "storageBytes",
+                                                10,
+                                                "tokens",
+                                                20)))
+                        .get("id")
+                        .asText();
+        var high =
+                expect(
+                                200,
+                                submitTask(
+                                        project,
+                                        "high",
+                                        Map.of(
+                                                "type",
+                                                "GATE_EVALUATION",
+                                                "name",
+                                                "门禁评测",
+                                                "payload",
+                                                Map.of(),
+                                                "storageBytes",
+                                                10,
+                                                "tokens",
+                                                20)))
+                        .get("id")
+                        .asText();
+        var request =
+                Map.of("workerId", "worker-1", "types", List.of("EVALUATION", "GATE_EVALUATION"));
+        expect(403, send(admin, "POST", "/internal/v1/tasks/claim", request, false, false));
+        var lease =
+                expect(200, send(admin, "POST", "/internal/v1/tasks/claim", request, false, true));
+        assertEquals(high, lease.path("task").path("id").asText());
+        var observations = "/internal/v1/projects/" + project + "/tasks/" + high + "/observations";
+        var update =
+                new HashMap<String, Object>(
+                        Map.of(
+                                "leaseToken",
+                                lease.get("leaseToken").asText(),
+                                "status",
+                                "RUNNING",
+                                "progress",
+                                20,
+                                "checkpoint",
+                                Map.of("node", "first"),
+                                "storageBytes",
+                                2,
+                                "tokens",
+                                3,
+                                "cost",
+                                0.1));
+        expect(200, send(admin, "POST", observations, update, false, true));
+
+        try (var connection = connection();
+                var statement =
+                        connection.prepareStatement(
+                                "UPDATE async_tasks SET lease_until=now()-interval '1 second' WHERE task_id=?")) {
+            statement.setString(1, high);
+            assertEquals(1, statement.executeUpdate());
+        }
+        var recovered =
+                expect(200, send(admin, "POST", "/internal/v1/tasks/claim", request, false, true));
+        assertEquals(high, recovered.path("task").path("id").asText());
+        assertEquals("first", recovered.path("task").path("checkpoint").path("node").asText());
+        assertEquals(2, recovered.path("attempt").asInt());
+        expect(409, send(admin, "POST", observations, update, false, true));
+        update.put("leaseToken", recovered.get("leaseToken").asText());
+        update.put("status", "SUCCEEDED");
+        update.put("progress", 100);
+        expect(200, send(admin, "POST", observations, update, false, true));
+        expect(200, send(admin, "POST", observations, update, false, true));
+        update.put("checkpoint", Map.of("node", "changed"));
+        expect(409, send(admin, "POST", observations, update, false, true));
+        var root = "/api/v1/projects/" + project;
+        expect(200, send(admin, "POST", root + "/tasks/" + low + "/cancel", null, true, false));
+        var usage = expect(200, send(admin, "GET", root + "/quota", null, false, false));
+        assertEquals(2, usage.path("storageUsedBytes").asLong());
+        assertEquals(3, usage.path("monthlyTokensUsed").asLong());
+        assertEquals(0, usage.path("storageReservedBytes").asLong());
+    }
+
+    /**
+     * 并发取消只留下一个请求审计，Worker 确认后结算一次且不能超报预算。
+     *
+     * @throws Exception HTTP 或并发执行失败。
+     */
+    @Test
+    void runningCancellationAndFinalSettlementAreIdempotent() throws Exception {
+        var project = project();
+        var id =
+                expect(
+                                200,
+                                submitTask(
+                                        project,
+                                        "cancel-running",
+                                        Map.of(
+                                                "type",
+                                                "PIPELINE",
+                                                "name",
+                                                "取消测试",
+                                                "payload",
+                                                Map.of(),
+                                                "storageBytes",
+                                                10,
+                                                "tokens",
+                                                20)))
+                        .get("id")
+                        .asText();
+        var lease =
+                expect(
+                        200,
+                        send(
+                                admin,
+                                "POST",
+                                "/internal/v1/tasks/claim",
+                                Map.of("workerId", "pipeline-test", "types", List.of("PIPELINE")),
+                                false,
+                                true));
+        var path = "/api/v1/projects/" + project + "/tasks/" + id + "/cancel";
+
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            var first = executor.submit(() -> send(admin, "POST", path, null, true, false));
+            var second = executor.submit(() -> send(admin, "POST", path, null, true, false));
+            assertTrue(expect(200, first.get()).path("cancelRequested").asBoolean());
+            assertTrue(expect(200, second.get()).path("cancelRequested").asBoolean());
+        }
+        var endpoint = "/internal/v1/projects/" + project + "/tasks/" + id + "/observations";
+        var update =
+                new HashMap<String, Object>(
+                        Map.of(
+                                "leaseToken",
+                                lease.path("leaseToken").asText(),
+                                "status",
+                                "CANCELLED",
+                                "progress",
+                                10,
+                                "checkpoint",
+                                Map.of("node", "stopped"),
+                                "storageBytes",
+                                11,
+                                "tokens",
+                                2,
+                                "cost",
+                                0));
+        expect(429, send(admin, "POST", endpoint, update, false, true));
+        update.put("storageBytes", 1);
+        expect(200, send(admin, "POST", endpoint, update, false, true));
+        expect(200, send(admin, "POST", endpoint, update, false, true));
+        var usage =
+                expect(
+                        200,
+                        send(
+                                admin,
+                                "GET",
+                                "/api/v1/projects/" + project + "/quota",
+                                null,
+                                false,
+                                false));
+        assertEquals(1, usage.path("storageUsedBytes").asLong());
+        assertEquals(2, usage.path("monthlyTokensUsed").asLong());
+
+        try (var connection = connection();
+                var statement =
+                        connection.prepareStatement(
+                                """
+                                    SELECT count(*)
+                                    FROM project_audit_events
+                                    WHERE project_id=?
+                                    AND action='TASK_CANCEL_REQUESTED'\
+                                    """)) {
+            statement.setString(1, project);
+
+            try (var rows = statement.executeQuery()) {
+                assertTrue(rows.next());
+                assertEquals(1, rows.getInt(1));
+            }
+        }
+    }
+
+    /**
+     * 发送带稳定提交键的真实项目任务请求。
+     *
+     * @param project 项目。
+     * @param key 幂等键。
+     * @param body 任务请求。
+     * @return 实际 HTTP 响应。
+     * @throws Exception HTTP 失败。
+     */
+    private HttpResponse<String> submitTask(
+            String project,
+            String key,
+            Object body)
+            throws Exception {
+        return admin.send(
+                HttpRequest.newBuilder(uri("/api/v1/projects/" + project + "/tasks"))
+                        .header("Content-Type", "application/json")
+                        .header("X-XSRF-TOKEN", csrf(admin))
+                        .header("Idempotency-Key", key)
+                        .POST(HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(body)))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString());
+    }
+
     /** 使用生产治理组件与真实数据源，排除与本功能无关的外部中间件。 */
     @SpringBootConfiguration
     @EnableAutoConfiguration
@@ -1433,7 +1729,12 @@ class GovernanceHttpIT {
         CredentialMapper.class,
         PluginCatalogService.class,
         PluginSchemaValidator.class,
-        CredentialCipher.class
+        CredentialCipher.class,
+        TaskExecutionConfiguration.class,
+        TaskController.class,
+        InternalTaskController.class,
+        TaskMapper.class,
+        TaskServiceImpl.class
     })
     static class TestApplication {}
 }

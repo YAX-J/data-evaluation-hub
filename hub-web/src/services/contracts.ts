@@ -53,6 +53,7 @@ export const statusSchema = z.enum([
   'PENDING',
   'QUEUED',
   'RUNNING',
+  'PAUSED',
   'SUCCEEDED',
   'FAILED',
   'CANCELLED',
@@ -77,7 +78,7 @@ export const datasetSchema = z.object({
 export const versionSchema = z.object({
   id,
   version: z.string(),
-  contentHash: z.string(),
+  contentHash: z.string().nullable(),
   status: statusSchema,
   sampleCount: count,
   splits: z.object({ TRAIN: count, EVAL: count, GOLD: count }),
@@ -85,6 +86,33 @@ export const versionSchema = z.object({
   createdAt: timestamp,
   privacyStatus: z.enum(['PENDING', 'PASSED', 'FAILED']),
   leakageStatus: z.enum(['PENDING', 'PASSED', 'FAILED']),
+  importComplete: z.boolean(),
+  importTaskId: id.nullable(),
+});
+
+export const datasetReviewSchema = z.object({
+  privacyPassed: z.boolean(),
+  leakagePassed: z.boolean(),
+  reason: z.string().trim().min(1).max(1000),
+});
+
+export const datasetRefSchema = z.object({
+  name: z.string(),
+  kind: z.enum(['BRANCH', 'TAG']),
+  versionId: id,
+});
+
+export const datasetRefWriteSchema = z.object({
+  name: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/),
+  versionId: id,
+  expectedVersionId: id.nullable().optional(),
+});
+
+export const datasetDiffSchema = z.object({
+  added: count,
+  removed: count,
+  changed: count,
+  unchanged: count,
 });
 
 export const sampleSchema = z.object({
@@ -220,6 +248,25 @@ export const runSchema = z.object({
   createdAt: timestamp,
   error: z.string().nullable(),
   outputVersionId: id.nullable(),
+});
+
+export const taskSubmitSchema = z.object({
+  type: z.enum(['PIPELINE', 'EVALUATION', 'GATE_EVALUATION']),
+  name: z.string().trim().min(1).max(200),
+  payload: z.record(z.string(), z.unknown()),
+  storageBytes: count,
+  tokens: count,
+});
+
+export const taskRunSchema = runSchema.extend({
+  type: z.enum(['DATASET_IMPORT', 'PIPELINE', 'EVALUATION', 'GATE_EVALUATION']),
+  priority: count,
+  checkpoint: z.record(z.string(), z.unknown()),
+  storageBytes: count,
+  tokens: count,
+  cost: z.number().nonnegative(),
+  cancelRequested: z.boolean(),
+  updatedAt: timestamp,
 });
 
 export const sutSchema = z.object({
@@ -534,6 +581,12 @@ export const schemas = {
   Project: projectSchema,
   Dataset: datasetSchema,
   DatasetVersion: versionSchema,
+  DatasetReview: datasetReviewSchema,
+  DatasetRef: datasetRefSchema,
+  DatasetRefWrite: datasetRefWriteSchema,
+  DatasetDiff: datasetDiffSchema,
+  TaskSubmit: taskSubmitSchema,
+  TaskRun: taskRunSchema,
   Sample: sampleSchema,
   Lineage: lineageSchema,
   Plugin: pluginSchema,

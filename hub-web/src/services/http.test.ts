@@ -64,6 +64,25 @@ describe('real API request boundary', () => {
     await request('/projects', z.void());
     expect(new Headers(fetcher.mock.calls[4][1].headers).has('Idempotency-Key')).toBe(false);
   });
+  it('preserves caller keys for different multipart inputs after a lost response', async () => {
+    setup();
+    const fetcher = vi.fn().mockRejectedValue(new TypeError('lost response'));
+    vi.stubGlobal('fetch', fetcher);
+    for (const key of ['upload-one', 'upload-two', 'upload-one']) {
+      const body = new FormData();
+      body.set('file', new Blob([key]));
+      await expect(
+        request('/projects/p/datasets/d/imports', z.unknown(), {
+          method: 'POST',
+          body,
+          headers: { 'Idempotency-Key': key },
+        }),
+      ).rejects.toMatchObject({ code: 'NETWORK_ERROR' });
+    }
+    expect(
+      fetcher.mock.calls.map((call) => new Headers(call[1].headers).get('Idempotency-Key')),
+    ).toEqual(['upload-one', 'upload-two', 'upload-one']);
+  });
   it('rejects HTML fallback and malformed success payloads rather than manufacturing records', async () => {
     vi.stubGlobal(
       'fetch',

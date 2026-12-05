@@ -7,6 +7,19 @@
   </parent>
   <artifactId>hub-control-plane</artifactId>
   <dependencies>
+    <!-- 真实流式导入及 Parquet 分片仅由控制面执行，不给 core 引入运行时依赖。 -->
+    <dependency><groupId>org.apache.parquet</groupId><artifactId>parquet-avro</artifactId><version>1.16.0</version></dependency>
+    <dependency><groupId>org.apache.hadoop</groupId><artifactId>hadoop-common</artifactId><version>3.4.2</version>
+      <exclusions>
+        <exclusion><groupId>org.slf4j</groupId><artifactId>slf4j-reload4j</artifactId></exclusion>
+      </exclusions>
+    </dependency>
+    <dependency><groupId>org.apache.commons</groupId><artifactId>commons-csv</artifactId><version>1.14.1</version></dependency>
+    <!-- Hadoop 的旧 IO 传递依赖不能覆盖 CSV 所需实现；Parquet 读取器还需 MapReduce API。 -->
+    <dependency><groupId>commons-io</groupId><artifactId>commons-io</artifactId><version>2.20.0</version></dependency>
+    <dependency><groupId>org.apache.hadoop</groupId><artifactId>hadoop-mapreduce-client-core</artifactId><version>3.4.2</version>
+      <exclusions><exclusion><groupId>org.slf4j</groupId><artifactId>slf4j-reload4j</artifactId></exclusion></exclusions>
+    </dependency>
     <dependency><groupId>com.networknt</groupId><artifactId>json-schema-validator</artifactId><version>${json-schema-validator.version}</version></dependency>
     <!-- 会话由控制面独立持久化，其他服务仅通过受保护的内部接口校验身份。 -->
     <dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-security</artifactId></dependency>

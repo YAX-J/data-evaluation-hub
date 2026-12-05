@@ -1,6 +1,7 @@
 package com.hub.controlplane.mapper.project;
 
 import com.hub.core.bo.project.QuotaReservation;
+import com.hub.core.bo.task.TaskQuotaUsage;
 import com.hub.core.enums.Permission;
 import com.hub.core.vo.project.QuotaVO;
 import java.sql.ResultSet;
@@ -16,6 +17,34 @@ import org.springframework.stereotype.Repository;
 @Profile("middleware")
 @RequiredArgsConstructor
 public class QuotaMapper {
+
+    /**
+     * 只读取已终止任务的真实预算绑定和用量，不能由回调指定其他预占或主体。
+     *
+     * @param projectId 项目。
+     * @param taskId 任务。
+     * @return 受控结算来源。
+     */
+    public Optional<TaskQuotaUsage> completedTask(String projectId, String taskId) {
+        return jdbc
+                .query(
+                        """
+                            SELECT quota_reservation_id,created_by,actual_storage_bytes,actual_tokens
+                            FROM async_tasks WHERE project_id=? AND task_id=?
+                                AND status IN ('SUCCEEDED','FAILED','CANCELLED')
+                            \
+                            """,
+                        (result, index) ->
+                                new TaskQuotaUsage(
+                                        result.getString("quota_reservation_id"),
+                                        result.getString("created_by"),
+                                        result.getLong("actual_storage_bytes"),
+                                        result.getLong("actual_tokens")),
+                        projectId,
+                        taskId)
+                .stream()
+                .findFirst();
+    }
 
     /** 本服务数据源。 */
     private final JdbcTemplate jdbc;

@@ -13,7 +13,7 @@
 .PARAMETER EvalUrl
 评测实例地址。
 .PARAMETER GatewayUrl
-网关实例地址。
+网关实例地址，默认与 hub-gateway/application.yml 的 8080 一致。
 #>
 [CmdletBinding()]
 param(
@@ -21,7 +21,7 @@ param(
     [string]$ControlUrl = 'http://127.0.0.1:8081',
     [string]$PipelineUrl = 'http://127.0.0.1:8082',
     [string]$EvalUrl = 'http://127.0.0.1:8083',
-    [string]$GatewayUrl = 'http://127.0.0.1:8090'
+    [string]$GatewayUrl = 'http://127.0.0.1:8080'
 )
 
 $ErrorActionPreference = 'Stop'

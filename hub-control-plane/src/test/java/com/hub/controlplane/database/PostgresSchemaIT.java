@@ -83,7 +83,7 @@ class PostgresSchemaIT {
                             .validateMigrationNaming(true)
                             .load();
             assertEquals(
-                    entry.getKey().equals("control") ? 3 : 1, flyway.migrate().migrationsExecuted);
+                    entry.getKey().equals("control") ? 5 : 1, flyway.migrate().migrationsExecuted);
             assertEquals(0, flyway.migrate().migrationsExecuted, "重复启动不应重新执行已完成迁移");
         }
     }
@@ -101,7 +101,7 @@ class PostgresSchemaIT {
             rejected(
                     connection,
                     "UPDATE dataset_versions SET storage_uri='s3://changed' WHERE"
-                        + " version_id='child'",
+                            + " version_id='child'",
                     "23514");
             rejected(connection, "DELETE FROM dataset_versions WHERE version_id='child'", "23514");
         }
@@ -144,6 +144,19 @@ class PostgresSchemaIT {
                             VALUES ('legacy','admin','ADMIN'),('legacy','editor','EDITOR'),('legacy',
                             'viewer','VIEWER')\
                             """);
+                statement.execute(
+                        """
+                            INSERT INTO datasets(dataset_id,project_id,name,modality)
+                            VALUES ('legacy-data','legacy','旧资产','TEXT')\
+                            """);
+                statement.execute(
+                        """
+                            INSERT INTO dataset_versions(version_id,project_id,dataset_id,version,status,content_hash,
+                                storage_uri,sample_count,eval_count,privacy_status,leakage_status,published_at)
+                            VALUES ('legacy-published','legacy','legacy-data','v1','PUBLISHED',repeat('a',64),
+                                's3://legacy/private/manifest.json',1,1,'PASSED','PASSED',now())
+                            \
+                            """);
                 var upgraded =
                         Flyway.configure()
                                 .dataSource(jdbcUrl, username, password)
@@ -152,8 +165,20 @@ class PostgresSchemaIT {
                                 .createSchemas(false)
                                 .locations(location)
                                 .load();
-                assertEquals(2, upgraded.migrate().migrationsExecuted);
+                assertEquals(4, upgraded.migrate().migrationsExecuted);
                 assertEquals(0, upgraded.migrate().migrationsExecuted);
+
+                try (var published =
+                        statement.executeQuery(
+                                """
+                                    SELECT status,import_complete
+                                    FROM dataset_versions
+                                    WHERE version_id='legacy-published'\
+                                    """)) {
+                    assertTrue(published.next());
+                    assertEquals("PUBLISHED", published.getString(1));
+                    assertTrue(published.getBoolean(2), "升级不能修改或破坏历史已发布快照");
+                }
 
                 try (var rows =
                         statement.executeQuery(
@@ -396,7 +421,7 @@ class PostgresSchemaIT {
             rejected(
                     connection,
                     "UPDATE eval_tasks SET config_snapshot='{\"changed\":true}' WHERE"
-                        + " task_id='task'",
+                            + " task_id='task'",
                     "23514");
             execute(
                     connection,
@@ -451,7 +476,7 @@ class PostgresSchemaIT {
                         """
                             UPDATE dataset_versions
                             SET status='PUBLISHED',content_hash=?,storage_uri='s3://hub/data',
-                            published_at=now(),privacy_status='PASSED',leakage_status='PASSED'
+                            published_at=now(),privacy_status='PASSED',leakage_status='PASSED',import_complete=true
                             WHERE version_id=?\
                             """)) {
             statement.setString(1, "a".repeat(64));

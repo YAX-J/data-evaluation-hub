@@ -143,7 +143,21 @@
         <configuration>
           <!-- 独立 Boot 可执行 JAR 的类位于 BOOT-INF，集成测试直接使用原始 classes 目录。 -->
           <classesDirectory>${project.build.outputDirectory}</classesDirectory>
-          <excludes><exclude>**/*MiddlewareIT.java</exclude></excludes>
+          <excludes><exclude>**/*MiddlewareIT.java</exclude><exclude>**/*DatasetIT.java</exclude></excludes>
+          <systemPropertyVariables><hub.repo-root>${maven.multiModuleProjectDirectory}</hub.repo-root></systemPropertyVariables>
+        </configuration>
+        <executions><execution><goals><goal>integration-test</goal><goal>verify</goal></goals></execution></executions>
+      </plugin></plugins></build>
+    </profile>
+    <!-- 专用 PostgreSQL 与独立 MinIO 的完整数据导入验收，限制 JVM 内存检验流式处理。 -->
+    <profile>
+      <id>dataset-it</id>
+      <build><plugins><plugin>
+        <groupId>org.apache.maven.plugins</groupId><artifactId>maven-failsafe-plugin</artifactId><version>3.2.5</version>
+        <configuration>
+          <classesDirectory>${project.build.outputDirectory}</classesDirectory>
+          <includes><include>**/*DatasetIT.java</include></includes>
+          <argLine>-Xmx512m</argLine>
           <systemPropertyVariables><hub.repo-root>${maven.multiModuleProjectDirectory}</hub.repo-root></systemPropertyVariables>
         </configuration>
         <executions><execution><goals><goal>integration-test</goal><goal>verify</goal></goals></execution></executions>

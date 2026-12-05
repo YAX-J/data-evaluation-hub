@@ -3,13 +3,14 @@ import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { schemas } from '../src/services/contracts';
 
-// 前端先行契约；不代表仓库内已存在后端实现。
+// 统一导出前后端契约；D1/D2 已有控制面实现，其余接口以功能开发文档为准。
 type Operation = {
   method: 'get' | 'post' | 'put' | 'delete';
   path: string;
   summary: string;
   response?: string;
   paged?: boolean;
+  array?: boolean;
   body?: string;
   permission?: string;
   anonymous?: boolean;
@@ -19,6 +20,71 @@ type Operation = {
 };
 
 const operations: Operation[] = [
+  {
+    method: 'get',
+    path: '/projects/{projectId}/tasks',
+    summary: '分页读取持久化任务',
+    response: 'TaskRun',
+    paged: true,
+  },
+  {
+    method: 'post',
+    path: '/projects/{projectId}/tasks',
+    summary: '按预算预占和幂等键提交持久化任务',
+    response: 'TaskRun',
+    body: 'TaskSubmit',
+    idempotent: true,
+  },
+  {
+    method: 'get',
+    path: '/projects/{projectId}/tasks/{taskId}',
+    summary: '读取持久化任务进度与断点',
+    response: 'TaskRun',
+  },
+  ...(['cancel', 'pause', 'resume'] as const).map((action) => ({
+    method: 'post' as const,
+    path: `/projects/{projectId}/tasks/{taskId}/${action}`,
+    summary: `任务操作 ${action}`,
+    response: 'TaskRun',
+    body: 'EmptyRequest',
+  })),
+  {
+    method: 'post',
+    path: '/projects/{projectId}/datasets/{datasetId}/imports/{taskId}/cancel',
+    summary: '请求取消真实导入',
+    response: 'TaskRun',
+    permission: 'DATASET_WRITE',
+  },
+  {
+    method: 'post',
+    path: '/projects/{projectId}/datasets/{datasetId}/versions/{versionId}/review',
+    summary: '项目管理员人工复核隐私和防泄漏并记录依据',
+    response: 'DatasetVersion',
+    body: 'DatasetReview',
+    permission: 'PROJECT_MANAGE',
+  },
+  {
+    method: 'get',
+    path: '/projects/{projectId}/datasets/{datasetId}/refs',
+    summary: '读取分支和不可变标签',
+    response: 'DatasetRef',
+    array: true,
+  },
+  {
+    method: 'post',
+    path: '/projects/{projectId}/datasets/{datasetId}/refs/{kind}',
+    summary: '绑定已发布版本或按旧目标移动分支',
+    response: 'DatasetRef',
+    body: 'DatasetRefWrite',
+    permission: 'DATASET_WRITE',
+  },
+  {
+    method: 'get',
+    path: '/projects/{projectId}/datasets/{datasetId}/versions/diff',
+    summary: '按完整样本目录统计两个版本的差异',
+    response: 'DatasetDiff',
+    query: ['fromVersionId', 'toVersionId'],
+  },
   {
     method: 'get',
     path: '/projects/{projectId}/plugin-catalog',
@@ -216,20 +282,21 @@ const operations: Operation[] = [
     method: 'post',
     path: '/projects/{projectId}/datasets/{datasetId}/imports',
     summary: '上传文件并创建异步导入任务',
-    response: 'Run',
+    response: 'TaskRun',
     permission: 'DATASET_WRITE',
     multipart: true,
+    idempotent: true,
   },
   {
     method: 'get',
-    path: '/projects/{projectId}/datasets/{datasetId}/imports/{runId}',
+    path: '/projects/{projectId}/datasets/{datasetId}/imports/{taskId}',
     summary: '查询导入任务进度',
-    response: 'Run',
+    response: 'TaskRun',
   },
   {
     method: 'post',
     path: '/projects/{projectId}/datasets/{datasetId}/versions/{versionId}/publish',
-    summary: '校验脱敏与防泄漏状态后发布版本',
+    summary: '校验导入完成及人工复核通过后冻结发布版本',
     response: 'DatasetVersion',
     body: 'EmptyRequest',
     permission: 'DATASET_WRITE',
@@ -488,7 +555,12 @@ const extras = {
   }),
   ArenaNext: schemas.ArenaPair.nullable(),
   InviteMember: schemas.MemberWrite,
-  ImportDataset: z.object({ version: z.string().min(1), split: z.enum(['TRAIN', 'EVAL', 'GOLD']) }),
+  ImportDataset: z.object({
+    version: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/),
+    split: z.enum(['TRAIN', 'EVAL', 'GOLD']),
+    parentVersionId: z.string().optional(),
+    contract: z.string().max(65536).optional(),
+  }),
 };
 
 const components: Record<string, unknown> = {};
@@ -556,7 +628,9 @@ for (const operation of operations) {
   }
   const resolveResponseSchema = () => {
     if (operation.response) {
-      if (operation.paged) {
+      if (operation.array) {
+        return { type: 'array', items: ref(operation.response) };
+      } else if (operation.paged) {
         return {
           type: 'object',
           required: ['items', 'total', 'page', 'pageSize'],
@@ -588,6 +662,7 @@ for (const operation of operations) {
     403: '权限不足',
     404: '资源不存在',
     409: '版本冲突或请求重复',
+    413: '上传文件超过 100 MiB 限制',
     422: '领域约束校验失败',
     429: '配额或速率限制',
     500: '服务错误',

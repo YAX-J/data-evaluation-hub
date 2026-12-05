@@ -19,11 +19,23 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.HandlerMethodValidationException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
 
 /** HTTP 错误边界：仅输出安全文案，不泄露 SQL、密码、请求正文或异常栈。 */
 @RestControllerAdvice
 @RequiredArgsConstructor
 public class ApiExceptionHandler {
+
+    /**
+     * 文件超过配置上界时返回安全的明确错误，不能被误报为正常导入。
+     *
+     * @param exception 上传大小限制错误。
+     * @return 不包含原始 multipart 内容的错误。
+     */
+    @ExceptionHandler(MaxUploadSizeExceededException.class)
+    public ResponseEntity<ApiErrorVO> uploadLimit(MaxUploadSizeExceededException exception) {
+        return ResponseEntity.status(413).body(error("INVALID_ARGUMENT", "上传文件不能超过一百 MiB"));
+    }
 
     /** JSON 序列化器。 */
     private final ObjectMapper mapper;

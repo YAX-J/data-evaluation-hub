@@ -149,6 +149,40 @@ public class QuotaServiceImpl implements QuotaService {
                         .orElseThrow(() -> new HubException(ErrorCode.NOT_FOUND, "预占记录不存在"));
         var subject = accounts.current().getId();
 
+        return complete(value, request, subject);
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    @Transactional
+    public QuotaReservationVO settleCompletedTask(String projectId, String taskId) {
+        projects.find(projectId, true)
+                .orElseThrow(() -> new HubException(ErrorCode.NOT_FOUND, "项目不存在"));
+        var usage =
+                quotas.completedTask(projectId, taskId)
+                        .orElseThrow(() -> new HubException(ErrorCode.CONFLICT, "只能结算已终止任务"));
+        var value =
+                quotas.find(projectId, usage.getReservationId())
+                        .orElseThrow(() -> new HubException(ErrorCode.CONFLICT, "任务预占绑定不存在"));
+
+        return complete(
+                value,
+                new QuotaSettlementRequest(usage.getStorageBytes(), usage.getTokens()),
+                usage.getSubjectId());
+    }
+
+    /**
+     * 同事务核对归属、预算和重复结算，统一同步及异步结算行为。
+     *
+     * @param value 已锁项目下的预占。
+     * @param request 实际用量。
+     * @param subject 经过会话或任务绑定验证的主体。
+     * @return 已结算视图。
+     */
+    private QuotaReservationVO complete(
+            QuotaReservation value,
+            QuotaSettlementRequest request,
+            String subject) {
         if (!value.getSubjectId().equals(subject)) {
             throw new HubException(ErrorCode.FORBIDDEN, "不能结算其他主体的预占");
         }
@@ -164,7 +198,7 @@ public class QuotaServiceImpl implements QuotaService {
             throw new HubException(ErrorCode.QUOTA_EXCEEDED, "实际用量不能突破预占上界");
         }
         quotas.settle(value, request.getStorageBytes(), request.getTokens(), month());
-        projects.audit(projectId, subject, "QUOTA_SETTLED", reservationId);
+        projects.audit(value.getProjectId(), subject, "QUOTA_SETTLED", value.getId());
         value.setSettled(true);
 
         return view(value);

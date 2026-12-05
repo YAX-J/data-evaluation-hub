@@ -13,6 +13,15 @@ import jakarta.validation.constraints.NotNull;
 public interface QuotaService {
 
     /**
+     * 仅根据已终止且绑定预占的真实任务结算，供控制面异步执行使用，不对外暴露任意主体结算。
+     *
+     * @param projectId 项目标识。
+     * @param taskId 终止任务标识。
+     * @return 已结算预占。
+     */
+    QuotaReservationVO settleCompletedTask(@NotBlank String projectId, @NotBlank String taskId);
+
+    /**
      * 查询真实配额账本。
      *
      * @param projectId 项目标识。

@@ -101,15 +101,71 @@ export const api = {
       c.page(c.versionSchema),
       { signal },
     ),
-  importDataset: (p: string, d: string, body: FormData) =>
-    request(projectPath(p, `/datasets/${segment(d)}/imports`), c.runSchema, {
+  importDataset: (p: string, d: string, body: FormData, key: string = crypto.randomUUID()) =>
+    request(projectPath(p, `/datasets/${segment(d)}/imports`), c.taskRunSchema, {
       method: 'POST',
       body,
+      headers: { 'Idempotency-Key': key },
     }),
   importRun: (p: string, d: string, run: string, signal?: AbortSignal) =>
-    request(projectPath(p, `/datasets/${segment(d)}/imports/${segment(run)}`), c.runSchema, {
+    request(projectPath(p, `/datasets/${segment(d)}/imports/${segment(run)}`), c.taskRunSchema, {
       signal,
     }),
+  cancelImport: (p: string, d: string, run: string) =>
+    request(
+      projectPath(p, `/datasets/${segment(d)}/imports/${segment(run)}/cancel`),
+      c.taskRunSchema,
+      json({}),
+    ),
+  reviewVersion: (p: string, d: string, v: string, body: z.infer<typeof c.datasetReviewSchema>) =>
+    request(
+      projectPath(p, `/datasets/${segment(d)}/versions/${segment(v)}/review`),
+      c.versionSchema,
+      json(c.datasetReviewSchema.parse(body)),
+    ),
+  datasetRefs: (p: string, d: string, signal?: AbortSignal) =>
+    request(projectPath(p, `/datasets/${segment(d)}/refs`), z.array(c.datasetRefSchema), {
+      signal,
+    }),
+  bindDatasetRef: (
+    p: string,
+    d: string,
+    kind: 'BRANCH' | 'TAG',
+    body: z.infer<typeof c.datasetRefWriteSchema>,
+  ) =>
+    request(
+      projectPath(p, `/datasets/${segment(d)}/refs/${kind}`),
+      c.datasetRefSchema,
+      json(c.datasetRefWriteSchema.parse(body)),
+    ),
+  datasetDiff: (
+    p: string,
+    d: string,
+    fromVersionId: string,
+    toVersionId: string,
+    signal?: AbortSignal,
+  ) =>
+    request(
+      projectPath(
+        p,
+        `/datasets/${segment(d)}/versions/diff${search({ fromVersionId, toVersionId })}`,
+      ),
+      c.datasetDiffSchema,
+      { signal },
+    ),
+  asyncTasks: (p: string, page: number, signal?: AbortSignal) =>
+    request(projectPath(p, `/tasks${search({ page, pageSize: 20 })}`), c.page(c.taskRunSchema), {
+      signal,
+    }),
+  asyncTask: (p: string, id: string, signal?: AbortSignal) =>
+    request(projectPath(p, `/tasks/${segment(id)}`), c.taskRunSchema, { signal }),
+  submitTask: (p: string, key: string, body: z.infer<typeof c.taskSubmitSchema>) =>
+    request(projectPath(p, '/tasks'), c.taskRunSchema, {
+      ...json(c.taskSubmitSchema.parse(body)),
+      headers: { 'Idempotency-Key': key },
+    }),
+  asyncTaskAction: (p: string, id: string, action: 'cancel' | 'pause' | 'resume') =>
+    request(projectPath(p, `/tasks/${segment(id)}/${action}`), c.taskRunSchema, json({})),
   publishVersion: (p: string, d: string, v: string) =>
     request(
       projectPath(p, `/datasets/${segment(d)}/versions/${segment(v)}/publish`),

@@ -55,7 +55,7 @@ export async function request<T>(
   // 只有显式声明幂等的调用才缓存重试键，普通写入及秘密请求不保留正文。
   const containsSecret = path.startsWith('/auth/') || /\/credentials(?:\/|$)/.test(path);
   const operation =
-    explicitIdempotencyKey && !containsSecret
+    explicitIdempotencyKey && !containsSecret && !(init.body instanceof FormData)
       ? `${init.method}:${path}:${String(init.body)}`
       : undefined;
   if (operation) {

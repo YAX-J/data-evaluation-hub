@@ -3,11 +3,15 @@ package com.hub.clients.controlplane;
 import com.hub.core.dto.auth.AuthorizationRequest;
 import com.hub.core.dto.project.QuotaReservationRequest;
 import com.hub.core.dto.project.QuotaSettlementRequest;
+import com.hub.core.dto.task.TaskClaimRequest;
+import com.hub.core.dto.task.TaskUpdateRequest;
 import com.hub.core.vo.auth.SessionVO;
 import com.hub.core.vo.credential.CredentialVO;
 import com.hub.core.vo.project.QuotaReservationVO;
 import com.hub.core.vo.registry.PluginVO;
 import com.hub.core.vo.system.ServiceHealthVO;
+import com.hub.core.vo.task.TaskLeaseVO;
+import com.hub.core.vo.task.TaskRunVO;
 import org.springframework.cloud.openfeign.FeignClient;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -21,6 +25,34 @@ import org.springframework.web.bind.annotation.RequestHeader;
         contextId = "hubControlPlaneClient",
         url = "${hub.services.control-plane-url:}")
 public interface ControlPlaneClient {
+
+    /**
+     * 领取本服务实际支持的异步任务，没有工作时返回 null。
+     *
+     * @param token 服务密钥。
+     * @param request Worker 标识与任务类型。
+     * @return 当前代次租约。
+     */
+    @PostMapping("/internal/v1/tasks/claim")
+    TaskLeaseVO claimTask(
+            @RequestHeader("X-Hub-Service-Token") String token,
+            @RequestBody TaskClaimRequest request);
+
+    /**
+     * 用当前租约上报心跳、断点和累计消耗，不转发过期浏览器身份。
+     *
+     * @param token 服务密钥。
+     * @param projectId 项目。
+     * @param id 任务。
+     * @param request 完整累计观测。
+     * @return 真实任务状态。
+     */
+    @PostMapping("/internal/v1/projects/{projectId}/tasks/{id}/observations")
+    TaskRunVO observeTask(
+            @RequestHeader("X-Hub-Service-Token") String token,
+            @PathVariable String projectId,
+            @PathVariable String id,
+            @RequestBody TaskUpdateRequest request);
 
     /**
      * 验证任务插件的项目权限和运行时契约。

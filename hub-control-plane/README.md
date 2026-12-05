@@ -13,6 +13,12 @@
 - `com.hub.controlplane.infrastructure`：PostgreSQL 持久化、MinIO/S3 对象存储、Redis 缓存与 Kafka 事件总线
 - `resources/db/migration`：Flyway 数据库版本迁移脚本目录
 
+## D1/D2 持久化任务与数据集（2026-12-04）
+
+已新增 `controller/task`、`controller/dataset`、`service/task`、`service/dataset` 及对应 impl/mapper/converter，提供持久化队列、租约与预算结算、JSONL/CSV/Parquet 异步导入、人工复核、不可变发布、分支标签和完整样本 Diff。模型集中在 core，内部任务接口集中在 clients，不依赖其他服务实现。
+
+V4/V5 仅扩展控制面数据库；默认内置导入 Worker，其他任务类型等待后续真实执行器。发布前隐私和防泄漏采用已确认的项目管理员人工复核方案，自动扫描不在本轮范围。使用、运行参数、恢复边界和真实 PG/MinIO 测试方式见 [任务与数据集版本](../docs/api/tasks-and-datasets.md)。
+
 ## 已实现的版本元数据规则
 
 F2.2 已实现插件注册中心与 AES-256-GCM 凭证托管，范围、密钥管理、接口和验收记录见 [开发约定](../docs/api/plugin-registry-vault.md)。该文档先于业务代码更新。本阶段不提供明文取密接口；生产插件清单来自执行服务实际发现结果。
@@ -44,7 +50,7 @@ F2.1 接口、角色矩阵、归档及配额语义见 [控制面契约](../docs/
 
 本模块现在是独立 Spring Cloud 应用，入口为 `HubControlPlaneApplication`，默认端口 `8081`，依赖 core 与 clients，不依赖其他服务实现。构建后执行 `java -jar hub-control-plane/target/hub-control-plane-0.1.0-SNAPSHOT.jar`。
 
-默认 local profile 直连，nacos profile 启用服务发现和必需配置导入；提供 `/actuator/health` 和 `/v3/api-docs`。业务 API、权限、数据库及异步任务仍按功能计划开发，现有业务规则实现继续保留。完整说明见 [微服务架构方案](../docs/architecture/微服务架构方案.md)。
+默认 local profile 直连，nacos profile 启用服务发现和必需配置导入；提供 `/actuator/health` 和 `/v3/api-docs`。已实现的治理、插件、持久化任务及数据集 API 在 middleware 模式提供，后续加工评测能力按功能计划开发。完整说明见 [微服务架构方案](../docs/architecture/微服务架构方案.md)。
 
 ## 已有中间件接入
 

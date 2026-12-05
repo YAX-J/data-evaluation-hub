@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Alert,
   App,
@@ -31,6 +31,7 @@ import {
 } from '../components/common';
 import { formatDate, formatNumber, isRunning } from '../lib/pipeline';
 import type { DatasetVersion } from '../services/contracts';
+import { DatasetDifference, DatasetReferences } from './DatasetReferences';
 
 function Lineage({ datasetId }: { datasetId: string }) {
   const query = useProjectQuery(['lineage', datasetId], (p, signal) =>
@@ -96,6 +97,19 @@ export default function DatasetDetail() {
   const [file, setFile] = useState<File>();
   const [sampleVersion, setSampleVersion] = useState<string>();
   const [importRunId, setImportRunId] = useState<string>();
+  const [importPolling, setImportPolling] = useState(true);
+  const reportedImport = useRef<string | undefined>(undefined);
+  const [reviewVersion, setReviewVersion] = useState<string>();
+  const importKey = useRef<{ file: File; options: string; key: string } | undefined>(undefined);
+  useEffect(() => {
+    setOpen(false);
+    setFile(undefined);
+    setSampleVersion(undefined);
+    setReviewVersion(undefined);
+    setImportRunId(undefined);
+    reportedImport.current = undefined;
+    importKey.current = undefined;
+  }, [projectId, datasetId]);
   const query = useProjectQuery(['dataset', datasetId], (p, signal) =>
     api.dataset(p, datasetId, signal),
   );
@@ -105,18 +119,31 @@ export default function DatasetDetail() {
   const importRun = useProjectQuery(
     ['import', datasetId, importRunId],
     (p, signal) => api.importRun(p, datasetId, importRunId!, signal),
-    { enabled: !!importRunId, poll: !!importRunId },
+    { enabled: !!importRunId, poll: !!importRunId && importPolling },
   );
   useEffect(() => {
-    if (importRun.data && !isRunning(importRun.data.status)) {
+    if (importRun.data && ['SUCCEEDED', 'FAILED', 'CANCELLED'].includes(importRun.data.status)) {
+      setImportPolling(false);
+      if (reportedImport.current === importRun.data.id) {
+        return;
+      }
+      reportedImport.current = importRun.data.id;
       void client.invalidateQueries({ queryKey: ['project', projectId, 'versions', datasetId] });
       void client.invalidateQueries({ queryKey: ['project', projectId, 'dataset', datasetId] });
-      setImportRunId(undefined);
+      if (importRun.data.status === 'CANCELLED') {
+        void message.info('导入已取消，保留的草稿不可发布');
+        return;
+      }
       void (importRun.data.status === 'SUCCEEDED'
         ? message.success('数据导入完成，已生成新版本')
         : message.error(importRun.data.error || '导入失败，请重试'));
     }
   }, [importRun.data, client, projectId, datasetId, message]);
+  const cancelImport = useMutation({
+    mutationFn: () => api.cancelImport(projectId, datasetId, importRunId!),
+    onSuccess: () => void importRun.refetch(),
+    onError: (error) => void message.error(errorMessage(error)),
+  });
   const publish = useMutation({
     mutationFn: (versionId: string) => api.publishVersion(projectId, datasetId, versionId),
     onSuccess: () => {
@@ -139,7 +166,10 @@ export default function DatasetDetail() {
             type="primary"
             icon={<UploadCloud size={16} />}
             onClick={() => setOpen(true)}
-            disabled={!!importRunId || !query.data}
+            disabled={
+              (!!importRunId && (!importRun.data || isRunning(importRun.data.status))) ||
+              !query.data
+            }
           >
             导入新版本
           </PermissionButton>
@@ -173,12 +203,24 @@ export default function DatasetDetail() {
           message={
             importRun.isError
               ? errorMessage(importRun.error)
-              : `导入任务${importRun.data ? `：${importRun.data.progress}%` : '正在加载'}`
+              : `导入任务${importRun.data ? `：${importRun.data.status}，${importRun.data.progress}%${importRun.data.cancelRequested ? '，已请求取消' : ''}${importRun.data.error ? '，' + importRun.data.error : ''}` : '正在加载'}`
           }
           action={
-            <Button size="small" onClick={() => void importRun.refetch()}>
-              查询进度
-            </Button>
+            <div className="inline-actions">
+              <Button size="small" onClick={() => void importRun.refetch()}>
+                查询进度
+              </Button>
+              {importRun.data && isRunning(importRun.data.status) && (
+                <Button
+                  size="small"
+                  disabled={!can('DATASET_WRITE') || importRun.data.cancelRequested}
+                  loading={cancelImport.isPending}
+                  onClick={() => cancelImport.mutate()}
+                >
+                  取消导入
+                </Button>
+              )}
+            </div>
           }
         />
       )}
@@ -198,7 +240,13 @@ export default function DatasetDetail() {
                     {
                       title: '版本',
                       dataIndex: 'version',
-                      render: (value) => <code>{value}</code>,
+                      render: (value, row) => (
+                        <div>
+                          <code>{value}</code>
+                          <br />
+                          <small>{row.id}</small>
+                        </div>
+                      ),
                     },
                     {
                       title: '状态',
@@ -237,7 +285,7 @@ export default function DatasetDetail() {
 
                         return (
                           <div>
-                            <Tag color={resolvePrivacyColor()}>脱敏 {row.privacyStatus}</Tag>
+                            <Tag color={resolvePrivacyColor()}>隐私复核 {row.privacyStatus}</Tag>
                             <Tag color={resolveLeakageColor()}>防泄漏 {row.leakageStatus}</Tag>
                           </div>
                         );
@@ -251,11 +299,30 @@ export default function DatasetDetail() {
                           <Button type="link" onClick={() => setSampleVersion(row.id)}>
                             查看样本
                           </Button>
+                          {row.importTaskId && (
+                            <Button
+                              type="link"
+                              onClick={() => {
+                                setImportPolling(true);
+                                setImportRunId(row.importTaskId!);
+                              }}
+                            >
+                              导入进度
+                            </Button>
+                          )}
+                          {row.status === 'DRAFT' &&
+                            row.importComplete &&
+                            can('PROJECT_MANAGE') && (
+                              <Button type="link" onClick={() => setReviewVersion(row.id)}>
+                                人工复核
+                              </Button>
+                            )}
                           {row.status === 'DRAFT' && (
                             <Button
                               type="link"
                               disabled={
                                 !can('DATASET_WRITE') ||
+                                !row.importComplete ||
                                 row.privacyStatus !== 'PASSED' ||
                                 row.leakageStatus !== 'PASSED'
                               }
@@ -277,16 +344,38 @@ export default function DatasetDetail() {
                       ),
                     },
                   ]}
+                  expandable={{
+                    expandedRowRender: (row) => (
+                      <JsonView
+                        value={{
+                          版本ID: row.id,
+                          父版本ID: row.parentVersionIds,
+                          导入完成: row.importComplete,
+                          内容哈希: row.contentHash,
+                        }}
+                      />
+                    ),
+                  }}
                 />
               ),
             },
             { key: 'lineage', label: '血缘追踪', children: <Lineage datasetId={datasetId} /> },
+            {
+              key: 'refs',
+              label: '分支与标签',
+              children: <DatasetReferences datasetId={datasetId} />,
+            },
+            {
+              key: 'diff',
+              label: '版本差异',
+              children: <DatasetDifference datasetId={datasetId} />,
+            },
           ]}
           destroyOnHidden
         />
       </section>
       <CreateModal<
-        { version: string; split: string },
+        { version: string; split: string; parentVersionId?: string; contract?: string },
         Awaited<ReturnType<typeof api.importDataset>>
       >
         open={open}
@@ -308,13 +397,29 @@ export default function DatasetDetail() {
           body.set('file', file);
           body.set('version', values.version);
           body.set('split', values.split);
-          return api.importDataset(projectId, datasetId, body);
+          if (values.parentVersionId) {
+            body.set('parentVersionId', values.parentVersionId);
+          }
+          if (values.contract?.trim()) {
+            JSON.parse(values.contract);
+            body.set('contract', values.contract);
+          }
+          const options = JSON.stringify(values);
+          // 响应丢失后重试同一文件和选项复用提交键；更换输入才生成新键。
+          if (importKey.current?.file !== file || importKey.current.options !== options) {
+            importKey.current = { file, options, key: crypto.randomUUID() };
+          }
+          return api.importDataset(projectId, datasetId, body, importKey.current.key);
         }}
-        onSuccess={(result) => setImportRunId(result.id)}
+        onSuccess={(result) => {
+          setImportPolling(true);
+          setImportRunId(result.id);
+          importKey.current = undefined;
+        }}
       >
         <Form.Item label="数据文件" required>
           <Upload.Dragger
-            accept=".jsonl,.csv,.parquet,.xlsx,.zip"
+            accept=".jsonl,.csv,.parquet"
             maxCount={1}
             beforeUpload={(selected) => {
               setFile(selected);
@@ -325,7 +430,7 @@ export default function DatasetDetail() {
           >
             <UploadCloud size={30} />
             <p>点击或拖拽上传数据文件</p>
-            <small>JSONL / CSV / Parquet / Excel / ZIP，最大 100 MB</small>
+            <small>JSONL / CSV / Parquet，最大 100 MiB</small>
           </Upload.Dragger>
         </Form.Item>
         <Form.Item
@@ -344,11 +449,64 @@ export default function DatasetDetail() {
         <Form.Item name="split" label="目标分区" rules={[{ required: true }]}>
           <Select options={['TRAIN', 'EVAL', 'GOLD'].map((value) => ({ value, label: value }))} />
         </Form.Item>
+        <Form.Item name="parentVersionId" label="父版本 ID（可选）">
+          <Input placeholder="同一数据集的已发布版本 ID" />
+        </Form.Item>
+        <Form.Item
+          name="contract"
+          label="字段映射契约 JSON（可选）"
+          extra="sourcePath 使用 JSON Pointer；targetField 支持 prompt、reference、context、label。"
+        >
+          <Input.TextArea
+            rows={4}
+            placeholder={
+              '{"name":"导入映射","version":"1","fieldMappings":[{"sourcePath":"/question","targetField":"prompt","required":true}]}'
+            }
+          />
+        </Form.Item>
         <Alert
           type="info"
           showIcon
-          message="导入后生成草稿版本，脱敏与防泄漏检查通过后才能发布。"
+          message="导入后生成草稿，须由项目管理员完成隐私与防泄漏人工复核并记录依据后才能发布。"
         />
+      </CreateModal>
+      <CreateModal<
+        { privacyPassed: boolean; leakagePassed: boolean; reason: string },
+        DatasetVersion
+      >
+        open={!!reviewVersion}
+        onClose={() => setReviewVersion(undefined)}
+        title="数据集发布前人工复核"
+        submitText="记录审核"
+        mutation={(values) => api.reviewVersion(projectId, datasetId, reviewVersion!, values)}
+      >
+        <Alert
+          type="info"
+          message="请核实隐私处理及 Train / Eval / Gold 防泄漏情况，审核结果和依据将记录审计。"
+        />
+        <Form.Item name="privacyPassed" label="隐私复核" rules={[{ required: true }]}>
+          <Select
+            options={[
+              { value: true, label: '通过' },
+              { value: false, label: '不通过' },
+            ]}
+          />
+        </Form.Item>
+        <Form.Item name="leakagePassed" label="防泄漏复核" rules={[{ required: true }]}>
+          <Select
+            options={[
+              { value: true, label: '通过' },
+              { value: false, label: '不通过' },
+            ]}
+          />
+        </Form.Item>
+        <Form.Item
+          name="reason"
+          label="复核依据"
+          rules={[{ required: true, whitespace: true, max: 1000 }]}
+        >
+          <Input.TextArea rows={4} maxLength={1000} />
+        </Form.Item>
       </CreateModal>
       <Modal
         open={!!sampleVersion}
