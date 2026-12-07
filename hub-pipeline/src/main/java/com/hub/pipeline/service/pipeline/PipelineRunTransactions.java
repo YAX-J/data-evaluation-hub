@@ -8,6 +8,7 @@ import com.hub.core.enums.ErrorCode;
 import com.hub.core.enums.TaskStatus;
 import com.hub.core.exception.HubException;
 import com.hub.core.vo.task.TaskRunVO;
+import com.hub.pipeline.entity.pipeline.PipelineOperatorStateEntity;
 import com.hub.pipeline.entity.pipeline.PipelineRunEntity;
 import com.hub.pipeline.entity.pipeline.PipelineSampleMarkerEntity;
 import com.hub.pipeline.entity.pipeline.PipelineShardEntity;
@@ -150,6 +151,29 @@ public class PipelineRunTransactions {
             String nodeId,
             List<PipelineSampleMarkerEntity> inputs,
             List<PipelineSampleMarkerEntity> outputs) {
+        checkpoint(entity, checkpoint, shard, nodeId, inputs, outputs, List.of());
+    }
+
+    /**
+     * 同时提交算子状态、分片目录和样本偏移，回滚时三者均不可见。
+     *
+     * @param entity 当前代次运行。
+     * @param checkpoint 已完成批次的检查点。
+     * @param shard 当前批次分片，可为空。
+     * @param nodeId 当前节点。
+     * @param inputs 新输入身份。
+     * @param outputs 新输出身份。
+     * @param operatorState 算子状态变更。
+     */
+    @Transactional
+    public void checkpoint(
+            PipelineRunEntity entity,
+            PipelineCheckpoint checkpoint,
+            PipelineShardEntity shard,
+            String nodeId,
+            List<PipelineSampleMarkerEntity> inputs,
+            List<PipelineSampleMarkerEntity> outputs,
+            List<PipelineOperatorStateEntity> operatorState) {
         var current = runs.find(entity.getProjectId(), entity.getId(), true).orElseThrow();
 
         if (current.getOwnerAttempt() != entity.getOwnerAttempt()
@@ -164,6 +188,10 @@ public class PipelineRunTransactions {
         }
         if (!outputs.isEmpty()) {
             runs.remember(entity.getProjectId(), entity.getId(), nodeId, "OUTPUT", outputs);
+        }
+        if (!operatorState.isEmpty()) {
+            runs.rememberOperatorState(
+                    entity.getProjectId(), entity.getId(), nodeId, operatorState);
         }
         entity.setCheckpoint(json.encode(checkpoint));
 

@@ -196,7 +196,7 @@ export default function PipelineEditor() {
           <div className="editor-help">
             <h4>画布操作</h4>
             <p>拖动节点调整位置</p>
-            <p>从端口拖拽创建连接</p>
+            <p>点击或拖拽端口创建连接</p>
             <p>双击节点编辑参数</p>
             <p>选中连接后按退格删除</p>
           </div>
@@ -237,6 +237,7 @@ export default function PipelineEditor() {
             nodesDraggable={editable}
             nodesConnectable={editable}
             elementsSelectable
+            minZoom={0.15}
             fitView
             deleteKeyCode={editable ? ['Backspace', 'Delete'] : null}
           >
@@ -616,6 +617,11 @@ export default function PipelineEditor() {
           columns={[
             { title: '样本', dataIndex: 'id' },
             { title: '分区', dataIndex: 'split' },
+            {
+              title: '标签',
+              dataIndex: 'tags',
+              render: (tags: string[]) => tags.join('、') || '—',
+            },
           ]}
           expandable={{ expandedRowRender: (row) => <JsonView value={row.payload} /> }}
         />

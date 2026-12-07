@@ -1,0 +1,6 @@
+com.hub.pipeline.operator.normalize.TextNormalizeOperator
+com.hub.pipeline.operator.filter.TextQualityOperator
+com.hub.pipeline.operator.filter.StratifiedQuotaOperator
+com.hub.pipeline.operator.dedup.ExactDedupOperator
+com.hub.pipeline.operator.dedup.NearDedupOperator
+com.hub.pipeline.operator.privacy.PrivacyRedactionOperator

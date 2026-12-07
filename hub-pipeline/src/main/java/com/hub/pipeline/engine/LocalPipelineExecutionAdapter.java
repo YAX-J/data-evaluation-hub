@@ -29,6 +29,7 @@ import com.hub.pipeline.entity.pipeline.PipelineRunEntity;
 import com.hub.pipeline.entity.pipeline.PipelineSampleMarkerEntity;
 import com.hub.pipeline.entity.pipeline.PipelineShardEntity;
 import com.hub.pipeline.mapper.pipeline.PipelineRunMapper;
+import com.hub.pipeline.operator.OperatorState;
 import com.hub.pipeline.service.pipeline.PipelineDagValidator;
 import com.hub.pipeline.service.pipeline.PipelineJson;
 import com.hub.pipeline.service.pipeline.PipelineRunTransactions;
@@ -402,6 +403,7 @@ public class LocalPipelineExecutionAdapter implements PipelineExecutionAdapter {
             active();
             long started = System.nanoTime();
             var selected = select(nodeId, "INPUT", batch);
+            var operatorState = new OperatorState(runs, row.getProjectId(), row.getId(), nodeId);
             var result =
                     node == null
                             ? new PipelineBatchResult(selected.getSamples(), 0)
@@ -411,7 +413,8 @@ public class LocalPipelineExecutionAdapter implements PipelineExecutionAdapter {
                                     input.getVersion().getId(),
                                     node,
                                     binding,
-                                    selected.getSamples());
+                                    selected.getSamples(),
+                                    operatorState);
             var output = select(nodeId, "OUTPUT", result.getSamples());
 
             if (state.getOutputCount() + output.getSamples().size() > properties.getMaxRows()) {
@@ -452,7 +455,13 @@ public class LocalPipelineExecutionAdapter implements PipelineExecutionAdapter {
                     state.setShardCount(state.getShardCount() + 1);
                 }
                 transactions.checkpoint(
-                        row, checkpoint, shard, nodeId, markers(selected), markers(output));
+                        row,
+                        checkpoint,
+                        shard,
+                        nodeId,
+                        markers(selected),
+                        markers(output),
+                        operatorState.writes());
 
                 if (shard != null) {
                     stageBytes += shard.getStorageBytes();

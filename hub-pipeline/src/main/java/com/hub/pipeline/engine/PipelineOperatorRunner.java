@@ -11,6 +11,8 @@ import com.hub.core.spi.pipeline.RowOperator;
 import com.hub.core.spi.registry.PluginDescriptorProvider;
 import com.hub.core.vo.registry.PluginVO;
 import com.hub.pipeline.contract.DataSampleService;
+import com.hub.pipeline.operator.OperatorState;
+import com.hub.pipeline.operator.StatefulOperator;
 import com.hub.pipeline.service.registry.RuntimePluginCatalog;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -47,6 +49,29 @@ public class PipelineOperatorRunner {
             PipelineNode node,
             PluginVO binding,
             List<DataSample> input) {
+        return apply(projectId, runId, inputVersionId, node, binding, input, new OperatorState());
+    }
+
+    /**
+     * 使用当前节点状态处理批次，状态写入由执行器随检查点提交。
+     *
+     * @param projectId 项目。
+     * @param runId 当前运行。
+     * @param inputVersionId 固定输入版本。
+     * @param node 冻结节点。
+     * @param binding 固定插件声明。
+     * @param input 有界输入。
+     * @param state 当前节点状态。
+     * @return 有界真实输出和过滤计数。
+     */
+    public PipelineBatchResult apply(
+            String projectId,
+            String runId,
+            String inputVersionId,
+            PipelineNode node,
+            PluginVO binding,
+            List<DataSample> input,
+            OperatorState state) {
         if (input.isEmpty()) {
             return new PipelineBatchResult(List.of(), 0);
         }
@@ -82,7 +107,12 @@ public class PipelineOperatorRunner {
         }
         var context =
                 new PipelineContext(
-                        projectId, runId, inputVersionId, first.getSplit(), node.getConfig());
+                        projectId,
+                        runId,
+                        inputVersionId,
+                        first.getSplit(),
+                        node.getConfig(),
+                        node.getId());
         var output = new ArrayList<DataSample>();
         long filtered = 0;
 
@@ -101,7 +131,10 @@ public class PipelineOperatorRunner {
                 output.addAll(values);
             }
         } else if (implementation instanceof BatchOperator batch) {
-            var values = batch.apply(List.copyOf(input), context);
+            var values =
+                    batch instanceof StatefulOperator operator
+                            ? operator.apply(List.copyOf(input), context, state)
+                            : batch.apply(List.copyOf(input), context);
 
             if (values == null || values.size() > 1000) {
                 throw invalid();

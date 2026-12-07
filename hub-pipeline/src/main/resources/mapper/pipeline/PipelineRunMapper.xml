@@ -107,4 +107,26 @@
     <select id="stageBytes" resultType="long">
         SELECT coalesce(sum(storage_bytes),0) FROM pipeline_node_shards WHERE project_id=#{projectId} AND run_id=#{runId}
     </select>
+    <select id="operatorValue" resultType="string">
+        SELECT state_value FROM pipeline_operator_state
+        WHERE project_id = #{projectId} AND run_id = #{runId}
+          AND node_id = #{nodeId} AND state_key = #{key}
+    </select>
+    <select id="operatorCandidates" resultType="string">
+        SELECT state_value FROM pipeline_operator_state
+        WHERE project_id = #{projectId} AND run_id = #{runId}
+          AND node_id = #{nodeId} AND bands &amp;&amp; string_to_array(#{bands}, ',')
+        LIMIT #{limit}
+    </select>
+    <insert id="rememberOperatorState">
+        INSERT INTO pipeline_operator_state (project_id, run_id, node_id, state_key, state_value, bands)
+        VALUES
+        <foreach collection="values" item="value" separator=",">
+            (#{projectId}, #{runId}, #{nodeId}, #{value.stateKey}, #{value.value},
+            string_to_array(#{value.bands}, ','))
+        </foreach>
+        ON CONFLICT (project_id, run_id, node_id, state_key) DO UPDATE
+        SET state_value = EXCLUDED.state_value, bands = EXCLUDED.bands
+        WHERE pipeline_operator_state.project_id = #{projectId}
+    </insert>
 </mapper>

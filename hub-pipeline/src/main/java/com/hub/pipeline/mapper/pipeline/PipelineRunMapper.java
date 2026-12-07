@@ -1,6 +1,7 @@
 package com.hub.pipeline.mapper.pipeline;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+import com.hub.pipeline.entity.pipeline.PipelineOperatorStateEntity;
 import com.hub.pipeline.entity.pipeline.PipelineRunEntity;
 import com.hub.pipeline.entity.pipeline.PipelineSampleMarkerEntity;
 import com.hub.pipeline.entity.pipeline.PipelineShardEntity;
@@ -180,4 +181,51 @@ public interface PipelineRunMapper extends BaseMapper<PipelineRunEntity> {
      * @return 实际暂存字节数。
      */
     long stageBytes(@Param("projectId") String projectId, @Param("runId") String runId);
+
+    /**
+     * 读取当前节点的一项已提交状态。
+     *
+     * @param projectId 项目。
+     * @param runId 固定运行。
+     * @param nodeId 当前节点。
+     * @param key 状态键摘要。
+     * @return 已提交值，未找到时为空。
+     */
+    String operatorValue(
+            @Param("projectId") String projectId,
+            @Param("runId") String runId,
+            @Param("nodeId") String nodeId,
+            @Param("key") String key);
+
+    /**
+     * 读取命中 LSH 桶的有界候选摘要。
+     *
+     * @param projectId 项目。
+     * @param runId 固定运行。
+     * @param nodeId 当前节点。
+     * @param bands 逗号分隔的桶。
+     * @param limit 读取上界。
+     * @return 候选词项摘要。
+     */
+    List<String> operatorCandidates(
+            @Param("projectId") String projectId,
+            @Param("runId") String runId,
+            @Param("nodeId") String nodeId,
+            @Param("bands") String bands,
+            @Param("limit") int limit);
+
+    /**
+     * 在通过代次验证的检查点事务中写入节点状态。
+     *
+     * @param projectId 项目。
+     * @param runId 固定运行。
+     * @param nodeId 当前节点。
+     * @param values 当前批次的去重标记或分层计数。
+     * @return 受影响行数。
+     */
+    int rememberOperatorState(
+            @Param("projectId") String projectId,
+            @Param("runId") String runId,
+            @Param("nodeId") String nodeId,
+            @Param("values") List<PipelineOperatorStateEntity> values);
 }

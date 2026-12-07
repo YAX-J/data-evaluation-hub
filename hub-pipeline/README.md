@@ -63,7 +63,7 @@ public class EvaluationInputService {
 
 ## D4 流水线执行
 
-已实现定义及 revision 编辑、服务端图与插件校验、运行快照和幂等、前 100 条预览、真实 ROW/BATCH 本地流式执行、节点指标与检查点、受租约保护的版本回写。新增本服务 V2 迁移和项目隔离的 MyBatis-Plus 持久化；根 POM 统一依赖版本。配置、资源边界、页面验收与后端扩展见 [D4 说明](../docs/api/pipeline-dag.md)。当前提供真实直通算子，清洗和脱敏算子留待 D5，Spark/Flink 后端留待后续实现。
+已实现定义及 revision 编辑、服务端图与插件校验、运行快照和幂等、前 100 条预览、真实 ROW/BATCH 本地流式执行、节点指标与检查点、受租约保护的版本回写。新增本服务 V2 迁移和项目隔离的 MyBatis-Plus 持久化；根 POM 统一依赖版本。资源边界与后端扩展见 [D4 说明](../docs/api/pipeline-dag.md)。D5 新增项目内可登记的清洗、过滤、分层限额、去重及 PII 脱敏算子，使用加工库 V3 持久化跨批次状态。参数、限制和页面复验见 [D5 说明](../docs/api/data-operators.md)。
 
 ## 已有中间件接入
 
