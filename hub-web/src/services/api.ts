@@ -287,10 +287,16 @@ export const api = {
     versionId: string,
     key: string,
     storageBytes: number,
+    tokenBudget?: number,
   ) =>
     request(projectPath(p, `/pipelines/${segment(id)}/runs`), c.pipelineRunSchema, {
       ...json(
-        c.pipelineRunRequestSchema.parse({ datasetId, datasetVersionId: versionId, storageBytes }),
+        c.pipelineRunRequestSchema.parse({
+          datasetId,
+          datasetVersionId: versionId,
+          storageBytes,
+          tokenBudget,
+        }),
       ),
       headers: { 'Idempotency-Key': key },
     }),

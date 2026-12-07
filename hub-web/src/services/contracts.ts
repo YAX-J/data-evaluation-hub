@@ -327,6 +327,7 @@ export const pipelineNodeMetricsSchema = z.object({
   filteredCount: count,
   elapsedMillis: count,
   status: statusSchema,
+  tokens: count.optional(),
 });
 
 export const pipelineRunSchema = runSchema.extend({
@@ -339,6 +340,7 @@ export const pipelineRunRequestSchema = z.object({
   datasetId: id,
   datasetVersionId: id,
   storageBytes: z.number().int().positive().max(1073741824).optional(),
+  tokenBudget: z.number().int().min(0).max(5000000).optional(),
 });
 
 export const pipelineDryRunSchema = z.object({

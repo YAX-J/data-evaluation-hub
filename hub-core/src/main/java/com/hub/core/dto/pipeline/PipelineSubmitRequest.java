@@ -1,6 +1,7 @@
 package com.hub.core.dto.pipeline;
 
 import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
@@ -53,4 +54,9 @@ public class PipelineSubmitRequest {
     @Positive
     @Max(1073741824)
     private long storageBytes;
+
+    /** 运行提交时申请的 Token 上界。 */
+    @Min(0)
+    @Max(5000000)
+    private long tokenBudget;
 }

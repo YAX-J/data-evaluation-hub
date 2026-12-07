@@ -67,4 +67,6 @@ public class EvaluationInputService {
 
 ## 已有中间件接入
 
+需要模型的种子扩增、文档问答、难例合成和置信度路由见 [D6 合成数据与 AI 预标注](../docs/api/synthetic-operators.md)。
+
 启用 middleware profile 后使用本服务独立的 PostgreSQL 数据源和 Flyway 迁移，并装配 Redis、Kafka 与对象存储；评测服务额外连接 ClickHouse。未启用时保留独立调试能力。地址及凭证使用本机私有配置或受控配置中心，真实初始化和测试步骤见 [中间件与数据库接入](../docs/architecture/中间件与数据库接入.md)。

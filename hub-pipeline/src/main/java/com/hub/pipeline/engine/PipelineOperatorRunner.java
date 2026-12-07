@@ -13,6 +13,8 @@ import com.hub.core.vo.registry.PluginVO;
 import com.hub.pipeline.contract.DataSampleService;
 import com.hub.pipeline.operator.OperatorState;
 import com.hub.pipeline.operator.StatefulOperator;
+import com.hub.pipeline.operator.synthetic.MeteredRowOperator;
+import com.hub.pipeline.operator.synthetic.ModelCallMeter;
 import com.hub.pipeline.service.registry.RuntimePluginCatalog;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -72,6 +74,31 @@ public class PipelineOperatorRunner {
             PluginVO binding,
             List<DataSample> input,
             OperatorState state) {
+        return apply(projectId, runId, inputVersionId, node, binding, input, state, null);
+    }
+
+    /**
+     * 执行正式批次，只有模型算子使用当前租约的用量接口。
+     *
+     * @param projectId 项目。
+     * @param runId 运行。
+     * @param inputVersionId 固定输入。
+     * @param node 冻结节点。
+     * @param binding 固定插件。
+     * @param input 有界输入。
+     * @param state 节点专有状态。
+     * @param meter 模型用量通道，无模型的预览可为空。
+     * @return 真实批次指标与样本。
+     */
+    public PipelineBatchResult apply(
+            String projectId,
+            String runId,
+            String inputVersionId,
+            PipelineNode node,
+            PluginVO binding,
+            List<DataSample> input,
+            OperatorState state,
+            ModelCallMeter meter) {
         if (input.isEmpty()) {
             return new PipelineBatchResult(List.of(), 0);
         }
@@ -118,7 +145,10 @@ public class PipelineOperatorRunner {
 
         if (implementation instanceof RowOperator row) {
             for (var sample : input) {
-                var values = row.apply(sample, context);
+                var values =
+                        row instanceof MeteredRowOperator metered && meter != null
+                                ? metered.apply(sample, context, meter)
+                                : row.apply(sample, context);
 
                 if (values == null
                         || values.size() > 1000

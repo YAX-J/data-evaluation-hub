@@ -16368,6 +16368,11 @@
                     "APPROVED",
                     "REJECTED"
                   ]
+                },
+                "tokens": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
                 }
               },
               "required": [
@@ -16409,6 +16414,11 @@
             "type": "integer",
             "exclusiveMinimum": 0,
             "maximum": 1073741824
+          },
+          "tokenBudget": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 5000000
           }
         },
         "required": [
@@ -16511,6 +16521,11 @@
                     "APPROVED",
                     "REJECTED"
                   ]
+                },
+                "tokens": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
                 }
               },
               "required": [

@@ -30,6 +30,8 @@ import com.hub.pipeline.entity.pipeline.PipelineSampleMarkerEntity;
 import com.hub.pipeline.entity.pipeline.PipelineShardEntity;
 import com.hub.pipeline.mapper.pipeline.PipelineRunMapper;
 import com.hub.pipeline.operator.OperatorState;
+import com.hub.pipeline.operator.synthetic.ModelCallMeter;
+import com.hub.pipeline.operator.synthetic.SyntheticKind;
 import com.hub.pipeline.service.pipeline.PipelineDagValidator;
 import com.hub.pipeline.service.pipeline.PipelineJson;
 import com.hub.pipeline.service.pipeline.PipelineRunTransactions;
@@ -38,6 +40,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ScheduledExecutorService;
@@ -127,7 +130,10 @@ public class LocalPipelineExecutionAdapter implements PipelineExecutionAdapter {
     }
 
     /** 保存一次执行的有界状态和当前代次，所有远程观测串行化以防心跳覆盖新检查点。 */
-    private final class Execution {
+    private final class Execution implements ModelCallMeter {
+
+        /** 当前任务远程检查点中的未确认调用上界。 */
+        private static final String PENDING_MODEL_CALL = "modelCallCeiling";
 
         /** 当前不可替换的全局租约。 */
         private final TaskLeaseVO lease;
@@ -140,6 +146,9 @@ public class LocalPipelineExecutionAdapter implements PipelineExecutionAdapter {
 
         /** 本服务已经提交的节点检查点。 */
         private final PipelineCheckpoint checkpoint;
+
+        /** 控制面冻结的模型 Token 预算。 */
+        private final long tokenBudget;
 
         /** 最新控制面观测，不包含本地节点样本载荷。 */
         private final AtomicReference<TaskRunVO> observation;
@@ -175,6 +184,11 @@ public class LocalPipelineExecutionAdapter implements PipelineExecutionAdapter {
             this.snapshot = snapshot;
             this.observation = new AtomicReference<>(lease.getTask());
             this.checkpoint = json.read(row.getCheckpoint(), PipelineCheckpoint.class);
+            this.tokenBudget =
+                    Objects.requireNonNullElse(
+                            json.read(row.getRequestPayload(), PipelineRunRequest.class)
+                                    .getTokenBudget(),
+                            0L);
 
             if (checkpoint.getNodes() == null) {
                 checkpoint.setNodes(new LinkedHashMap<>());
@@ -198,6 +212,9 @@ public class LocalPipelineExecutionAdapter implements PipelineExecutionAdapter {
                             TimeUnit.SECONDS);
 
             try {
+                if (observation.get().getCheckpoint().containsKey(PENDING_MODEL_CALL)) {
+                    throw new HubException(ErrorCode.CONFLICT, "PIPELINE_MODEL_OUTCOME_UNKNOWN");
+                }
                 input =
                         control.pipelineInput(
                                 token(),
@@ -328,6 +345,10 @@ public class LocalPipelineExecutionAdapter implements PipelineExecutionAdapter {
                 return;
             }
 
+            int batchLimit =
+                    node != null && SyntheticKind.includes(binding.getPluginId())
+                            ? Math.min(properties.getBatchSize(), 333)
+                            : properties.getBatchSize();
             var batch = new ArrayList<DataSample>();
             long[] position = {0};
             for (var shard : source) {
@@ -354,7 +375,7 @@ public class LocalPipelineExecutionAdapter implements PipelineExecutionAdapter {
                             }
                             batch.add(value);
 
-                            if (batch.size() >= properties.getBatchSize()) {
+                            if (batch.size() >= batchLimit) {
                                 flush(nodeId, node, binding, state, List.copyOf(batch));
                                 batch.clear();
                             }
@@ -404,6 +425,7 @@ public class LocalPipelineExecutionAdapter implements PipelineExecutionAdapter {
             long started = System.nanoTime();
             var selected = select(nodeId, "INPUT", batch);
             var operatorState = new OperatorState(runs, row.getProjectId(), row.getId(), nodeId);
+            long previousTokens = observation.get().getTokens();
             var result =
                     node == null
                             ? new PipelineBatchResult(selected.getSamples(), 0)
@@ -414,7 +436,8 @@ public class LocalPipelineExecutionAdapter implements PipelineExecutionAdapter {
                                     node,
                                     binding,
                                     selected.getSamples(),
-                                    operatorState);
+                                    operatorState,
+                                    this);
             var output = select(nodeId, "OUTPUT", result.getSamples());
 
             if (state.getOutputCount() + output.getSamples().size() > properties.getMaxRows()) {
@@ -450,6 +473,7 @@ public class LocalPipelineExecutionAdapter implements PipelineExecutionAdapter {
                                 - output.getSamples().size());
                 state.setElapsedMillis(
                         state.getElapsedMillis() + (System.nanoTime() - started) / 1_000_000);
+                state.setTokens(state.getTokens() + observation.get().getTokens() - previousTokens);
 
                 if (shard != null) {
                     state.setShardCount(state.getShardCount() + 1);
@@ -648,26 +672,77 @@ public class LocalPipelineExecutionAdapter implements PipelineExecutionAdapter {
                 if (view.getStatus() != TaskStatus.RUNNING) {
                     return;
                 }
+                observe(view, view.getCheckpoint(), view.getTokens());
+            }
+        }
 
-                var updated =
-                        control.observeTask(
-                                token(),
-                                row.getProjectId(),
-                                lease.getTask().getId(),
-                                new TaskUpdateRequest(
-                                        lease.getLeaseToken(),
-                                        TaskStatus.RUNNING,
-                                        Math.max(view.getProgress(), row.getProgress()),
-                                        view.getCheckpoint(),
-                                        view.getStorageBytes(),
-                                        view.getTokens(),
-                                        view.getCost(),
-                                        null));
-                observation.set(updated);
+        /** {@inheritDoc} */
+        @Override
+        public void begin(long ceiling) {
+            synchronized (remoteLock) {
+                active();
+                var current = observation.get();
 
-                if (updated.isCancelRequested()) {
-                    throw new HubException(ErrorCode.CONFLICT, "PIPELINE_CANCELLED");
+                if (current.getCheckpoint().containsKey(PENDING_MODEL_CALL)) {
+                    throw new HubException(ErrorCode.CONFLICT, "PIPELINE_MODEL_OUTCOME_UNKNOWN");
                 }
+                if (ceiling < 1 || ceiling > tokenBudget - current.getTokens()) {
+                    throw new HubException(
+                            ErrorCode.INVALID_PAYLOAD, "PIPELINE_MODEL_BUDGET_EXCEEDED");
+                }
+
+                var state = new LinkedHashMap<>(current.getCheckpoint());
+                state.put(PENDING_MODEL_CALL, ceiling);
+                observe(current, state, current.getTokens());
+            }
+        }
+
+        /** {@inheritDoc} */
+        @Override
+        public void complete(long tokens) {
+            synchronized (remoteLock) {
+                var current = observation.get();
+                var state = new LinkedHashMap<>(current.getCheckpoint());
+
+                if (!(state.remove(PENDING_MODEL_CALL) instanceof Number ceiling)
+                        || tokens < 0
+                        || tokens > ceiling.longValue()) {
+                    throw new HubException(ErrorCode.CONFLICT, "PIPELINE_MODEL_USAGE_INVALID");
+                }
+                // 即使已请求取消，已经发生的调用仍要在终态前记账。
+                observe(current, state, current.getTokens() + tokens);
+            }
+        }
+
+        /**
+         * 使用当前租约提交真实累计用量及远程断点。
+         *
+         * @param previous 最近一次控制面观测。
+         * @param state 有界检查点。
+         * @param tokens 真实累计 Token 数。
+         */
+        private void observe(
+                TaskRunVO previous,
+                Map<String, Object> state,
+                long tokens) {
+            var updated =
+                    control.observeTask(
+                            token(),
+                            row.getProjectId(),
+                            lease.getTask().getId(),
+                            new TaskUpdateRequest(
+                                    lease.getLeaseToken(),
+                                    TaskStatus.RUNNING,
+                                    Math.max(previous.getProgress(), row.getProgress()),
+                                    state,
+                                    previous.getStorageBytes(),
+                                    tokens,
+                                    previous.getCost(),
+                                    null));
+            observation.set(updated);
+
+            if (updated.isCancelRequested()) {
+                throw new HubException(ErrorCode.CONFLICT, "PIPELINE_CANCELLED");
             }
         }
 

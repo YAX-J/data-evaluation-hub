@@ -346,6 +346,7 @@ export default function PipelineEditor() {
                     { title: '输入', dataIndex: 'inputCount' },
                     { title: '输出', dataIndex: 'outputCount' },
                     { title: '过滤', dataIndex: 'filteredCount' },
+                    { title: 'Token', dataIndex: 'tokens', render: (value) => value ?? 0 },
                     { title: '耗时（毫秒）', dataIndex: 'elapsedMillis' },
                     {
                       title: '状态',
@@ -508,7 +509,7 @@ export default function PipelineEditor() {
         </div>
       </Drawer>
       <CreateModal<
-        { datasetId: string; versionId: string; storageMiB: number },
+        { datasetId: string; versionId: string; storageMiB: number; tokenBudget?: number },
         | Awaited<ReturnType<typeof api.runPipeline>>
         | Awaited<ReturnType<typeof api.previewPipeline>>
       >
@@ -529,6 +530,7 @@ export default function PipelineEditor() {
             values.datasetId,
             values.versionId,
             storageBytes,
+            values.tokenBudget,
           ]);
           if (runKey.current?.signature !== signature) {
             runKey.current = { signature, key: crypto.randomUUID() };
@@ -540,6 +542,7 @@ export default function PipelineEditor() {
             values.versionId,
             runKey.current.key,
             storageBytes,
+            values.tokenBudget ?? undefined,
           );
         }}
         onSuccess={(result) => {
@@ -570,20 +573,25 @@ export default function PipelineEditor() {
               )}
             </Form.Item>
             {runMode === 'run' && (
-              <Form.Item
-                name="storageMiB"
-                label="新版本存储预算（MiB）"
-                rules={[{ required: true }]}
-              >
-                <InputNumber min={1} max={1024} precision={0} />
-              </Form.Item>
+              <>
+                <Form.Item
+                  name="storageMiB"
+                  label="新版本存储预算（MiB）"
+                  rules={[{ required: true }]}
+                >
+                  <InputNumber min={1} max={1024} precision={0} />
+                </Form.Item>
+                <Form.Item name="tokenBudget" label="Token 预算" extra="含模型算子时必填">
+                  <InputNumber min={0} max={5000000} precision={0} />
+                </Form.Item>
+              </>
             )}
             <Alert
               type="info"
               showIcon
               message={
                 runMode === 'preview'
-                  ? '仅处理前100条真实输入，不创建任务或新版本。'
+                  ? '预览最多处理前 100 条输入。模型算子需要正式运行。'
                   : '执行冻结的已保存定义，产出同分区的新草稿版本，发布仍需审核。'
               }
             />

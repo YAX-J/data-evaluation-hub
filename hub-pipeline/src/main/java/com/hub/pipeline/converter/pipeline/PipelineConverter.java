@@ -86,7 +86,8 @@ public class PipelineConverter {
                                     value.getOutputCount(),
                                     value.getFilteredCount(),
                                     value.getElapsedMillis(),
-                                    value.getStatus());
+                                    value.getStatus(),
+                                    value.getTokens());
                         })
                 .toList();
     }

@@ -141,7 +141,7 @@ public class PipelineTransferService {
                                 "流水线 " + request.getPipelineId(),
                                 payload,
                                 request.getStorageBytes(),
-                                0L));
+                                request.getTokenBudget()));
 
         if (datasets.version(projectId, request.getDatasetId(), request.getRunId(), false)
                 .isEmpty()) {

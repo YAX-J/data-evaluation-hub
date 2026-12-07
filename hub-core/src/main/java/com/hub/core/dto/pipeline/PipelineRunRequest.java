@@ -1,6 +1,8 @@
 package com.hub.core.dto.pipeline;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Positive;
@@ -30,4 +32,24 @@ public class PipelineRunRequest {
     @Positive
     @Max(1073741824)
     private Long storageBytes;
+
+    /** 模型 Token 预占上界，省略时不预占。 */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    @Min(0)
+    @Max(5000000)
+    private Long tokenBudget;
+
+    /**
+     * 兼容无需模型预算的已有调用及请求快照。
+     *
+     * @param datasetId 输入数据集。
+     * @param datasetVersionId 已发布版本。
+     * @param storageBytes 新版本最大字节数。
+     */
+    public PipelineRunRequest(
+            String datasetId,
+            String datasetVersionId,
+            Long storageBytes) {
+        this(datasetId, datasetVersionId, storageBytes, null);
+    }
 }

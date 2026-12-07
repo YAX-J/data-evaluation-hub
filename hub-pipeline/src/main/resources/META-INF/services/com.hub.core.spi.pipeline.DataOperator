@@ -4,3 +4,7 @@ com.hub.pipeline.operator.filter.StratifiedQuotaOperator
 com.hub.pipeline.operator.dedup.ExactDedupOperator
 com.hub.pipeline.operator.dedup.NearDedupOperator
 com.hub.pipeline.operator.privacy.PrivacyRedactionOperator
+com.hub.pipeline.operator.synthetic.EvolInstructOperator
+com.hub.pipeline.operator.synthetic.RagQaOperator
+com.hub.pipeline.operator.synthetic.BadcaseSynthesisOperator
+com.hub.pipeline.operator.synthetic.AiAnnotationOperator

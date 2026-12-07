@@ -29,7 +29,6 @@ import com.hub.core.exception.HubException;
 import com.hub.core.model.LineageEdge;
 import com.hub.core.vo.task.TaskLeaseVO;
 import com.hub.core.vo.task.TaskRunVO;
-import java.math.BigDecimal;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -280,8 +279,8 @@ public class DatasetImportTransactions {
                         progress,
                         checkpoint,
                         bytes,
-                        0L,
-                        BigDecimal.ZERO,
+                        task.getView().getTokens(),
+                        task.getView().getCost(),
                         null));
     }
 

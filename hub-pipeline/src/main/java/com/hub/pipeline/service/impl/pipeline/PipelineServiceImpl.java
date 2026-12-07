@@ -6,6 +6,7 @@ import com.hub.core.dto.pipeline.PipelinePluginValidationRequest;
 import com.hub.core.dto.pipeline.PipelineRunRequest;
 import com.hub.core.dto.pipeline.PipelineSubmitRequest;
 import com.hub.core.dto.pipeline.PipelineWriteRequest;
+import com.hub.core.enums.DataSplit;
 import com.hub.core.enums.ErrorCode;
 import com.hub.core.exception.HubException;
 import com.hub.core.vo.common.PageVO;
@@ -19,6 +20,8 @@ import com.hub.pipeline.entity.pipeline.PipelineDefinitionEntity;
 import com.hub.pipeline.entity.pipeline.PipelineRunEntity;
 import com.hub.pipeline.mapper.pipeline.PipelineDefinitionMapper;
 import com.hub.pipeline.mapper.pipeline.PipelineRunMapper;
+import com.hub.pipeline.operator.synthetic.SpringAiSyntheticModels;
+import com.hub.pipeline.operator.synthetic.SyntheticKind;
 import com.hub.pipeline.service.pipeline.PipelineDagValidator;
 import com.hub.pipeline.service.pipeline.PipelineJson;
 import com.hub.pipeline.service.pipeline.PipelineRequestAccess;
@@ -67,6 +70,9 @@ public class PipelineServiceImpl implements PipelineService {
 
     /** 本地执行器也提供无持久化的有界预览。 */
     private final LocalPipelineExecutor executor;
+
+    /** 模型授权及部署绑定，提交前检查避免留下不可运行任务。 */
+    private final SpringAiSyntheticModels models;
 
     /** {@inheritDoc} */
     @Override
@@ -158,7 +164,10 @@ public class PipelineServiceImpl implements PipelineService {
                 new PipelineRunRequest(
                         request.getDatasetId(),
                         request.getDatasetVersionId(),
-                        Objects.requireNonNullElse(request.getStorageBytes(), 104857600L));
+                        Objects.requireNonNullElse(request.getStorageBytes(), 104857600L),
+                        request.getTokenBudget() != null && request.getTokenBudget() > 0
+                                ? request.getTokenBudget()
+                                : null);
         var hash = json.hash(normalized);
         var prior = rows.byKey(projectId, id, subject, key);
         PipelineRunEntity row;
@@ -185,6 +194,7 @@ public class PipelineServiceImpl implements PipelineService {
                             access.cookie(),
                             normalized.getDatasetId(),
                             normalized.getDatasetVersionId());
+            requireModelRun(snapshot, normalized, input.getSplit());
             row =
                     transactions.prepare(
                             projectId,
@@ -216,7 +226,8 @@ public class PipelineServiceImpl implements PipelineService {
                                         .map(PluginVO::getId)
                                         .distinct()
                                         .toList(),
-                                original.getStorageBytes()));
+                                original.getStorageBytes(),
+                                Objects.requireNonNullElse(original.getTokenBudget(), 0L)));
 
         return converter.run(transactions.bind(projectId, row.getId(), remote.getId()));
     }
@@ -267,6 +278,12 @@ public class PipelineServiceImpl implements PipelineService {
         var graph = json.read(definition.getDefinition(), PipelineWriteRequest.class);
         dag.order(graph);
         var snapshot = new PipelineSnapshot(graph, bindings(projectId, graph));
+
+        if (snapshot.getPlugins().values().stream()
+                .anyMatch(value -> SyntheticKind.includes(value.getPluginId()))) {
+            throw new HubException(ErrorCode.INVALID_ARGUMENT, "模型算子需要带 Token 预算的正式运行");
+        }
+
         var samples =
                 control.pipelinePreview(
                         access.token(),
@@ -296,7 +313,7 @@ public class PipelineServiceImpl implements PipelineService {
     }
 
     /**
-     * 通过控制面逐节点校验当前项目登记、启停状态与受限 Schema，不信任前端验证。
+     * 逐节点校验控制面的插件登记、受限 Schema 和本服务批准的模型引用。
      *
      * @param projectId 项目。
      * @param graph 已校验图。
@@ -305,17 +322,46 @@ public class PipelineServiceImpl implements PipelineService {
     private Map<String, PluginVO> bindings(String projectId, PipelineWriteRequest graph) {
         var values = new LinkedHashMap<String, PluginVO>();
         for (var node : dag.order(graph)) {
-            values.put(
-                    node.getId(),
+            var plugin =
                     control.pipelineValidate(
                             access.token(),
                             projectId,
                             access.cookie(),
                             access.csrf(),
                             node.getPluginId(),
-                            new PipelinePluginValidationRequest(node.getConfig())));
+                            new PipelinePluginValidationRequest(node.getConfig()));
+            if (SyntheticKind.includes(plugin.getPluginId())) {
+                models.require(
+                        projectId,
+                        node.getConfig().get("modelRef"),
+                        node.getConfig().get("credentialRef"));
+            }
+            values.put(node.getId(), plugin);
         }
 
         return values;
+    }
+
+    /**
+     * 校验冻结模型节点的预算及输入分区。
+     *
+     * @param snapshot 已校验冻结图。
+     * @param request 当前执行预算。
+     * @param split 固定输入分区。
+     */
+    private void requireModelRun(
+            PipelineSnapshot snapshot,
+            PipelineRunRequest request,
+            DataSplit split) {
+        if (snapshot.getPlugins().values().stream()
+                .noneMatch(value -> SyntheticKind.includes(value.getPluginId()))) {
+            return;
+        }
+        if (split == DataSplit.GOLD) {
+            throw new HubException(ErrorCode.INVALID_PAYLOAD, "GOLD 版本不能作为模型合成和预标注输入");
+        }
+        if (Objects.requireNonNullElse(request.getTokenBudget(), 0L) < 1) {
+            throw new HubException(ErrorCode.INVALID_ARGUMENT, "模型流水线必须提供 Token 预算");
+        }
     }
 }
