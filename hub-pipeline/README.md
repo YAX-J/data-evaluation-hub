@@ -53,13 +53,17 @@ public class EvaluationInputService {
 
 路径支持嵌套对象、数组和 `~0` / `~1` 转义，空指针选择整个 payload。目标限定为 `prompt`、`reference`、`context`、`label`；重复目标拒绝执行。必填路径缺失或值为 null 时抛出 `REQUIRED_FIELD_MISSING`，可选字段缺失或为 null 时省略，保留 false、0、空字符串和空集合。输入和输出集合均不受调用方后续修改影响。
 
-根目录 `mvn clean test` 运行字段提取、规范化、哈希确定性、JSON 恢复后校验、异常分支及 Spring 自动配置和方法参数校验测试。这里尚未实现 DAG 引擎、数据集发布或算子 SPI。
+根目录 `mvn clean test` 可运行字段提取、规范化、哈希确定性、JSON 恢复后校验、异常分支及 Spring 自动配置和方法参数校验测试。本轮按用户要求仅编译用例，不执行自动化套件。数据集发布归控制面所有。
 
 ## 独立微服务运行
 
 本模块现在是独立 Spring Cloud 应用，入口为 `HubPipelineApplication`，默认端口 `8082`，依赖 core 与 clients，不依赖其他服务实现。构建后执行 `java -jar hub-pipeline/target/hub-pipeline-0.1.0-SNAPSHOT.jar`。
 
-默认 local profile 直连，nacos profile 启用服务发现和必需配置导入；提供 `/actuator/health` 和 `/v3/api-docs`。业务 API、权限、数据库及异步任务仍按功能计划开发，现有业务规则实现继续保留。完整说明见 [微服务架构方案](../docs/architecture/微服务架构方案.md)。
+默认 local profile 直连，nacos profile 启用服务发现和必需配置导入；提供 `/actuator/health` 和 `/v3/api-docs`。D4 业务 API 和 Worker 在 middleware profile 装配，使用受保护的控制面授权与任务协议。完整说明见 [微服务架构方案](../docs/architecture/微服务架构方案.md)。
+
+## D4 流水线执行
+
+已实现定义及 revision 编辑、服务端图与插件校验、运行快照和幂等、前 100 条预览、真实 ROW/BATCH 本地流式执行、节点指标与检查点、受租约保护的版本回写。新增本服务 V2 迁移和项目隔离的 MyBatis-Plus 持久化；根 POM 统一依赖版本。配置、资源边界、页面验收与后端扩展见 [D4 说明](../docs/api/pipeline-dag.md)。当前提供真实直通算子，清洗和脱敏算子留待 D5，Spark/Flink 后端留待后续实现。
 
 ## 已有中间件接入
 

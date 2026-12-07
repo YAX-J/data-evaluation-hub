@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.hub.pipeline.mapper.pipeline.PipelineDefinitionMapper">
+    <resultMap id="PipelineDefinitionEntityMap" type="com.hub.pipeline.entity.pipeline.PipelineDefinitionEntity" autoMapping="false">
+        <id column="pipeline_id" property="id"/>
+        <result column="project_id" property="projectId"/>
+        <result column="name" property="name"/>
+        <result column="description" property="description"/>
+        <result column="definition" property="definition"/>
+        <result column="revision" property="revision"/>
+        <result column="created_at" property="createdAt"/>
+        <result column="updated_at" property="updatedAt"/>
+    </resultMap>
+
+    <!-- 按明确归属执行find数据库操作。 -->
+    <select id="find" resultMap="PipelineDefinitionEntityMap">
+        SELECT * FROM pipeline_definitions WHERE project_id=#{projectId} AND pipeline_id=#{id} <if test="lock">FOR UPDATE</if>
+    </select>
+
+    <!-- 按明确归属执行list数据库操作。 -->
+    <select id="list" resultMap="PipelineDefinitionEntityMap">
+        SELECT * FROM pipeline_definitions WHERE project_id=#{projectId} AND strpos(lower(name),lower(#{query}))&gt;0 ORDER BY updated_at DESC,pipeline_id LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+    <!-- 按明确归属执行count数据库操作。 -->
+    <select id="count" resultType="long">
+        SELECT count(*) FROM pipeline_definitions WHERE project_id=#{projectId} AND strpos(lower(name),lower(#{query}))&gt;0
+    </select>
+
+    <!-- 按明确归属执行insert数据库操作。 -->
+    <insert id="insert">
+        INSERT INTO pipeline_definitions(project_id,pipeline_id,name,description,definition) VALUES(#{projectId},#{entity.id},#{entity.name},#{entity.description},CAST(#{entity.definition} AS jsonb))
+    </insert>
+
+    <!-- 按明确归属执行update数据库操作。 -->
+    <update id="update">
+        UPDATE pipeline_definitions SET name=#{entity.name},description=#{entity.description},definition=CAST(#{entity.definition} AS jsonb),revision=revision+1,updated_at=now() WHERE project_id=#{projectId} AND pipeline_id=#{entity.id} AND revision=#{entity.revision}
+    </update>
+
+</mapper>

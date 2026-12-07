@@ -436,17 +436,31 @@ const operations: Operation[] = [
     method: 'get',
     path: '/projects/{projectId}/pipelines/{pipelineId}/runs',
     summary: '分页读取执行记录',
-    response: 'Run',
+    response: 'PipelineRun',
     paged: true,
   },
   {
     method: 'post',
     path: '/projects/{projectId}/pipelines/{pipelineId}/runs',
     summary: '绑定输入版本并发起执行，产出新版本与血缘',
-    response: 'Run',
-    body: 'RunPipeline',
+    response: 'PipelineRun',
+    body: 'PipelineRunWrite',
     permission: 'PIPELINE_WRITE',
     idempotent: true,
+  },
+  {
+    method: 'get',
+    path: '/projects/{projectId}/pipelines/{pipelineId}/runs/{runId}',
+    summary: '读取固定运行与真实节点统计',
+    response: 'PipelineRun',
+  },
+  {
+    method: 'post',
+    path: '/projects/{projectId}/pipelines/{pipelineId}/dry-run',
+    summary: '预览前一百条真实输入，不创建任务或新版本',
+    response: 'PipelineDryRun',
+    body: 'PipelineRunWrite',
+    permission: 'PIPELINE_WRITE',
   },
   {
     method: 'get',
@@ -626,7 +640,6 @@ const operations: Operation[] = [
 const extras = {
   Login: z.object({ username: z.string().min(1), password: z.string().min(1) }),
   EmptyRequest: z.object({}),
-  RunPipeline: z.object({ datasetId: z.string().min(1), datasetVersionId: z.string().min(1) }),
   SutTest: z.object({
     reachable: z.boolean(),
     latencyMs: z.number().nonnegative(),

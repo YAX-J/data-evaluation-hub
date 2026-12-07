@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, App, Button, Drawer, Form, Input, Modal } from 'antd';
+import { Alert, App, Button, Drawer, Form, Input, InputNumber, Modal, Table } from 'antd';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
@@ -21,6 +21,7 @@ import {
   CreateModal,
   DataTable,
   JsonField,
+  JsonView,
   PageHeader,
   PermissionButton,
   QueryState,
@@ -53,6 +54,10 @@ export default function PipelineEditor() {
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
+  const [revision, setRevision] = useState<number>();
+  const [runMode, setRunMode] = useState<'run' | 'preview'>('run');
+  const [preview, setPreview] = useState<Awaited<ReturnType<typeof api.previewPipeline>>>();
+  const runKey = useRef<{ signature: string; key: string } | undefined>(undefined);
   const [dirty, setDirty] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
   const [runOpen, setRunOpen] = useState(false);
@@ -69,6 +74,7 @@ export default function PipelineEditor() {
     initialized.current = query.data.id;
     setName(query.data.name);
     setDescription(query.data.description);
+    setRevision(query.data.revision);
     setNodes(
       query.data.nodes.map((node) => ({
         id: node.id,
@@ -109,17 +115,27 @@ export default function PipelineEditor() {
       return api.savePipeline(projectId, pipelineId, {
         name: name.trim(),
         description,
+        expectedRevision: pipelineId ? revision : undefined,
         nodes: serialized,
         edges: edges.map(({ id, source, target }) => ({ id, source, target })),
       });
     },
     onSuccess: (result) => {
+      setRevision(result.revision);
       setDirty(false);
       void message.success('流水线已保存');
       void client.invalidateQueries({ queryKey: ['project', projectId] });
       if (!pipelineId) {
         void navigate(`/pipelines/${encodeURIComponent(result.id)}`, { replace: true });
       }
+    },
+    onError: (error) => void message.error(errorMessage(error)),
+  });
+  const cancel = useMutation({
+    mutationFn: (taskId: string) => api.cancelPersistentTask(projectId, taskId),
+    onSuccess: () => {
+      void message.info('已请求取消，等待任务状态确认');
+      void runs.refetch();
     },
     onError: (error) => void message.error(errorMessage(error)),
   });
@@ -199,7 +215,10 @@ export default function PipelineEditor() {
             edges={edges}
             onNodesChange={(changes) => {
               onNodesChange(changes);
-              if (changes.some((change) => change.type !== 'select')) {
+              // 画布测量尺寸不改变已保存定义，只有实际编辑才标记待保存。
+              if (
+                changes.some((change) => change.type !== 'select' && change.type !== 'dimensions')
+              ) {
                 setDirty(true);
               }
             }}
@@ -277,10 +296,23 @@ export default function PipelineEditor() {
             </PermissionButton>
             <PermissionButton
               permission="PIPELINE_WRITE"
+              disabled={!pipelineId || dirty || !query.data}
+              onClick={() => {
+                setRunMode('preview');
+                setRunOpen(true);
+              }}
+            >
+              预览100条
+            </PermissionButton>
+            <PermissionButton
+              permission="PIPELINE_WRITE"
               type="primary"
               icon={<Play size={16} />}
               disabled={!pipelineId || dirty || !query.data}
-              onClick={() => setRunOpen(true)}
+              onClick={() => {
+                setRunMode('run');
+                setRunOpen(true);
+              }}
             >
               运行
             </PermissionButton>
@@ -302,6 +334,27 @@ export default function PipelineEditor() {
             setPage={setRunPage}
             rowKey="id"
             scroll={{ x: 650 }}
+            expandable={{
+              expandedRowRender: (row) => (
+                <Table
+                  rowKey="nodeId"
+                  dataSource={row.nodes}
+                  pagination={false}
+                  columns={[
+                    { title: '节点', dataIndex: 'nodeId' },
+                    { title: '输入', dataIndex: 'inputCount' },
+                    { title: '输出', dataIndex: 'outputCount' },
+                    { title: '过滤', dataIndex: 'filteredCount' },
+                    { title: '耗时（毫秒）', dataIndex: 'elapsedMillis' },
+                    {
+                      title: '状态',
+                      dataIndex: 'status',
+                      render: (value) => <StatusTag status={value} />,
+                    },
+                  ]}
+                />
+              ),
+            }}
             columns={[
               { title: '执行 ID', dataIndex: 'id' },
               {
@@ -313,10 +366,32 @@ export default function PipelineEditor() {
               {
                 title: '产出版本',
                 dataIndex: 'outputVersionId',
-                render: (value) => value || '—',
+                render: (value, row) =>
+                  value ? (
+                    <Link to={`/datasets/${encodeURIComponent(row.datasetId)}`}>{value}</Link>
+                  ) : (
+                    '—'
+                  ),
               },
               { title: '错误', dataIndex: 'error', render: (value) => value || '—' },
               { title: '发起时间', dataIndex: 'createdAt', render: formatDate },
+              {
+                title: '操作',
+                render: (_, row) => (
+                  <Button
+                    danger
+                    disabled={
+                      !can('PIPELINE_WRITE') ||
+                      !row.taskId ||
+                      !['QUEUED', 'RUNNING'].includes(row.status)
+                    }
+                    loading={cancel.isPending && cancel.variables === row.taskId}
+                    onClick={() => cancel.mutate(row.taskId!)}
+                  >
+                    取消
+                  </Button>
+                ),
+              },
             ]}
           />
         </section>
@@ -432,16 +507,47 @@ export default function PipelineEditor() {
         </div>
       </Drawer>
       <CreateModal<
-        { datasetId: string; versionId: string },
-        Awaited<ReturnType<typeof api.runPipeline>>
+        { datasetId: string; versionId: string; storageMiB: number },
+        | Awaited<ReturnType<typeof api.runPipeline>>
+        | Awaited<ReturnType<typeof api.previewPipeline>>
       >
         open={runOpen}
         onClose={() => setRunOpen(false)}
-        title="运行流水线"
-        submitText="发起执行"
-        mutation={(values) =>
-          api.runPipeline(projectId, pipelineId!, values.datasetId, values.versionId)
-        }
+        title={runMode === 'preview' ? '预览流水线' : '运行流水线'}
+        submitText={runMode === 'preview' ? '执行预览' : '发起执行'}
+        initialValues={{ storageMiB: 100 }}
+        mutation={(values) => {
+          if (runMode === 'preview') {
+            return api.previewPipeline(projectId, pipelineId!, values.datasetId, values.versionId);
+          }
+          const storageBytes = Math.round(values.storageMiB * 1024 * 1024);
+          const signature = JSON.stringify([
+            projectId,
+            pipelineId,
+            revision,
+            values.datasetId,
+            values.versionId,
+            storageBytes,
+          ]);
+          if (runKey.current?.signature !== signature) {
+            runKey.current = { signature, key: crypto.randomUUID() };
+          }
+          return api.runPipeline(
+            projectId,
+            pipelineId!,
+            values.datasetId,
+            values.versionId,
+            runKey.current.key,
+            storageBytes,
+          );
+        }}
+        onSuccess={(result) => {
+          if ('samples' in result) {
+            setPreview(result);
+          } else {
+            runKey.current = undefined;
+          }
+        }}
       >
         {(form) => (
           <>
@@ -462,14 +568,58 @@ export default function PipelineEditor() {
                 </Form.Item>
               )}
             </Form.Item>
+            {runMode === 'run' && (
+              <Form.Item
+                name="storageMiB"
+                label="新版本存储预算（MiB）"
+                rules={[{ required: true }]}
+              >
+                <InputNumber min={1} max={1024} precision={0} />
+              </Form.Item>
+            )}
             <Alert
               type="info"
               showIcon
-              message="执行后将生成新的 DatasetVersion，不修改输入版本。"
+              message={
+                runMode === 'preview'
+                  ? '仅处理前100条真实输入，不创建任务或新版本。'
+                  : '执行冻结的已保存定义，产出同分区的新草稿版本，发布仍需审核。'
+              }
             />
           </>
         )}
       </CreateModal>
+      <Modal
+        open={!!preview}
+        title="流水线预览结果"
+        width={1000}
+        footer={null}
+        onCancel={() => setPreview(undefined)}
+        destroyOnHidden
+      >
+        <Table
+          rowKey="nodeId"
+          dataSource={preview?.nodes}
+          pagination={false}
+          columns={[
+            { title: '节点', dataIndex: 'nodeId' },
+            { title: '输入', dataIndex: 'inputCount' },
+            { title: '输出', dataIndex: 'outputCount' },
+            { title: '过滤', dataIndex: 'filteredCount' },
+            { title: '耗时（毫秒）', dataIndex: 'elapsedMillis' },
+          ]}
+        />
+        <Table
+          rowKey="id"
+          dataSource={preview?.samples}
+          pagination={{ pageSize: 10 }}
+          columns={[
+            { title: '样本', dataIndex: 'id' },
+            { title: '分区', dataIndex: 'split' },
+          ]}
+          expandable={{ expandedRowRender: (row) => <JsonView value={row.payload} /> }}
+        />
+      </Modal>
     </>
   );
 }

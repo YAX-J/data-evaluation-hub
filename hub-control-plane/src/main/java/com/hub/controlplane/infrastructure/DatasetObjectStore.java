@@ -198,7 +198,7 @@ public class DatasetObjectStore {
      *
      * @return 已校验的桶名称。
      */
-    private String bucket() {
+    public String bucket() {
         var configuration = configurations.getIfAvailable();
 
         if (configuration == null) {

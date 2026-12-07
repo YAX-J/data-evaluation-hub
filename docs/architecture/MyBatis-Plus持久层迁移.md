@@ -4,7 +4,7 @@
 
 ## 依赖与启动边界
 
-根 POM 统一管理 `mybatis-plus-spring-boot3-starter` 和 `mybatis-plus-jsqlparser` 3.5.16，控制面显式引入；pipeline、eval-engine 可按需复用统一版本。core、clients、SDK 不引入 ORM。保留 Spring JDBC 和 Spring Session JDBC；会话表仍由 Spring Session 使用原有数据源访问。
+根 POM 统一管理 `mybatis-plus-spring-boot3-starter` 和 `mybatis-plus-jsqlparser` 3.5.16，控制面和 D4 加工服务显式引入；eval-engine 可按需复用统一版本。core、clients、SDK 不引入 ORM。保留 Spring JDBC 和 Spring Session JDBC；会话表仍由 Spring Session 使用原有数据源访问。
 
 依赖选择参考 [官方安装说明](https://baomidou.com/getting-started/install/) 与 [Maven Central 3.5.16 制品](https://central.sonatype.com/artifact/com.baomidou/mybatis-plus-spring-boot3-starter/3.5.16)。只使用 Boot 3 专用 Starter，分页模块与 Starter 版本一致。
 

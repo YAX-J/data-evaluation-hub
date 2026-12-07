@@ -302,7 +302,8 @@ public class TaskServiceImpl implements TaskService {
         if (status == TaskStatus.SUCCEEDED
                 && (request.getProgress() != 100
                         || (view.getType() == TaskType.DATASET_IMPORT
-                                || view.getType() == TaskType.LEAKAGE_SCAN))) {
+                                || view.getType() == TaskType.LEAKAGE_SCAN
+                                || view.getType() == TaskType.PIPELINE))) {
             throw conflict("导入产物必须由实际导入事务提交，成功进度必须为一百");
         }
         if (status != TaskStatus.RUNNING
@@ -379,7 +380,8 @@ public class TaskServiceImpl implements TaskService {
             Map<String, Object> checkpoint) {
         var value = requireLease(project, id, token);
 
-        if (value.getView().getType() != TaskType.DATASET_IMPORT
+        if ((value.getView().getType() != TaskType.DATASET_IMPORT
+                        && value.getView().getType() != TaskType.PIPELINE)
                 || !versionId.equals(value.getPayload().get("versionId"))) {
             throw conflict("任务产物绑定不一致");
         }

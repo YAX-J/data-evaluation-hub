@@ -1681,7 +1681,7 @@ class GovernanceHttpIT {
                                         "cancel-running",
                                         Map.of(
                                                 "type",
-                                                "PIPELINE",
+                                                "EVALUATION",
                                                 "name",
                                                 "取消测试",
                                                 "payload",
@@ -1699,7 +1699,11 @@ class GovernanceHttpIT {
                                 admin,
                                 "POST",
                                 "/internal/v1/tasks/claim",
-                                Map.of("workerId", "pipeline-test", "types", List.of("PIPELINE")),
+                                Map.of(
+                                        "workerId",
+                                        "evaluation-test",
+                                        "types",
+                                        List.of("EVALUATION")),
                                 false,
                                 true));
         var path = "/api/v1/projects/" + project + "/tasks/" + id + "/cancel";

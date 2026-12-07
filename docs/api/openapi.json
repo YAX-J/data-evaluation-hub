@@ -10228,7 +10228,7 @@
                     "items": {
                       "type": "array",
                       "items": {
-                        "$ref": "#/components/schemas/Run"
+                        "$ref": "#/components/schemas/PipelineRun"
                       }
                     },
                     "total": {
@@ -10401,7 +10401,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Run"
+                  "$ref": "#/components/schemas/PipelineRun"
                 }
               }
             }
@@ -10512,7 +10512,325 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/RunPipeline"
+                "$ref": "#/components/schemas/PipelineRunWrite"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/projects/{projectId}/pipelines/{pipelineId}/runs/{runId}": {
+      "get": {
+        "summary": "读取固定运行与真实节点统计",
+        "operationId": "get__projects_projectId_pipelines_pipelineId_runs_runId_",
+        "tags": [
+          "pipelines"
+        ],
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "projectId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "服务端必须校验项目归属与 RBAC，禁止信任前端隐藏状态"
+          },
+          {
+            "in": "path",
+            "name": "pipelineId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "必须属于当前项目的资源 ID"
+          },
+          {
+            "in": "path",
+            "name": "runId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "必须属于当前项目的资源 ID"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功。直接返回 JSON，不套额外 data/code 包装。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PipelineRun"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "会话无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "权限不足",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "版本冲突或请求重复",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "上传文件超过 100 MiB 限制",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "领域约束校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "配额或速率限制",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "依赖不可用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/projects/{projectId}/pipelines/{pipelineId}/dry-run": {
+      "post": {
+        "summary": "预览前一百条真实输入，不创建任务或新版本",
+        "operationId": "post__projects_projectId_pipelines_pipelineId_dry_run",
+        "tags": [
+          "pipelines"
+        ],
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfHeader": []
+          }
+        ],
+        "x-required-permission": "PIPELINE_WRITE",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "projectId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "服务端必须校验项目归属与 RBAC，禁止信任前端隐藏状态"
+          },
+          {
+            "in": "path",
+            "name": "pipelineId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "必须属于当前项目的资源 ID"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功。直接返回 JSON，不套额外 data/code 包装。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PipelineDryRun"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "会话无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "权限不足",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "版本冲突或请求重复",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "上传文件超过 100 MiB 限制",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "领域约束校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "配额或速率限制",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "依赖不可用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PipelineRunWrite"
               }
             }
           }
@@ -15460,7 +15778,6 @@
           "type": {
             "type": "string",
             "enum": [
-              "PIPELINE",
               "EVALUATION",
               "GATE_EVALUATION"
             ]
@@ -15910,6 +16227,11 @@
               ]
             }
           },
+          "revision": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
           "updatedAt": {
             "type": "string",
             "format": "date-time",
@@ -15922,7 +16244,289 @@
           "description",
           "nodes",
           "edges",
+          "revision",
           "updatedAt"
+        ]
+      },
+      "PipelineRun": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "name": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "DRAFT",
+              "PENDING",
+              "QUEUED",
+              "RUNNING",
+              "PAUSED",
+              "SUCCEEDED",
+              "FAILED",
+              "CANCELLED",
+              "PUBLISHED",
+              "PASSED",
+              "BLOCKED",
+              "ACTIVE",
+              "DISABLED",
+              "APPROVED",
+              "REJECTED"
+            ]
+          },
+          "progress": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "outputVersionId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "taskId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "datasetId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "nodes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "nodeId": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "inputCount": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "outputCount": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "filteredCount": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "elapsedMillis": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "DRAFT",
+                    "PENDING",
+                    "QUEUED",
+                    "RUNNING",
+                    "PAUSED",
+                    "SUCCEEDED",
+                    "FAILED",
+                    "CANCELLED",
+                    "PUBLISHED",
+                    "PASSED",
+                    "BLOCKED",
+                    "ACTIVE",
+                    "DISABLED",
+                    "APPROVED",
+                    "REJECTED"
+                  ]
+                }
+              },
+              "required": [
+                "nodeId",
+                "inputCount",
+                "outputCount",
+                "filteredCount",
+                "elapsedMillis",
+                "status"
+              ]
+            }
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "status",
+          "progress",
+          "createdAt",
+          "error",
+          "outputVersionId",
+          "taskId",
+          "datasetId",
+          "nodes"
+        ]
+      },
+      "PipelineRunWrite": {
+        "type": "object",
+        "properties": {
+          "datasetId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "datasetVersionId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "storageBytes": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 1073741824
+          }
+        },
+        "required": [
+          "datasetId",
+          "datasetVersionId"
+        ]
+      },
+      "PipelineDryRun": {
+        "type": "object",
+        "properties": {
+          "samples": {
+            "maxItems": 100,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "modality": {
+                  "type": "string"
+                },
+                "split": {
+                  "type": "string",
+                  "enum": [
+                    "TRAIN",
+                    "EVAL",
+                    "GOLD"
+                  ]
+                },
+                "payload": {
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string"
+                  },
+                  "additionalProperties": {}
+                },
+                "tags": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "id",
+                "modality",
+                "split",
+                "payload",
+                "tags"
+              ]
+            }
+          },
+          "nodes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "nodeId": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "inputCount": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "outputCount": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "filteredCount": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "elapsedMillis": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "DRAFT",
+                    "PENDING",
+                    "QUEUED",
+                    "RUNNING",
+                    "PAUSED",
+                    "SUCCEEDED",
+                    "FAILED",
+                    "CANCELLED",
+                    "PUBLISHED",
+                    "PASSED",
+                    "BLOCKED",
+                    "ACTIVE",
+                    "DISABLED",
+                    "APPROVED",
+                    "REJECTED"
+                  ]
+                }
+              },
+              "required": [
+                "nodeId",
+                "inputCount",
+                "outputCount",
+                "filteredCount",
+                "elapsedMillis",
+                "status"
+              ]
+            }
+          }
+        },
+        "required": [
+          "samples",
+          "nodes"
         ]
       },
       "Run": {
@@ -17316,13 +17920,15 @@
         "properties": {
           "name": {
             "type": "string",
-            "minLength": 1
+            "minLength": 1,
+            "maxLength": 200
           },
           "description": {
             "type": "string"
           },
           "nodes": {
             "minItems": 1,
+            "maxItems": 32,
             "type": "array",
             "items": {
               "type": "object",
@@ -17371,6 +17977,7 @@
             }
           },
           "edges": {
+            "maxItems": 128,
             "type": "array",
             "items": {
               "type": "object",
@@ -17394,6 +18001,11 @@
                 "target"
               ]
             }
+          },
+          "expectedRevision": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
           }
         },
         "required": [
@@ -17594,23 +18206,6 @@
       "EmptyRequest": {
         "type": "object",
         "properties": {}
-      },
-      "RunPipeline": {
-        "type": "object",
-        "properties": {
-          "datasetId": {
-            "type": "string",
-            "minLength": 1
-          },
-          "datasetVersionId": {
-            "type": "string",
-            "minLength": 1
-          }
-        },
-        "required": [
-          "datasetId",
-          "datasetVersionId"
-        ]
       },
       "SutTest": {
         "type": "object",

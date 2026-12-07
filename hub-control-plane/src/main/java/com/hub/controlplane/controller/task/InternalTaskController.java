@@ -45,8 +45,9 @@ public class InternalTaskController {
             @Valid @RequestBody TaskClaimRequest request) {
         guard.require(token);
 
-        if (request.getTypes().contains(TaskType.DATASET_IMPORT)) {
-            throw new HubException(ErrorCode.FORBIDDEN, "数据导入由控制面内置 Worker 执行");
+        if (request.getTypes().contains(TaskType.DATASET_IMPORT)
+                || request.getTypes().contains(TaskType.LEAKAGE_SCAN)) {
+            throw new HubException(ErrorCode.FORBIDDEN, "数据导入与泄漏扫描由控制面内置 Worker 执行");
         }
 
         return tasks.claim(request);

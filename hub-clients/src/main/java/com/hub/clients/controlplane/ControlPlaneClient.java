@@ -1,6 +1,11 @@
 package com.hub.clients.controlplane;
 
 import com.hub.core.dto.auth.AuthorizationRequest;
+import com.hub.core.dto.pipeline.PipelineAppendRequest;
+import com.hub.core.dto.pipeline.PipelineCompleteRequest;
+import com.hub.core.dto.pipeline.PipelineLeaseRequest;
+import com.hub.core.dto.pipeline.PipelinePluginValidationRequest;
+import com.hub.core.dto.pipeline.PipelineSubmitRequest;
 import com.hub.core.dto.project.QuotaReservationRequest;
 import com.hub.core.dto.project.QuotaSettlementRequest;
 import com.hub.core.dto.task.TaskClaimRequest;
@@ -8,12 +13,15 @@ import com.hub.core.dto.task.TaskUpdateRequest;
 import com.hub.core.enums.Permission;
 import com.hub.core.vo.auth.SessionVO;
 import com.hub.core.vo.credential.CredentialVO;
+import com.hub.core.vo.dataset.DatasetSampleVO;
 import com.hub.core.vo.dataset.DatasetVersionVO;
+import com.hub.core.vo.pipeline.PipelineInputVO;
 import com.hub.core.vo.project.QuotaReservationVO;
 import com.hub.core.vo.registry.PluginVO;
 import com.hub.core.vo.system.ServiceHealthVO;
 import com.hub.core.vo.task.TaskLeaseVO;
 import com.hub.core.vo.task.TaskRunVO;
+import java.util.List;
 import org.springframework.cloud.openfeign.FeignClient;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -171,4 +179,176 @@ public interface ControlPlaneClient {
             @PathVariable String datasetId,
             @PathVariable String versionId,
             @RequestParam Permission permission);
+
+    /**
+     * 调用控制面受保护流水线submit协议。
+     *
+     * @param token 服务凭证。
+     * @param projectId 项目隔离标识。
+     * @param cookie 原始真实会话。
+     * @param csrfToken 原始写请求 CSRF。
+     * @param body 有界请求。
+     * @return 控制面真实结果。
+     */
+    @PostMapping("/internal/v1/projects/{projectId}/pipeline-submissions")
+    TaskRunVO pipelineSubmit(
+            @RequestHeader("X-Hub-Service-Token") String token,
+            @PathVariable String projectId,
+            @RequestHeader("Cookie") String cookie,
+            @RequestHeader("X-XSRF-TOKEN") String csrfToken,
+            @RequestBody PipelineSubmitRequest body);
+
+    /**
+     * 调用控制面受保护流水线validate协议。
+     *
+     * @param token 服务凭证。
+     * @param projectId 项目隔离标识。
+     * @param cookie 原始真实会话。
+     * @param csrfToken 原始写请求 CSRF。
+     * @param reference 固定资源标识。
+     * @param body 有界请求。
+     * @return 控制面真实结果。
+     */
+    @PostMapping("/internal/v1/projects/{projectId}/pipeline-plugin-validations/{reference}")
+    PluginVO pipelineValidate(
+            @RequestHeader("X-Hub-Service-Token") String token,
+            @PathVariable String projectId,
+            @RequestHeader("Cookie") String cookie,
+            @RequestHeader("X-XSRF-TOKEN") String csrfToken,
+            @PathVariable String reference,
+            @RequestBody PipelinePluginValidationRequest body);
+
+    /**
+     * 调用控制面受保护流水线preview协议。
+     *
+     * @param token 服务凭证。
+     * @param projectId 项目隔离标识。
+     * @param cookie 原始真实会话。
+     * @param datasetId 固定资源标识。
+     * @param versionId 固定资源标识。
+     * @return 控制面真实结果。
+     */
+    @GetMapping("/internal/v1/projects/{projectId}/pipeline-inputs/{datasetId}/{versionId}/preview")
+    List<DatasetSampleVO> pipelinePreview(
+            @RequestHeader("X-Hub-Service-Token") String token,
+            @PathVariable String projectId,
+            @RequestHeader("Cookie") String cookie,
+            @PathVariable String datasetId,
+            @PathVariable String versionId);
+
+    /**
+     * 调用控制面受保护流水线input协议。
+     *
+     * @param token 服务凭证。
+     * @param projectId 项目隔离标识。
+     * @param taskId 固定资源标识。
+     * @param body 有界请求。
+     * @return 控制面真实结果。
+     */
+    @PostMapping("/internal/v1/projects/{projectId}/pipeline-tasks/{taskId}/input")
+    PipelineInputVO pipelineInput(
+            @RequestHeader("X-Hub-Service-Token") String token,
+            @PathVariable String projectId,
+            @PathVariable String taskId,
+            @RequestBody PipelineLeaseRequest body);
+
+    /**
+     * 调用控制面受保护流水线plugin协议。
+     *
+     * @param token 服务凭证。
+     * @param projectId 项目隔离标识。
+     * @param taskId 固定资源标识。
+     * @param reference 固定资源标识。
+     * @param leaseToken 当前领取随机租约。
+     * @return 控制面真实结果。
+     */
+    @GetMapping("/internal/v1/projects/{projectId}/pipeline-tasks/{taskId}/plugins/{reference}")
+    PluginVO pipelinePlugin(
+            @RequestHeader("X-Hub-Service-Token") String token,
+            @PathVariable String projectId,
+            @PathVariable String taskId,
+            @PathVariable String reference,
+            @RequestHeader("X-Hub-Lease") String leaseToken);
+
+    /**
+     * 调用控制面受保护流水线append协议。
+     *
+     * @param token 服务凭证。
+     * @param projectId 项目隔离标识。
+     * @param taskId 固定资源标识。
+     * @param body 有界请求。
+     * @return 控制面真实结果。
+     */
+    @PostMapping("/internal/v1/projects/{projectId}/pipeline-tasks/{taskId}/shards")
+    TaskRunVO pipelineAppend(
+            @RequestHeader("X-Hub-Service-Token") String token,
+            @PathVariable String projectId,
+            @PathVariable String taskId,
+            @RequestBody PipelineAppendRequest body);
+
+    /**
+     * 调用控制面受保护流水线complete协议。
+     *
+     * @param token 服务凭证。
+     * @param projectId 项目隔离标识。
+     * @param taskId 固定资源标识。
+     * @param body 有界请求。
+     * @return 控制面真实结果。
+     */
+    @PostMapping("/internal/v1/projects/{projectId}/pipeline-tasks/{taskId}/complete")
+    TaskRunVO pipelineComplete(
+            @RequestHeader("X-Hub-Service-Token") String token,
+            @PathVariable String projectId,
+            @PathVariable String taskId,
+            @RequestBody PipelineCompleteRequest body);
+
+    /**
+     * 调用控制面受保护流水线status协议。
+     *
+     * @param token 服务凭证。
+     * @param projectId 项目隔离标识。
+     * @param taskId 固定资源标识。
+     * @param leaseToken 当前领取随机租约。
+     * @return 控制面真实结果。
+     */
+    @GetMapping("/internal/v1/projects/{projectId}/pipeline-tasks/{taskId}/status")
+    TaskRunVO pipelineStatus(
+            @RequestHeader("X-Hub-Service-Token") String token,
+            @PathVariable String projectId,
+            @PathVariable String taskId,
+            @RequestHeader("X-Hub-Lease") String leaseToken);
+
+    /**
+     * 校验流水线的完整固定输入元数据。
+     *
+     * @param token 服务身份。
+     * @param projectId 项目。
+     * @param cookie 原始真实用户会话。
+     * @param datasetId 输入数据集。
+     * @param versionId 固定发布版本。
+     * @return 已授权的输入目录。
+     */
+    @GetMapping("/internal/v1/projects/{projectId}/pipeline-inputs/{datasetId}/{versionId}")
+    PipelineInputVO pipelineDescriptor(
+            @RequestHeader("X-Hub-Service-Token") String token,
+            @PathVariable String projectId,
+            @RequestHeader("Cookie") String cookie,
+            @PathVariable String datasetId,
+            @PathVariable String versionId);
+
+    /**
+     * 补偿核对本服务已持久化运行的真实控制面终态，不返回样本或任务载荷。
+     *
+     * @param token 服务身份。
+     * @param projectId 项目。
+     * @param taskId 真实任务。
+     * @param runId 固定加工运行绑定。
+     * @return 当前真实任务状态。
+     */
+    @GetMapping("/internal/v1/projects/{projectId}/pipeline-tasks/{taskId}/state")
+    TaskRunVO pipelineState(
+            @RequestHeader("X-Hub-Service-Token") String token,
+            @PathVariable String projectId,
+            @PathVariable String taskId,
+            @RequestParam String runId);
 }

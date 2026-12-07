@@ -24,6 +24,7 @@ import com.hub.core.enums.DataSplit;
 import com.hub.core.enums.ErrorCode;
 import com.hub.core.enums.Permission;
 import com.hub.core.enums.TaskStatus;
+import com.hub.core.enums.TaskType;
 import com.hub.core.exception.HubException;
 import com.hub.core.model.LineageEdge;
 import com.hub.core.vo.task.TaskLeaseVO;
@@ -320,7 +321,9 @@ public class DatasetImportTransactions {
                 task.getProjectId(),
                 UUID.randomUUID().toString(),
                 task.getCreatedBy(),
-                "DATASET_IMPORT_COMPLETED",
+                task.getView().getType() == TaskType.PIPELINE
+                        ? "DATASET_PIPELINE_COMPLETED"
+                        : "DATASET_IMPORT_COMPLETED",
                 version);
 
         return tasks.completeImport(

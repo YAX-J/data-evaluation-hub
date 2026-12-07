@@ -306,6 +306,7 @@ export const pipelineSchema = z.object({
   description: z.string(),
   nodes: z.array(pipelineNodeSchema),
   edges: z.array(pipelineEdgeSchema),
+  revision: z.number().int().positive(),
   updatedAt: timestamp,
 });
 
@@ -319,8 +320,34 @@ export const runSchema = z.object({
   outputVersionId: id.nullable(),
 });
 
+export const pipelineNodeMetricsSchema = z.object({
+  nodeId: id,
+  inputCount: count,
+  outputCount: count,
+  filteredCount: count,
+  elapsedMillis: count,
+  status: statusSchema,
+});
+
+export const pipelineRunSchema = runSchema.extend({
+  taskId: id.nullable(),
+  datasetId: id,
+  nodes: z.array(pipelineNodeMetricsSchema),
+});
+
+export const pipelineRunRequestSchema = z.object({
+  datasetId: id,
+  datasetVersionId: id,
+  storageBytes: z.number().int().positive().max(1073741824).optional(),
+});
+
+export const pipelineDryRunSchema = z.object({
+  samples: z.array(sampleSchema).max(100),
+  nodes: z.array(pipelineNodeMetricsSchema),
+});
+
 export const taskSubmitSchema = z.object({
-  type: z.enum(['PIPELINE', 'EVALUATION', 'GATE_EVALUATION']),
+  type: z.enum(['EVALUATION', 'GATE_EVALUATION']),
   name: z.string().trim().min(1).max(200),
   payload: z.record(z.string(), z.unknown()),
   storageBytes: count,
@@ -589,8 +616,13 @@ export const createSuiteSchema = suiteSchema
   .extend({ name: z.string().trim().min(1), evaluatorIds: z.array(id).min(1) });
 
 export const createPipelineSchema = pipelineSchema
-  .omit({ id: true, updatedAt: true })
-  .extend({ name: z.string().trim().min(1), nodes: z.array(pipelineNodeSchema).min(1) });
+  .omit({ id: true, updatedAt: true, revision: true })
+  .extend({
+    name: z.string().trim().min(1).max(200),
+    nodes: z.array(pipelineNodeSchema).min(1).max(32),
+    edges: z.array(pipelineEdgeSchema).max(128),
+    expectedRevision: z.number().int().positive().optional(),
+  });
 
 export const createGateSchema = gateSchema
   .omit({ id: true, updatedAt: true })
@@ -668,6 +700,9 @@ export const schemas = {
   Lineage: lineageSchema,
   Plugin: pluginSchema,
   Pipeline: pipelineSchema,
+  PipelineRun: pipelineRunSchema,
+  PipelineRunWrite: pipelineRunRequestSchema,
+  PipelineDryRun: pipelineDryRunSchema,
   Run: runSchema,
   Sut: sutSchema,
   Suite: suiteSchema,

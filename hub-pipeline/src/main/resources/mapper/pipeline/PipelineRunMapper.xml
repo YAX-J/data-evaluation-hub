@@ -1,0 +1,110 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.hub.pipeline.mapper.pipeline.PipelineRunMapper">
+    <resultMap id="PipelineRunEntityMap" type="com.hub.pipeline.entity.pipeline.PipelineRunEntity" autoMapping="false">
+        <id column="run_id" property="id"/>
+        <result column="project_id" property="projectId"/>
+        <result column="pipeline_id" property="pipelineId"/>
+        <result column="requested_by" property="requestedBy"/>
+        <result column="idempotency_key" property="idempotencyKey"/>
+        <result column="request_hash" property="requestHash"/>
+        <result column="definition_snapshot" property="definitionSnapshot"/>
+        <result column="input_version_ids" property="inputVersionIds"/>
+        <result column="split" property="split"/>
+        <result column="status" property="status"/>
+        <result column="progress" property="progress"/>
+        <result column="output_version_id" property="outputVersionId"/>
+        <result column="checkpoint" property="checkpoint"/>
+        <result column="error_code" property="errorCode"/>
+        <result column="error_message" property="errorMessage"/>
+        <result column="created_at" property="createdAt"/>
+        <result column="task_id" property="taskId"/>
+        <result column="request_payload" property="requestPayload"/>
+        <result column="owner_attempt" property="ownerAttempt"/>
+    </resultMap>
+
+    <resultMap id="PipelineShardEntityMap" type="com.hub.pipeline.entity.pipeline.PipelineShardEntity" autoMapping="false">
+        <id column="shard_index" property="index"/>
+        <result column="project_id" property="projectId"/>
+        <result column="run_id" property="runId"/>
+        <result column="node_id" property="nodeId"/>
+        <result column="object_key" property="objectKey"/>
+        <result column="object_version_id" property="objectVersionId"/>
+        <result column="sample_count" property="sampleCount"/>
+        <result column="storage_bytes" property="storageBytes"/>
+    </resultMap>
+
+    <!-- 按明确归属执行find数据库操作。 -->
+    <select id="find" resultMap="PipelineRunEntityMap">
+        SELECT * FROM pipeline_runs WHERE project_id=#{projectId} AND run_id=#{id} <if test="lock">FOR UPDATE</if>
+    </select>
+
+    <!-- 按明确归属执行byKey数据库操作。 -->
+    <select id="byKey" resultMap="PipelineRunEntityMap">
+        SELECT * FROM pipeline_runs WHERE project_id=#{projectId} AND pipeline_id=#{pipelineId} AND requested_by=#{subjectId} AND idempotency_key=#{key}
+    </select>
+
+    <!-- 按明确归属执行list数据库操作。 -->
+    <select id="list" resultMap="PipelineRunEntityMap">
+        SELECT * FROM pipeline_runs WHERE project_id=#{projectId} AND pipeline_id=#{pipelineId} ORDER BY created_at DESC,run_id LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+    <!-- 按明确归属执行count数据库操作。 -->
+    <select id="count" resultType="long">
+        SELECT count(*) FROM pipeline_runs WHERE project_id=#{projectId} AND pipeline_id=#{pipelineId}
+    </select>
+
+    <!-- 按明确归属执行insert数据库操作。 -->
+    <insert id="insert">
+        INSERT INTO pipeline_runs(project_id,run_id,pipeline_id,requested_by,idempotency_key,request_hash,definition_snapshot,input_version_ids,split,request_payload)
+        VALUES(#{projectId},#{entity.id},#{entity.pipelineId},#{entity.requestedBy},#{entity.idempotencyKey},#{entity.requestHash},CAST(#{entity.definitionSnapshot} AS jsonb),CAST(#{entity.inputVersionIds} AS jsonb),#{entity.split},CAST(#{entity.requestPayload} AS jsonb))
+    </insert>
+
+    <!-- 按明确归属执行bind数据库操作。 -->
+    <update id="bind">
+        UPDATE pipeline_runs SET task_id=#{taskId} WHERE project_id=#{projectId} AND run_id=#{id} AND (task_id IS NULL OR task_id=#{taskId})
+    </update>
+
+    <!-- 按明确归属执行claim数据库操作。 -->
+    <update id="claim">
+        UPDATE pipeline_runs SET owner_attempt=#{attempt},status='RUNNING',started_at=coalesce(started_at,now()) WHERE project_id=#{projectId} AND run_id=#{id} AND owner_attempt&lt;=#{attempt} AND status IN ('QUEUED','RUNNING')
+    </update>
+
+    <!-- 按明确归属执行save数据库操作。 -->
+    <update id="save">
+        UPDATE pipeline_runs SET checkpoint=CAST(#{entity.checkpoint} AS jsonb),progress=#{entity.progress},status=#{entity.status},output_version_id=#{entity.outputVersionId},error_code=#{entity.errorCode},error_message=NULL,
+        finished_at=CASE WHEN #{entity.status} IN ('SUCCEEDED','FAILED','CANCELLED') THEN now() ELSE finished_at END
+        WHERE project_id=#{projectId} AND run_id=#{entity.id} AND owner_attempt=#{entity.ownerAttempt} AND status IN ('QUEUED','RUNNING')
+    </update>
+
+    <!-- 按明确归属执行shards数据库操作。 -->
+    <select id="shards" resultMap="PipelineShardEntityMap">
+        SELECT * FROM pipeline_node_shards WHERE project_id=#{projectId} AND run_id=#{runId} AND node_id=#{nodeId} ORDER BY shard_index
+    </select>
+
+    <!-- 按明确归属执行insertShard数据库操作。 -->
+    <insert id="insertShard">
+        INSERT INTO pipeline_node_shards(project_id,run_id,node_id,shard_index,object_key,object_version_id,sample_count,storage_bytes)
+        VALUES(#{projectId},#{entity.runId},#{entity.nodeId},#{entity.index},#{entity.objectKey},#{entity.objectVersionId},#{entity.sampleCount},#{entity.storageBytes})
+    </insert>
+
+    <resultMap id="PipelineSampleMarkerEntityMap" type="com.hub.pipeline.entity.pipeline.PipelineSampleMarkerEntity" autoMapping="false">
+        <id column="sample_id" property="sampleId"/>
+        <result column="content_hash" property="contentHash"/>
+    </resultMap>
+    <select id="markers" resultMap="PipelineSampleMarkerEntityMap">
+        SELECT sample_id,content_hash FROM pipeline_node_samples WHERE project_id=#{projectId} AND run_id=#{runId}
+        AND node_id=#{nodeId} AND phase=#{phase} AND sample_id IN
+        <foreach collection="ids" item="id" open="(" close=")" separator=",">#{id}</foreach>
+    </select>
+    <insert id="remember">
+        INSERT INTO pipeline_node_samples(project_id,run_id,node_id,phase,sample_id,content_hash) VALUES
+        <foreach collection="markers" item="marker" separator=",">(#{projectId},#{runId},#{nodeId},#{phase},#{marker.sampleId},#{marker.contentHash})</foreach>
+    </insert>
+    <select id="pendingReconciliation" resultMap="PipelineRunEntityMap">
+        SELECT * FROM pipeline_runs WHERE status IN ('QUEUED','RUNNING') AND task_id IS NOT NULL ORDER BY created_at,run_id LIMIT 20
+    </select>
+    <select id="stageBytes" resultType="long">
+        SELECT coalesce(sum(storage_bytes),0) FROM pipeline_node_shards WHERE project_id=#{projectId} AND run_id=#{runId}
+    </select>
+</mapper>

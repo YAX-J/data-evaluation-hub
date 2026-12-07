@@ -3,10 +3,12 @@ package com.hub.core.bo.dataset;
 import com.hub.core.enums.DataSplit;
 import lombok.AllArgsConstructor;
 import lombok.Data;
+import lombok.NoArgsConstructor;
 
 /** 分页和 Diff 使用的轻量样本目录，不携带原始载荷。 */
 @Data
 @AllArgsConstructor
+@NoArgsConstructor
 public class DatasetSampleIndex {
 
     /** 稳定样本标识。 */

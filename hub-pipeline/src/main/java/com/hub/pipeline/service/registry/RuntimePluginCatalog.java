@@ -82,6 +82,31 @@ public class RuntimePluginCatalog {
     }
 
     /**
+     * 解析真实部署的执行实例，先校验完整目录以拒绝重复或冲突身份。
+     *
+     * @param pluginId 冻结的运行时标识。
+     * @param version 冻结的实现版本。
+     * @return 当前真实算子实例。
+     */
+    public DataOperator resolve(String pluginId, String version) {
+        list();
+        var instances = new LinkedHashMap<Class<?>, Object>();
+        collect(DataOperator.class, instances);
+        collect(RowOperator.class, instances);
+        collect(BatchOperator.class, instances);
+
+        return instances.values().stream()
+                .filter(DataOperator.class::isInstance)
+                .map(DataOperator.class::cast)
+                .filter(value -> value.id().equals(pluginId) && value.version().equals(version))
+                .findFirst()
+                .orElseThrow(
+                        () ->
+                                new ResponseStatusException(
+                                        HttpStatus.SERVICE_UNAVAILABLE, "冻结算子版本当前未部署"));
+    }
+
+    /**
      * 同时读取 Spring 及 ServiceLoader，按实际实现类合并同一受信部署。
      *
      * @param type 具体执行接口。

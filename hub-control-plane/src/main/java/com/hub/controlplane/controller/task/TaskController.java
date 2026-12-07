@@ -10,6 +10,7 @@ import com.hub.core.vo.task.TaskRunVO;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
+import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.annotation.Profile;
 import org.springframework.validation.annotation.Validated;
@@ -46,8 +47,9 @@ public class TaskController {
             @PathVariable String projectId,
             @RequestHeader("Idempotency-Key") String key,
             @Valid @RequestBody TaskSubmitRequest body) {
-        if (body.getType() == TaskType.DATASET_IMPORT) {
-            throw new HubException(ErrorCode.INVALID_ARGUMENT, "数据导入须通过数据集文件上传接口提交");
+        if (Set.of(TaskType.DATASET_IMPORT, TaskType.LEAKAGE_SCAN, TaskType.PIPELINE)
+                .contains(body.getType())) {
+            throw new HubException(ErrorCode.INVALID_ARGUMENT, "导入、泄漏扫描与流水线须通过对应资源入口提交");
         }
         return tasks.submit(projectId, key, body);
     }

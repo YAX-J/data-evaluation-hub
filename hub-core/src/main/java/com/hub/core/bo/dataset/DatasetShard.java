@@ -2,10 +2,12 @@ package com.hub.core.bo.dataset;
 
 import lombok.AllArgsConstructor;
 import lombok.Data;
+import lombok.NoArgsConstructor;
 
 /** 不可变版本所引用的对象分片元数据。 */
 @Data
 @AllArgsConstructor
+@NoArgsConstructor
 public class DatasetShard {
 
     /** 版本内连续的分片序号。 */

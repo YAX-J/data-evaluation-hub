@@ -7,6 +7,13 @@
   </parent>
   <artifactId>hub-pipeline</artifactId>
   <dependencies>
+    <dependency><groupId>com.baomidou</groupId><artifactId>mybatis-plus-spring-boot3-starter</artifactId></dependency>
+    <dependency><groupId>com.baomidou</groupId><artifactId>mybatis-plus-jsqlparser</artifactId></dependency>
+    <!-- 加工服务独立编码真实 Parquet，不依赖控制面实现。 -->
+    <dependency><groupId>org.apache.parquet</groupId><artifactId>parquet-avro</artifactId><version>1.16.0</version></dependency>
+    <dependency><groupId>org.apache.avro</groupId><artifactId>avro</artifactId><version>1.12.0</version></dependency>
+    <dependency><groupId>org.apache.hadoop</groupId><artifactId>hadoop-common</artifactId><version>3.4.2</version><exclusions><exclusion><groupId>org.slf4j</groupId><artifactId>slf4j-reload4j</artifactId></exclusion></exclusions></dependency>
+    <dependency><groupId>org.apache.hadoop</groupId><artifactId>hadoop-mapreduce-client-core</artifactId><version>3.4.2</version><exclusions><exclusion><groupId>org.slf4j</groupId><artifactId>slf4j-reload4j</artifactId></exclusion></exclusions></dependency>
     <!-- 通过 core 共享契约实现数据处理，不直接依赖评测引擎内部实现。 -->
     <dependency><groupId>com.hub</groupId><artifactId>hub-core</artifactId></dependency>
     <dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-json</artifactId></dependency>

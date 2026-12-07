@@ -111,6 +111,8 @@ export const api = {
     ),
   persistentTask: (p: string, task: string, signal?: AbortSignal) =>
     request(projectPath(p, `/tasks/${segment(task)}`), c.taskRunSchema, { signal }),
+  cancelPersistentTask: (p: string, task: string) =>
+    request(projectPath(p, `/tasks/${segment(task)}/cancel`), c.taskRunSchema, json({})),
   sharingRequests: (p: string, d: string, signal?: AbortSignal) =>
     request(
       projectPath(p, `/datasets/${segment(d)}/sharing-requests`),
@@ -278,16 +280,31 @@ export const api = {
       c.pipelineSchema,
       json(c.createPipelineSchema.parse(values), id ? 'PUT' : 'POST'),
     ),
-  runPipeline: (p: string, id: string, datasetId: string, versionId: string) =>
-    request(projectPath(p, `/pipelines/${segment(id)}/runs`), c.runSchema, {
-      ...json({ datasetId, datasetVersionId: versionId }),
-      headers: { 'Idempotency-Key': crypto.randomUUID() },
+  runPipeline: (
+    p: string,
+    id: string,
+    datasetId: string,
+    versionId: string,
+    key: string,
+    storageBytes: number,
+  ) =>
+    request(projectPath(p, `/pipelines/${segment(id)}/runs`), c.pipelineRunSchema, {
+      ...json(
+        c.pipelineRunRequestSchema.parse({ datasetId, datasetVersionId: versionId, storageBytes }),
+      ),
+      headers: { 'Idempotency-Key': key },
     }),
   pipelineRuns: (p: string, id: string, page: number, signal?: AbortSignal) =>
     request(
       projectPath(p, `/pipelines/${segment(id)}/runs${search({ page, pageSize: 20 })}`),
-      c.page(c.runSchema),
+      c.page(c.pipelineRunSchema),
       { signal },
+    ),
+  previewPipeline: (p: string, id: string, datasetId: string, versionId: string) =>
+    request(
+      projectPath(p, `/pipelines/${segment(id)}/dry-run`),
+      c.pipelineDryRunSchema,
+      json(c.pipelineRunRequestSchema.parse({ datasetId, datasetVersionId: versionId })),
     ),
   suts: (p: string, page: number, query: string, signal?: AbortSignal) =>
     request(projectPath(p, `/suts${search({ page, pageSize: 20, query })}`), c.page(c.sutSchema), {
