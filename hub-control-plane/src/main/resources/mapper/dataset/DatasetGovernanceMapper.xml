@@ -1,0 +1,229 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.hub.controlplane.mapper.dataset.DatasetGovernanceMapper">
+    <resultMap id="SharingRequestEntityMap" type="com.hub.controlplane.entity.dataset.SharingRequestEntity" autoMapping="false">
+        <id column="request_id" property="id"/>
+        <result column="project_id" property="projectId"/>
+        <result column="dataset_id" property="datasetId"/>
+        <result column="version_id" property="versionId"/>
+        <result column="target_visibility" property="targetVisibility"/>
+        <result column="expected_visibility" property="expectedVisibility"/>
+        <result column="status" property="status"/>
+        <result column="requested_by" property="requestedBy"/>
+        <result column="reason" property="reason"/>
+        <result column="created_at" property="createdAt"/>
+    </resultMap>
+
+    <resultMap id="DatasetReferenceEntityMap" type="com.hub.controlplane.entity.dataset.DatasetReferenceEntity" autoMapping="false">
+        <id column="reference_id" property="id"/>
+        <result column="project_id" property="projectId"/>
+        <result column="source_project_id" property="sourceProjectId"/>
+        <result column="source_dataset_id" property="sourceDatasetId"/>
+        <result column="source_version_id" property="sourceVersionId"/>
+        <result column="created_by" property="createdBy"/>
+        <result column="created_at" property="createdAt"/>
+    </resultMap>
+
+    <resultMap id="SharedDatasetProjectionMap" type="com.hub.controlplane.entity.dataset.SharedDatasetProjection" autoMapping="false">
+        <result column="dataset_id" property="datasetId"/>
+        <result column="project_id" property="projectId"/>
+        <result column="name" property="name"/>
+        <result column="description" property="description"/>
+        <result column="modality" property="modality"/>
+        <result column="version_id" property="versionId"/>
+        <result column="version" property="version"/>
+        <result column="visibility" property="visibility"/>
+        <result column="sample_count" property="sampleCount"/>
+    </resultMap>
+
+    <resultMap id="LineageNodeProjectionMap" type="com.hub.controlplane.entity.dataset.LineageNodeProjection" autoMapping="false">
+        <result column="version_id" property="versionId"/>
+        <result column="name" property="name"/>
+        <result column="version" property="version"/>
+    </resultMap>
+
+    <resultMap id="LineageEdgeProjectionMap" type="com.hub.controlplane.entity.dataset.LineageEdgeProjection" autoMapping="false">
+        <result column="edge_id" property="id"/>
+        <result column="parent_version_id" property="parentVersionId"/>
+        <result column="child_version_id" property="childVersionId"/>
+        <result column="operator_version" property="operatorVersion"/>
+        <result column="run_id" property="runId"/>
+    </resultMap>
+
+    <!-- 在数据库中递归查询指定方向的完整血缘节点。 -->
+    <select id="nodes" resultMap="LineageNodeProjectionMap">
+        WITH RECURSIVE roots(version_id) AS (
+                            SELECT version_id FROM dataset_versions
+                            WHERE project_id=#{projectId} AND dataset_id=#{datasetId} AND (#{versionId,jdbcType=VARCHAR} IS NULL OR version_id=#{versionId,jdbcType=VARCHAR})
+                        ), upstream(version_id) AS (
+                            SELECT version_id FROM roots UNION
+                            SELECT e.parent_version_id FROM lineage_edges e JOIN upstream u ON e.child_version_id=u.version_id
+                            WHERE e.project_id=#{projectId} AND #{upstream}
+                        ), downstream(version_id) AS (
+                            SELECT version_id FROM roots UNION
+                            SELECT e.child_version_id FROM lineage_edges e JOIN downstream d ON e.parent_version_id=d.version_id
+                            WHERE e.project_id=#{projectId} AND #{downstream}
+                        ), reachable(version_id) AS (
+                            SELECT version_id FROM upstream UNION SELECT version_id FROM downstream
+                        ) SELECT v.version_id,d.name,v.version FROM reachable r JOIN dataset_versions v
+          ON v.version_id=r.version_id AND v.project_id=#{projectId}
+        JOIN datasets d ON d.project_id=v.project_id AND d.dataset_id=v.dataset_id
+        ORDER BY v.created_at,v.version_id
+    </select>
+
+    <!-- 在数据库中查询可达节点之间的真实血缘边。 -->
+    <select id="edges" resultMap="LineageEdgeProjectionMap">
+        WITH RECURSIVE roots(version_id) AS (
+                            SELECT version_id FROM dataset_versions
+                            WHERE project_id=#{projectId} AND dataset_id=#{datasetId} AND (#{versionId,jdbcType=VARCHAR} IS NULL OR version_id=#{versionId,jdbcType=VARCHAR})
+                        ), upstream(version_id) AS (
+                            SELECT version_id FROM roots UNION
+                            SELECT e.parent_version_id FROM lineage_edges e JOIN upstream u ON e.child_version_id=u.version_id
+                            WHERE e.project_id=#{projectId} AND #{upstream}
+                        ), downstream(version_id) AS (
+                            SELECT version_id FROM roots UNION
+                            SELECT e.child_version_id FROM lineage_edges e JOIN downstream d ON e.parent_version_id=d.version_id
+                            WHERE e.project_id=#{projectId} AND #{downstream}
+                        ), reachable(version_id) AS (
+                            SELECT version_id FROM upstream UNION SELECT version_id FROM downstream
+                        ) SELECT e.* FROM lineage_edges e WHERE e.project_id=#{projectId}
+        AND e.parent_version_id IN (SELECT version_id FROM reachable)
+        AND e.child_version_id IN (SELECT version_id FROM reachable)
+        ORDER BY e.created_at,e.edge_id
+    </select>
+
+    <!-- 写入固定发布版本及预期可见性的共享申请。 -->
+    <insert id="insertRequest">
+        INSERT INTO dataset_sharing_requests(request_id,project_id,dataset_id,version_id,
+            target_visibility,expected_visibility,requested_by,reason) VALUES (#{entity.id},#{projectId},#{entity.datasetId},#{entity.versionId},#{entity.targetVisibility},#{entity.expectedVisibility},#{entity.requestedBy},#{entity.reason})
+    </insert>
+
+    <!-- 按项目、数据集和申请标识读取共享审批记录。 -->
+    <select id="findRequest" resultMap="SharingRequestEntityMap">
+        SELECT * FROM dataset_sharing_requests WHERE project_id=#{projectId} AND dataset_id=#{datasetId} AND request_id=#{id}
+    </select>
+
+    <!-- 读取当前项目数据集的完整审批清单。 -->
+    <select id="requests" resultMap="SharingRequestEntityMap">
+        SELECT * FROM dataset_sharing_requests WHERE project_id=#{projectId} AND dataset_id=#{datasetId}
+        ORDER BY created_at DESC,request_id
+    </select>
+
+    <!-- 仅将待审批申请更新为本次终态决策。 -->
+    <update id="decide">
+        UPDATE dataset_sharing_requests SET status=#{status},decision_by=#{subjectId},decision_reason=#{reason},decided_at=now()
+        WHERE project_id=#{projectId} AND request_id=#{requestId} AND status='PENDING'
+    </update>
+
+    <!-- 更新本项目数据集经过批准的共享可见性。 -->
+    <update id="approveVisibility">
+        UPDATE datasets SET visibility=#{visibility},privacy_status='PASSED',sharing_approved=true,updated_at=now()
+        WHERE project_id=#{projectId} AND dataset_id=#{datasetId}
+    </update>
+
+    <!-- 幂等启用精确批准版本的共享白名单。 -->
+    <insert id="grantVersion">
+        INSERT INTO dataset_shared_versions(project_id,dataset_id,version_id,request_id) VALUES (#{projectId},#{datasetId},#{versionId},#{requestId})
+        ON CONFLICT (project_id,dataset_id,version_id) DO UPDATE SET request_id=EXCLUDED.request_id,active=true
+    </insert>
+
+    <!-- 撤回当前项目数据集的共享可见性。 -->
+    <update id="revoke">
+        UPDATE datasets SET visibility='PRIVATE',sharing_approved=false,updated_at=now()
+        WHERE project_id=#{projectId} AND dataset_id=#{datasetId}
+    </update>
+
+    <!-- 停用当前项目数据集的全部共享版本白名单。 -->
+    <update id="inactivateVersions">
+        UPDATE dataset_shared_versions SET active=false WHERE project_id=#{projectId} AND dataset_id=#{datasetId}
+    </update>
+
+    <!-- 经服务鉴权后查询组织批准共享白名单，仅此只读目录允许跨项目。 -->
+    <select id="catalog" resultMap="SharedDatasetProjectionMap">
+        SELECT d.*,v.version_id,v.version,v.sample_count FROM dataset_shared_versions s JOIN datasets d
+                          ON d.project_id=s.project_id AND d.dataset_id=s.dataset_id
+                        JOIN projects p ON p.project_id=d.project_id
+                        JOIN dataset_versions v ON v.project_id=s.project_id AND v.version_id=s.version_id
+                          AND v.dataset_id=s.dataset_id
+                        WHERE s.active AND d.visibility IN ('SHARED','PUBLIC') AND d.privacy_status='PASSED'
+                          AND d.sharing_approved AND NOT p.archived AND v.status='PUBLISHED'
+                          AND v.privacy_status='PASSED' AND v.leakage_status='PASSED'
+                          AND v.import_complete AND d.project_id&lt;&gt;#{projectId} AND position(lower(#{query}) in lower(d.name))&gt;0
+        ORDER BY d.updated_at DESC,d.dataset_id,v.version_id LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+    <!-- 按组织批准的共享白名单统计可引用版本。 -->
+    <select id="catalogCount" resultType="long">
+        SELECT count(*) FROM dataset_shared_versions s JOIN datasets d
+                          ON d.project_id=s.project_id AND d.dataset_id=s.dataset_id
+                        JOIN projects p ON p.project_id=d.project_id
+                        JOIN dataset_versions v ON v.project_id=s.project_id AND v.version_id=s.version_id
+                          AND v.dataset_id=s.dataset_id
+                        WHERE s.active AND d.visibility IN ('SHARED','PUBLIC') AND d.privacy_status='PASSED'
+                          AND d.sharing_approved AND NOT p.archived AND v.status='PUBLISHED'
+                          AND v.privacy_status='PASSED' AND v.leakage_status='PASSED'
+                          AND v.import_complete AND d.project_id&lt;&gt;#{projectId} AND position(lower(#{query}) in lower(d.name))&gt;0
+    </select>
+
+    <!-- 锁定并读取源项目的精确批准共享快照。 -->
+    <select id="shared" resultMap="SharedDatasetProjectionMap">
+        SELECT d.*,v.version_id,v.version,v.sample_count FROM dataset_shared_versions s JOIN datasets d
+                          ON d.project_id=s.project_id AND d.dataset_id=s.dataset_id
+                        JOIN projects p ON p.project_id=d.project_id
+                        JOIN dataset_versions v ON v.project_id=s.project_id AND v.version_id=s.version_id
+                          AND v.dataset_id=s.dataset_id
+                        WHERE s.active AND d.visibility IN ('SHARED','PUBLIC') AND d.privacy_status='PASSED'
+                          AND d.sharing_approved AND NOT p.archived AND v.status='PUBLISHED'
+                          AND v.privacy_status='PASSED' AND v.leakage_status='PASSED'
+                          AND v.import_complete AND d.project_id=#{projectId} AND d.dataset_id=#{datasetId} AND v.version_id=#{versionId} FOR SHARE OF d
+    </select>
+
+    <!-- 为目标项目幂等保存固定版本只读引用。 -->
+    <insert id="insertReference">
+        INSERT INTO dataset_readonly_references(reference_id,project_id,source_project_id,
+            source_dataset_id,source_version_id,created_by) VALUES (#{entity.id},#{projectId},#{entity.sourceProjectId},#{entity.sourceDatasetId},#{entity.sourceVersionId},#{entity.createdBy})
+        ON CONFLICT (project_id,source_project_id,source_dataset_id,source_version_id) DO NOTHING
+    </insert>
+
+    <!-- 按目标项目和引用标识读取本项目引用。 -->
+    <select id="findReference" resultMap="DatasetReferenceEntityMap">
+        SELECT * FROM dataset_readonly_references WHERE project_id=#{projectId} AND reference_id=#{id}
+    </select>
+
+    <!-- 按目标项目和固定源版本读取已有引用。 -->
+    <select id="findReferenceBySource" resultMap="DatasetReferenceEntityMap">
+        SELECT * FROM dataset_readonly_references WHERE project_id=#{projectId} AND source_project_id=#{sourceProjectId}
+          AND source_dataset_id=#{sourceDatasetId} AND source_version_id=#{sourceVersionId}
+    </select>
+
+    <!-- 解析本项目真实主体提交键绑定的引用。 -->
+    <select id="findReferenceKey" resultMap="DatasetReferenceEntityMap">
+        SELECT r.* FROM dataset_reference_keys k JOIN dataset_readonly_references r
+          ON r.reference_id=k.reference_id AND r.project_id=k.project_id
+        WHERE k.project_id=#{projectId} AND k.key_hash=#{hash}
+    </select>
+
+    <!-- 幂等保存本项目提交键与引用的稳定绑定。 -->
+    <insert id="bindReferenceKey">
+        INSERT INTO dataset_reference_keys(project_id,key_hash,reference_id) VALUES (#{projectId},#{hash},#{referenceId})
+        ON CONFLICT (project_id,key_hash) DO NOTHING
+    </insert>
+
+    <!-- 检查已结束审批与重放请求的依据是否一致。 -->
+    <select id="decisionMatches" resultType="boolean">
+        SELECT EXISTS(SELECT FROM dataset_sharing_requests
+            WHERE project_id=#{projectId} AND request_id=#{requestId} AND decision_reason=#{reason})
+    </select>
+
+    <!-- 分页读取目标项目自己的固定版本引用。 -->
+    <select id="references" resultMap="DatasetReferenceEntityMap">
+        SELECT * FROM dataset_readonly_references WHERE project_id=#{projectId}
+        ORDER BY created_at DESC,reference_id LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+    <!-- 统计当前目标项目持有的引用数量。 -->
+    <select id="referenceCount" resultType="long">
+        SELECT count(*) FROM dataset_readonly_references WHERE project_id=#{projectId}
+    </select>
+
+</mapper>

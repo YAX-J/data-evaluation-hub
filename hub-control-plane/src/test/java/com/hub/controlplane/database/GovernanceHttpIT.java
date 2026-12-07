@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.when;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -11,6 +12,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.hub.clients.eval.EvaluationClient;
 import com.hub.clients.pipeline.PipelineClient;
 import com.hub.controlplane.config.GovernanceSecurityConfiguration;
+import com.hub.controlplane.config.MybatisPlusConfiguration;
 import com.hub.controlplane.config.TaskExecutionConfiguration;
 import com.hub.controlplane.config.VaultProperties;
 import com.hub.controlplane.controller.auth.AuthController;
@@ -22,11 +24,6 @@ import com.hub.controlplane.controller.registry.InternalReferenceController;
 import com.hub.controlplane.controller.registry.PluginController;
 import com.hub.controlplane.controller.task.InternalTaskController;
 import com.hub.controlplane.controller.task.TaskController;
-import com.hub.controlplane.mapper.auth.UserAccountMapper;
-import com.hub.controlplane.mapper.credential.CredentialMapper;
-import com.hub.controlplane.mapper.project.ProjectMapper;
-import com.hub.controlplane.mapper.project.QuotaMapper;
-import com.hub.controlplane.mapper.registry.PluginMapper;
 import com.hub.controlplane.mapper.task.TaskMapper;
 import com.hub.controlplane.service.auth.InternalServiceGuard;
 import com.hub.controlplane.service.auth.LoginThrottleService;
@@ -44,6 +41,7 @@ import com.hub.controlplane.service.registry.PluginSchemaValidator;
 import com.hub.core.contract.registry.PluginDescriptor;
 import com.hub.core.enums.PluginCapability;
 import com.hub.core.enums.PluginKind;
+import com.hub.core.enums.TaskType;
 import java.net.CookieManager;
 import java.net.CookiePolicy;
 import java.net.URI;
@@ -82,6 +80,8 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /** 专用 PostgreSQL 上验证真实 HTTP、持久化会话、RBAC、并发预占和追加审计，不使用内存数据库。 */
 @SpringBootTest(
@@ -137,6 +137,14 @@ class GovernanceHttpIT {
     /** 仅本测试上下文的可轮换密钥环。 */
     @Autowired
     private VaultProperties vault;
+
+    /** 真实队列映射代理，用于验证数据库竞争者锁行为。 */
+    @Autowired
+    private TaskMapper taskMapper;
+
+    /** 使用与业务相同的数据源和事务管理器。 */
+    @Autowired
+    private PlatformTransactionManager transactionManager;
 
     /**
      * 只在显式配置的专用测试数据库创建随机 Schema。
@@ -1580,6 +1588,84 @@ class GovernanceHttpIT {
     }
 
     /**
+     * 项目被另一个数据库事务锁定时，抢单必须跳过该项目并立即返回下一项目。
+     *
+     * @throws Exception HTTP 或数据库操作失败。
+     */
+    @Test
+    void claimSkipsProjectLockedByConcurrentTransaction() throws Exception {
+        var lockedProject = project();
+        var availableProject = project();
+        var body =
+                Map.of(
+                        "type",
+                        "GATE_EVALUATION",
+                        "name",
+                        "竞争锁验收",
+                        "payload",
+                        Map.of(),
+                        "storageBytes",
+                        1,
+                        "tokens",
+                        1);
+        var lockedTask = expect(200, submitTask(lockedProject, "locked", body)).get("id").asText();
+        var availableTask =
+                expect(200, submitTask(availableProject, "available", body)).get("id").asText();
+
+        try (var lock = connection()) {
+            lock.setAutoCommit(false);
+
+            try (var statement =
+                    lock.prepareStatement(
+                            "SELECT project_id FROM projects WHERE project_id=? FOR UPDATE")) {
+                statement.setString(1, lockedProject);
+
+                try (var rows = statement.executeQuery()) {
+                    assertTrue(rows.next());
+                }
+            }
+            var candidate =
+                    assertTimeoutPreemptively(
+                            Duration.ofSeconds(5),
+                            () ->
+                                    new TransactionTemplate(transactionManager)
+                                            .execute(
+                                                    status ->
+                                                            taskMapper
+                                                                    .candidate(
+                                                                            List.of(
+                                                                                    TaskType
+                                                                                            .GATE_EVALUATION))
+                                                                    .orElseThrow()));
+            assertEquals(availableProject, candidate.getProjectId());
+            assertEquals(availableTask, candidate.getId());
+            lock.rollback();
+        }
+        expect(
+                200,
+                send(
+                        admin,
+                        "POST",
+                        "/api/v1/projects/" + lockedProject + "/tasks/" + lockedTask + "/cancel",
+                        null,
+                        true,
+                        false));
+        expect(
+                200,
+                send(
+                        admin,
+                        "POST",
+                        "/api/v1/projects/"
+                                + availableProject
+                                + "/tasks/"
+                                + availableTask
+                                + "/cancel",
+                        null,
+                        true,
+                        false));
+    }
+
+    /**
      * 并发取消只留下一个请求审计，Worker 确认后结算一次且不能超报预算。
      *
      * @throws Exception HTTP 或并发执行失败。
@@ -1705,14 +1791,12 @@ class GovernanceHttpIT {
     @SpringBootConfiguration
     @EnableAutoConfiguration
     @Import({
+        MybatisPlusConfiguration.class,
         GovernanceSecurityConfiguration.class,
         AuthController.class,
         ProjectController.class,
         InternalAuthorizationController.class,
         ApiExceptionHandler.class,
-        UserAccountMapper.class,
-        ProjectMapper.class,
-        QuotaMapper.class,
         AccountServiceImpl.class,
         ProjectServiceImpl.class,
         ProjectAccessService.class,
@@ -1725,15 +1809,12 @@ class GovernanceHttpIT {
         InternalReferenceController.class,
         PluginServiceImpl.class,
         CredentialServiceImpl.class,
-        PluginMapper.class,
-        CredentialMapper.class,
         PluginCatalogService.class,
         PluginSchemaValidator.class,
         CredentialCipher.class,
         TaskExecutionConfiguration.class,
         TaskController.class,
         InternalTaskController.class,
-        TaskMapper.class,
         TaskServiceImpl.class
     })
     static class TestApplication {}

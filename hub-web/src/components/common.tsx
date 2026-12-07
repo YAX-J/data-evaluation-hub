@@ -55,6 +55,8 @@ const statusNames: Record<Status, [string, string]> = {
   BLOCKED: ['已阻断', 'error'],
   ACTIVE: ['可用', 'success'],
   DISABLED: ['已停用', 'default'],
+  APPROVED: ['已批准', 'success'],
+  REJECTED: ['已拒绝', 'error'],
 };
 
 export function StatusTag({ status }: { status: Status }) {

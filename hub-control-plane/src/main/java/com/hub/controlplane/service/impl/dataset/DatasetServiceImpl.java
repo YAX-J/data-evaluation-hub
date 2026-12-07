@@ -1,13 +1,19 @@
 package com.hub.controlplane.service.impl.dataset;
 
+import com.hub.controlplane.converter.dataset.DatasetConverter;
+import com.hub.controlplane.converter.task.TaskConverter;
+import com.hub.controlplane.entity.dataset.DatasetEntity;
+import com.hub.controlplane.entity.dataset.DatasetRefEntity;
+import com.hub.controlplane.entity.dataset.DatasetReviewEntity;
 import com.hub.controlplane.infrastructure.DatasetObjectStore;
 import com.hub.controlplane.mapper.dataset.DatasetMapper;
 import com.hub.controlplane.mapper.project.ProjectMapper;
 import com.hub.controlplane.mapper.task.TaskMapper;
 import com.hub.controlplane.service.auth.AccountService;
-import com.hub.controlplane.service.dataset.DatasetFiles;
 import com.hub.controlplane.service.dataset.DatasetFingerprint;
+import com.hub.controlplane.service.dataset.DatasetSampleReader;
 import com.hub.controlplane.service.dataset.DatasetService;
+import com.hub.controlplane.service.dataset.LeakageScanService;
 import com.hub.controlplane.service.project.ProjectAccessService;
 import com.hub.core.bo.dataset.DatasetVersionRow;
 import com.hub.core.dto.dataset.DatasetRefRequest;
@@ -23,12 +29,6 @@ import com.hub.core.vo.dataset.DatasetRefVO;
 import com.hub.core.vo.dataset.DatasetSampleVO;
 import com.hub.core.vo.dataset.DatasetVO;
 import com.hub.core.vo.dataset.DatasetVersionVO;
-import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
@@ -66,8 +66,11 @@ public class DatasetServiceImpl implements DatasetService {
     /** 私有对象存储。 */
     private final DatasetObjectStore store;
 
-    /** 有界 Parquet 读取。 */
-    private final DatasetFiles files;
+    /** 有界私有分片读取。 */
+    private final DatasetSampleReader reader;
+
+    /** 自动防泄漏与分区发布卡点。 */
+    private final LeakageScanService leakage;
 
     /** {@inheritDoc} */
     @Override
@@ -75,8 +78,21 @@ public class DatasetServiceImpl implements DatasetService {
     public DatasetVO create(String project, DatasetWriteRequest request) {
         access.require(project, Permission.DATASET_WRITE, true);
         var id = UUID.randomUUID().toString();
-        datasets.insert(project, id, request);
-        projects.audit(project, accounts.current().getId(), "DATASET_CREATED", id);
+        datasets.insert(
+                project,
+                DatasetEntity.builder()
+                        .id(id)
+                        .projectId(project)
+                        .name(request.getName())
+                        .description(request.getDescription())
+                        .modality(request.getModality().name())
+                        .build());
+        projects.audit(
+                project,
+                UUID.randomUUID().toString(),
+                accounts.current().getId(),
+                "DATASET_CREATED",
+                id);
 
         return requiredDataset(project, id);
     }
@@ -105,7 +121,8 @@ public class DatasetServiceImpl implements DatasetService {
         }
 
         return new PageVO<>(
-                datasets.list(project, term, size, ((long) page - 1) * size),
+                DatasetConverter.views(
+                        datasets.list(project, term, size, ((long) page - 1) * size)),
                 datasets.count(project, term),
                 page,
                 size);
@@ -123,7 +140,8 @@ public class DatasetServiceImpl implements DatasetService {
         requiredDataset(project, dataset);
 
         return new PageVO<>(
-                datasets.versions(project, dataset, size, ((long) page - 1) * size),
+                DatasetConverter.versions(
+                        datasets.versions(project, dataset, size, ((long) page - 1) * size)),
                 datasets.versionCount(project, dataset),
                 page,
                 size);
@@ -140,46 +158,7 @@ public class DatasetServiceImpl implements DatasetService {
             int size) {
         access.require(project, Permission.PROJECT_READ);
         var snapshot = requiredVersion(project, dataset, version, false);
-        var locations = datasets.samples(project, version, size, ((long) page - 1) * size);
-        var values = new ArrayList<DatasetSampleVO>();
-        for (var index :
-                locations.stream().map(sample -> sample.getShardIndex()).distinct().toList()) {
-            var shard =
-                    datasets.shards(project, version).stream()
-                            .filter(value -> value.getIndex() == index)
-                            .findFirst()
-                            .orElseThrow(
-                                    () ->
-                                            new HubException(
-                                                    ErrorCode.SERVICE_UNAVAILABLE, "样本分片定位缺失"));
-            Path path = null;
-
-            try {
-                path = Files.createTempFile("hub-preview-", ".parquet");
-                store.download(
-                        shard.getObjectKey(), shard.getObjectVersionId(), path, 128L * 1024 * 1024);
-                values.addAll(
-                        files.preview(
-                                path,
-                                locations.stream()
-                                        .filter(sample -> sample.getShardIndex() == index)
-                                        .map(sample -> sample.getRowIndex())
-                                        .toList()));
-            } catch (IOException exception) {
-                throw new HubException(ErrorCode.SERVICE_UNAVAILABLE, "样本预览暂不可用");
-            } finally {
-                if (path != null) {
-                    try {
-                        Files.deleteIfExists(path);
-                    } catch (IOException exception) {
-                        // 临时文件使用随机名称，不把内容或路径写入日志。
-                    }
-                }
-            }
-        }
-        var positions = new HashMap<String, Long>();
-        locations.forEach(location -> positions.put(location.getSampleId(), location.getOrdinal()));
-        values.sort(Comparator.comparingLong(value -> positions.get(value.getId())));
+        var values = reader.read(project, version, ((long) page - 1) * size, size);
 
         return new PageVO<>(values, snapshot.getView().getSampleCount(), page, size);
     }
@@ -199,8 +178,28 @@ public class DatasetServiceImpl implements DatasetService {
         if (!snapshot.getView().getStatus().equals("DRAFT")) {
             throw conflict("已发布版本的审核记录不可修改");
         }
-        datasets.review(project, version, accounts.current().getId(), request);
-        projects.audit(project, accounts.current().getId(), "DATASET_MANUALLY_REVIEWED", version);
+        datasets.insertReview(
+                project,
+                DatasetReviewEntity.builder()
+                        .id(UUID.randomUUID().toString())
+                        .projectId(project)
+                        .versionId(version)
+                        .reviewedBy(accounts.current().getId())
+                        .privacyPassed(request.getPrivacyPassed())
+                        .leakagePassed(request.getLeakagePassed())
+                        .reason(request.getReason())
+                        .build());
+        datasets.reviewStatuses(
+                project,
+                version,
+                request.getPrivacyPassed() ? "PASSED" : "FAILED",
+                request.getLeakagePassed() ? "PASSED" : "FAILED");
+        projects.audit(
+                project,
+                UUID.randomUUID().toString(),
+                accounts.current().getId(),
+                "DATASET_MANUALLY_REVIEWED",
+                version);
 
         return requiredVersion(project, dataset, version, false).getView();
     }
@@ -220,10 +219,11 @@ public class DatasetServiceImpl implements DatasetService {
             return view;
         }
         requireComplete(snapshot);
+        leakage.requirePublishable(project, snapshot);
 
         if (!view.getPrivacyStatus().equals("PASSED")
                 || !view.getLeakageStatus().equals("PASSED")) {
-            throw conflict("隐私与防泄漏人工复核均通过后才能发布");
+            throw conflict("隐私复核与防泄漏校验均通过后才能发布");
         }
         if (view.getSampleCount()
                         != view.getSplits().values().stream().mapToLong(Long::longValue).sum()
@@ -240,7 +240,12 @@ public class DatasetServiceImpl implements DatasetService {
         store.requirePrivateVersionedBucket();
         datasets.publish(project, version, hash);
         datasets.touch(project, dataset);
-        projects.audit(project, accounts.current().getId(), "DATASET_VERSION_PUBLISHED", version);
+        projects.audit(
+                project,
+                UUID.randomUUID().toString(),
+                accounts.current().getId(),
+                "DATASET_VERSION_PUBLISHED",
+                version);
 
         return requiredVersion(project, dataset, version, false).getView();
     }
@@ -257,7 +262,7 @@ public class DatasetServiceImpl implements DatasetService {
         requireComplete(requiredVersion(project, dataset, from, false));
         requireComplete(requiredVersion(project, dataset, to, false));
 
-        return datasets.diff(project, from, to);
+        return DatasetConverter.diff(datasets.diff(project, from, to));
     }
 
     /** {@inheritDoc} */
@@ -267,7 +272,7 @@ public class DatasetServiceImpl implements DatasetService {
         access.require(project, Permission.PROJECT_READ);
         requiredDataset(project, dataset);
 
-        return datasets.refs(project, dataset);
+        return DatasetConverter.refs(datasets.refs(project, dataset));
     }
 
     /** {@inheritDoc} */
@@ -291,7 +296,7 @@ public class DatasetServiceImpl implements DatasetService {
         }
 
         var existing =
-                datasets.refs(project, dataset).stream()
+                DatasetConverter.refs(datasets.refs(project, dataset)).stream()
                         .filter(
                                 value ->
                                         value.getKind().equals(kind)
@@ -310,15 +315,24 @@ public class DatasetServiceImpl implements DatasetService {
         } else if (request.getExpectedVersionId() != null) {
             throw conflict("引用不存在或已经改变");
         }
-        datasets.ref(
-                project,
-                dataset,
-                kind,
-                request.getName(),
-                request.getVersionId(),
-                existing.isPresent());
+
+        var reference =
+                DatasetRefEntity.builder()
+                        .projectId(project)
+                        .datasetId(dataset)
+                        .kind(kind)
+                        .name(request.getName())
+                        .versionId(request.getVersionId())
+                        .build();
+
+        if (existing.isPresent()) {
+            datasets.updateRef(project, reference);
+        } else {
+            datasets.insertRef(project, reference);
+        }
         projects.audit(
                 project,
+                UUID.randomUUID().toString(),
                 accounts.current().getId(),
                 "DATASET_" + kind + "_BOUND",
                 target.getView().getId());
@@ -347,7 +361,9 @@ public class DatasetServiceImpl implements DatasetService {
         if (!snapshot.getView().isImportComplete()
                 || snapshot.getView().getSampleCount() == 0
                 || snapshot.getImportTaskId() == null
-                || tasks.find(snapshot.getProjectId(), snapshot.getImportTaskId(), false)
+                || TaskConverter.row(
+                                tasks.find(
+                                        snapshot.getProjectId(), snapshot.getImportTaskId(), false))
                         .filter(task -> task.getView().getStatus() == TaskStatus.SUCCEEDED)
                         .isEmpty()) {
             throw conflict("版本导入尚未完整成功");
@@ -362,7 +378,7 @@ public class DatasetServiceImpl implements DatasetService {
      * @return 真实资产。
      */
     private DatasetVO requiredDataset(String project, String dataset) {
-        return datasets.find(project, dataset)
+        return DatasetConverter.view(datasets.find(project, dataset))
                 .orElseThrow(() -> new HubException(ErrorCode.NOT_FOUND, "数据集不存在"));
     }
 
@@ -380,7 +396,7 @@ public class DatasetServiceImpl implements DatasetService {
             String dataset,
             String version,
             boolean lock) {
-        return datasets.version(project, dataset, version, lock)
+        return DatasetConverter.row(datasets.version(project, dataset, version, lock))
                 .orElseThrow(() -> new HubException(ErrorCode.NOT_FOUND, "数据集版本不存在"));
     }
 

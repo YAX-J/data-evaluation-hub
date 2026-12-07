@@ -76,6 +76,14 @@ java -jar hub-gateway/target/hub-gateway-0.1.0-SNAPSHOT.jar
 
 复制 `config/middleware.env.example` 为已忽略的 `config/middleware.env.local`，填写实际参数后，在每个业务服务启动窗口运行 `scripts/Use-Middleware.ps1`。管理员初始化、真实 PostgreSQL 集成测试、权限与就绪验证见 [中间件与数据库接入](./docs/architecture/中间件与数据库接入.md)。当前采用连接已有服务的方式；实际连接信息与专用测试库尚待提供。
 
+## 控制面持久层
+
+控制面已迁移至 MyBatis-Plus 3.5.16，保留 JDBC 会话与 PostgreSQL 原有锁、约束和触发器。实体及 ORM 映射只属于业务服务；根 POM 为加工和评测服务统一管理版本。配置边界、游标和批处理规则、复验命令见 [持久层迁移说明](./docs/architecture/MyBatis-Plus持久层迁移.md)。
+
+## D3 防泄漏与受控共享
+
+F3.3 / F3.4 已实现：持久化自动扫描、跨区精确与 n-gram 近重复检测、完整血缘 DAG、固定版本共享审批和跨项目只读引用。新增 PostgreSQL V6；评测草稿须完成自动扫描及隐私审核后才能发布，已发布版本保持不可变。接口、执行预算、升级边界和验收见 [D3 说明](./docs/api/leakage-lineage-sharing.md)。
+
 ## 核心文档与扩展指南
 
 - **综合建设方案**：[docs/数据评测中心综合建设规划方案.md](./docs/%E6%95%B0%E6%8D%AE%E8%AF%84%E6%B5%8B%E4%B8%AD%E5%BF%83%E7%BB%BC%E5%90%88%E5%BB%BA%E8%AE%BE%E8%A7%84%E5%88%92%E6%96%B9%E6%A1%88.md)

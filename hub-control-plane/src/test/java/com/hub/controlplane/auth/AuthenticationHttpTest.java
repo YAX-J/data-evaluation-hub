@@ -13,6 +13,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.hub.controlplane.config.GovernanceSecurityConfiguration;
 import com.hub.controlplane.controller.auth.AuthController;
 import com.hub.controlplane.controller.common.ApiExceptionHandler;
+import com.hub.controlplane.converter.auth.UserAccountConverter;
+import com.hub.controlplane.entity.auth.UserAccountEntity;
 import com.hub.controlplane.mapper.auth.UserAccountMapper;
 import com.hub.controlplane.service.auth.LoginThrottleService;
 import com.hub.controlplane.service.auth.SessionCsrfService;
@@ -67,8 +69,9 @@ class AuthenticationHttpTest {
         var user =
                 new UserAccount(
                         "u", "developer", "开发者", "dev@example.test", HASH, true, false, true);
-        when(users.findByLogin("developer")).thenReturn(Optional.of(user));
-        when(users.findById("u")).thenReturn(Optional.of(user));
+        when(users.findByLogin("developer"))
+                .thenReturn(Optional.of(UserAccountConverter.entity(user)));
+        when(users.findById("u")).thenReturn(Optional.of(UserAccountConverter.entity(user)));
     }
 
     /**
@@ -160,7 +163,8 @@ class AuthenticationHttpTest {
         var session = new MockHttpSession();
         session.setAttribute(GovernanceSecurityConfiguration.SUBJECT, "u");
         when(users.findById("u"))
-                .thenReturn(Optional.of(UserAccount.builder().id("u").enabled(false).build()));
+                .thenReturn(
+                        Optional.of(UserAccountEntity.builder().id("u").enabled(false).build()));
         mvc.perform(
                         get("/api/v1/auth/me")
                                 .session(session)

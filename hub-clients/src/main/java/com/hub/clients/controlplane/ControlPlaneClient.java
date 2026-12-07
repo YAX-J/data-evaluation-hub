@@ -5,8 +5,10 @@ import com.hub.core.dto.project.QuotaReservationRequest;
 import com.hub.core.dto.project.QuotaSettlementRequest;
 import com.hub.core.dto.task.TaskClaimRequest;
 import com.hub.core.dto.task.TaskUpdateRequest;
+import com.hub.core.enums.Permission;
 import com.hub.core.vo.auth.SessionVO;
 import com.hub.core.vo.credential.CredentialVO;
+import com.hub.core.vo.dataset.DatasetVersionVO;
 import com.hub.core.vo.project.QuotaReservationVO;
 import com.hub.core.vo.registry.PluginVO;
 import com.hub.core.vo.system.ServiceHealthVO;
@@ -18,6 +20,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
+import org.springframework.web.bind.annotation.RequestParam;
 
 /** 控制面内部客户端；按服务名发现实例，也可通过配置指定直连地址。 */
 @FeignClient(
@@ -147,4 +150,25 @@ public interface ControlPlaneClient {
             @PathVariable String projectId,
             @PathVariable String reservationId,
             @RequestBody QuotaSettlementRequest request);
+
+    /**
+     * 套件或门禁绑定前校验已发布版本，禁止 TRAIN 分区进入正式评测。
+     *
+     * @param token 服务身份。
+     * @param cookie 原始用户会话。
+     * @param projectId 项目。
+     * @param datasetId 数据集。
+     * @param versionId 固定版本。
+     * @param permission EVAL_WRITE 或 GATE_WRITE。
+     * @return 校验通过的版本快照。
+     */
+    @GetMapping(
+            "/internal/v1/projects/{projectId}/datasets/{datasetId}/versions/{versionId}/evaluation-reference")
+    DatasetVersionVO evaluationReference(
+            @RequestHeader("X-Hub-Service-Token") String token,
+            @RequestHeader("Cookie") String cookie,
+            @PathVariable String projectId,
+            @PathVariable String datasetId,
+            @PathVariable String versionId,
+            @RequestParam Permission permission);
 }

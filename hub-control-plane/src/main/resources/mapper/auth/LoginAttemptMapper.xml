@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.hub.controlplane.mapper.auth.LoginAttemptMapper">
+    <resultMap id="LoginAttemptEntityMap" type="com.hub.controlplane.entity.auth.LoginAttemptEntity" autoMapping="false">
+        <id column="scope_hash" property="scopeHash"/>
+        <result column="attempts" property="attempts"/>
+        <result column="window_start" property="windowStart"/>
+    </resultMap>
+
+    <!-- 删除超过保留期的组织认证窗口。 -->
+    <delete id="clearExpired">
+        DELETE FROM auth_login_attempts WHERE window_start &lt; now()-interval '1 day'
+    </delete>
+
+    <!-- 以单条 UPSERT 返回真实次数，保留并发窗口语义。 -->
+    <select id="acquire" resultType="int" affectData="true" flushCache="true">
+        INSERT INTO auth_login_attempts(scope_hash,attempts)
+                                    VALUES (#{key},1) ON CONFLICT (scope_hash) DO UPDATE
+                                    SET attempts=CASE WHEN auth_login_attempts.window_start &lt; now()-interval '1 minute' THEN 1 ELSE auth_login_attempts.attempts+1 END,
+                                    window_start=CASE WHEN auth_login_attempts.window_start &lt; now()-interval '1 minute' THEN now() ELSE auth_login_attempts.window_start END
+                                    RETURNING attempts
+    </select>
+
+</mapper>

@@ -62,6 +62,8 @@ export const statusSchema = z.enum([
   'BLOCKED',
   'ACTIVE',
   'DISABLED',
+  'APPROVED',
+  'REJECTED',
 ]);
 
 export const datasetSchema = z.object({
@@ -94,6 +96,73 @@ export const datasetReviewSchema = z.object({
   privacyPassed: z.boolean(),
   leakagePassed: z.boolean(),
   reason: z.string().trim().min(1).max(1000),
+});
+
+export const leakageReportSchema = z.object({
+  taskId: id,
+  versionId: id,
+  status: z.enum(['PENDING', 'PASSED', 'FAILED']),
+  candidateCount: count,
+  scannedCount: count,
+  matchedCount: count,
+  pollutionRate: z.number().min(0).max(1).nullable(),
+  ngramSize: z.number().int().positive(),
+  similarityThreshold: z.number().min(0).max(1),
+  maxPollutionRate: z.number().min(0).max(1),
+  baselineFingerprint: z.string(),
+  createdAt: timestamp,
+  completedAt: timestamp.nullable(),
+});
+
+export const leakageMatchSchema = z.object({
+  id,
+  trainingVersionId: id,
+  trainingSampleId: id,
+  method: z.string(),
+  similarity: z.number().min(0).max(1),
+});
+
+export const sharingWriteSchema = z.object({
+  versionId: id,
+  targetVisibility: z.enum(['SHARED', 'PUBLIC']),
+  reason: z.string().trim().min(1).max(1000),
+});
+
+export const sharingDecisionSchema = z.object({
+  approved: z.boolean(),
+  reason: z.string().trim().min(1).max(1000),
+});
+
+export const sharingRequestSchema = sharingWriteSchema.extend({
+  id,
+  datasetId: id,
+  expectedVisibility: z.enum(['PRIVATE', 'SHARED', 'PUBLIC']),
+  status: z.enum(['PENDING', 'APPROVED', 'REJECTED']),
+  requestedBy: id,
+  createdAt: timestamp,
+});
+
+export const sharedDatasetSchema = z.object({
+  id,
+  sourceProjectId: id,
+  name: z.string(),
+  description: z.string(),
+  modality: z.string(),
+  versionId: id,
+  version: z.string(),
+  sampleCount: count,
+  visibility: z.enum(['SHARED', 'PUBLIC']),
+});
+
+export const datasetReferenceWriteSchema = z.object({
+  sourceProjectId: id,
+  sourceDatasetId: id,
+  sourceVersionId: id,
+});
+
+export const datasetReferenceSchema = datasetReferenceWriteSchema.extend({
+  id,
+  createdAt: timestamp,
 });
 
 export const datasetRefSchema = z.object({
@@ -131,7 +200,7 @@ export const lineageSchema = z.object({
       type: z.enum(['SOURCE', 'VERSION', 'PIPELINE', 'EVALUATION']),
     }),
   ),
-  edges: z.array(z.object({ id, source: id, target: id })),
+  edges: z.array(z.object({ id, source: id, target: id, operation: z.string(), runId: id })),
 });
 
 export const pluginSchema = z.object({
@@ -259,7 +328,7 @@ export const taskSubmitSchema = z.object({
 });
 
 export const taskRunSchema = runSchema.extend({
-  type: z.enum(['DATASET_IMPORT', 'PIPELINE', 'EVALUATION', 'GATE_EVALUATION']),
+  type: z.enum(['LEAKAGE_SCAN', 'DATASET_IMPORT', 'PIPELINE', 'EVALUATION', 'GATE_EVALUATION']),
   priority: count,
   checkpoint: z.record(z.string(), z.unknown()),
   storageBytes: count,
@@ -579,6 +648,14 @@ export const schemas = {
   VaultStatus: vaultStatusSchema,
   Session: sessionSchema,
   Project: projectSchema,
+  LeakageReport: leakageReportSchema.nullable(),
+  LeakageMatch: leakageMatchSchema,
+  SharingWrite: sharingWriteSchema,
+  SharingRequest: sharingRequestSchema,
+  SharingDecision: sharingDecisionSchema,
+  SharedDataset: sharedDatasetSchema,
+  DatasetReferenceWrite: datasetReferenceWriteSchema,
+  DatasetReference: datasetReferenceSchema,
   Dataset: datasetSchema,
   DatasetVersion: versionSchema,
   DatasetReview: datasetReviewSchema,

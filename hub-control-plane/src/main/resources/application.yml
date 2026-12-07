@@ -77,6 +77,8 @@ spring:
       on-profile: "!middleware"
   autoconfigure:
     exclude:
+      - com.baomidou.mybatisplus.autoconfigure.MybatisPlusAutoConfiguration
+      - com.baomidou.mybatisplus.autoconfigure.MybatisPlusLanguageDriverAutoConfiguration
       - org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration
       - org.springframework.boot.autoconfigure.flyway.FlywayAutoConfiguration
       - org.springframework.boot.autoconfigure.data.redis.RedisAutoConfiguration
@@ -188,3 +190,18 @@ management:
       group:
         readiness:
           include: readinessState,db,redis,objectStorage,kafka
+
+---
+# ORM 扫描及会话工厂只在具备真实数据源的中间件模式装配。
+spring:
+  config:
+    activate:
+      on-profile: middleware
+mybatis-plus:
+  mapper-locations: classpath*:mapper/**/*.xml
+  configuration:
+    map-underscore-to-camel-case: true
+    # 即使调试日志开启，也不记录凭证密文及其他 SQL 参数。
+    log-impl: org.apache.ibatis.logging.nologging.NoLoggingImpl
+  global-config:
+    banner: false

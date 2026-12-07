@@ -32,6 +32,7 @@ import {
 import { formatDate, formatNumber, isRunning } from '../lib/pipeline';
 import type { DatasetVersion } from '../services/contracts';
 import { DatasetDifference, DatasetReferences } from './DatasetReferences';
+import { DatasetSharing, LeakageScan } from './DatasetGovernance';
 
 function Lineage({ datasetId }: { datasetId: string }) {
   const query = useProjectQuery(['lineage', datasetId], (p, signal) =>
@@ -100,12 +101,14 @@ export default function DatasetDetail() {
   const [importPolling, setImportPolling] = useState(true);
   const reportedImport = useRef<string | undefined>(undefined);
   const [reviewVersion, setReviewVersion] = useState<string>();
+  const [scanVersion, setScanVersion] = useState<DatasetVersion>();
   const importKey = useRef<{ file: File; options: string; key: string } | undefined>(undefined);
   useEffect(() => {
     setOpen(false);
     setFile(undefined);
     setSampleVersion(undefined);
     setReviewVersion(undefined);
+    setScanVersion(undefined);
     setImportRunId(undefined);
     reportedImport.current = undefined;
     importKey.current = undefined;
@@ -299,6 +302,11 @@ export default function DatasetDetail() {
                           <Button type="link" onClick={() => setSampleVersion(row.id)}>
                             查看样本
                           </Button>
+                          {row.importComplete && row.splits.TRAIN === 0 && (
+                            <Button type="link" onClick={() => setScanVersion(row)}>
+                              防泄漏扫描
+                            </Button>
+                          )}
                           {row.importTaskId && (
                             <Button
                               type="link"
@@ -360,6 +368,16 @@ export default function DatasetDetail() {
               ),
             },
             { key: 'lineage', label: '血缘追踪', children: <Lineage datasetId={datasetId} /> },
+            {
+              key: 'sharing',
+              label: '共享审批',
+              children: (
+                <DatasetSharing
+                  datasetId={datasetId}
+                  visibility={query.data?.visibility || 'PRIVATE'}
+                />
+              ),
+            },
             {
               key: 'refs',
               label: '分支与标签',
@@ -467,7 +485,7 @@ export default function DatasetDetail() {
         <Alert
           type="info"
           showIcon
-          message="导入后生成草稿，须由项目管理员完成隐私与防泄漏人工复核并记录依据后才能发布。"
+          message="导入后生成草稿。评测版本须通过自动防泄漏扫描，并由项目管理员审核隐私、记录依据后发布。"
         />
       </CreateModal>
       <CreateModal<
@@ -482,7 +500,7 @@ export default function DatasetDetail() {
       >
         <Alert
           type="info"
-          message="请核实隐私处理及 Train / Eval / Gold 防泄漏情况，审核结果和依据将记录审计。"
+          message="请核实隐私处理并记录依据。评测版本仍须执行自动扫描，人工结论不能覆盖扫描失败。"
         />
         <Form.Item name="privacyPassed" label="隐私复核" rules={[{ required: true }]}>
           <Select
@@ -508,6 +526,18 @@ export default function DatasetDetail() {
           <Input.TextArea rows={4} maxLength={1000} />
         </Form.Item>
       </CreateModal>
+      <Modal
+        open={!!scanVersion}
+        onCancel={() => setScanVersion(undefined)}
+        title="自动防泄漏扫描"
+        width={1000}
+        footer={null}
+        destroyOnHidden
+      >
+        {scanVersion && (
+          <LeakageScan key={scanVersion.id} datasetId={datasetId} version={scanVersion} />
+        )}
+      </Modal>
       <Modal
         open={!!sampleVersion}
         title="样本预览"

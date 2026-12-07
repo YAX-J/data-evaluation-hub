@@ -1,0 +1,276 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.hub.controlplane.mapper.dataset.DatasetMapper">
+    <resultMap id="DatasetEntityMap" type="com.hub.controlplane.entity.dataset.DatasetEntity" autoMapping="false">
+        <id column="dataset_id" property="id"/>
+        <result column="project_id" property="projectId"/>
+        <result column="name" property="name"/>
+        <result column="description" property="description"/>
+        <result column="modality" property="modality"/>
+        <result column="visibility" property="visibility"/>
+        <result column="updated_at" property="updatedAt"/>
+        <result column="latest_version" property="latestVersion"/>
+        <result column="latest_samples" property="latestSamples"/>
+    </resultMap>
+
+    <resultMap id="DatasetVersionEntityMap" type="com.hub.controlplane.entity.dataset.DatasetVersionEntity" autoMapping="false">
+        <id column="version_id" property="id"/>
+        <result column="project_id" property="projectId"/>
+        <result column="dataset_id" property="datasetId"/>
+        <result column="version" property="version"/>
+        <result column="content_hash" property="contentHash"/>
+        <result column="status" property="status"/>
+        <result column="sample_count" property="sampleCount"/>
+        <result column="train_count" property="trainCount"/>
+        <result column="eval_count" property="evalCount"/>
+        <result column="gold_count" property="goldCount"/>
+        <result column="privacy_status" property="privacyStatus"/>
+        <result column="leakage_status" property="leakageStatus"/>
+        <result column="created_at" property="createdAt"/>
+        <result column="import_complete" property="importComplete"/>
+        <result column="import_task_id" property="importTaskId"/>
+        <result column="storage_uri" property="storageUri"/>
+        <result column="schema_json" property="schemaJson"/>
+        <result column="modality" property="modality"/>
+        <result column="parents" property="parents"/>
+    </resultMap>
+
+    <resultMap id="DatasetShardEntityMap" type="com.hub.controlplane.entity.dataset.DatasetShardEntity" autoMapping="false">
+        <id column="shard_index" property="index"/>
+        <result column="project_id" property="projectId"/>
+        <result column="version_id" property="versionId"/>
+        <result column="object_key" property="objectKey"/>
+        <result column="object_version_id" property="objectVersionId"/>
+        <result column="sample_count" property="sampleCount"/>
+        <result column="storage_bytes" property="storageBytes"/>
+    </resultMap>
+
+    <resultMap id="DatasetSampleIndexEntityMap" type="com.hub.controlplane.entity.dataset.DatasetSampleIndexEntity" autoMapping="false">
+        <id column="sample_id" property="sampleId"/>
+        <result column="project_id" property="projectId"/>
+        <result column="version_id" property="versionId"/>
+        <result column="ordinal" property="ordinal"/>
+        <result column="split" property="split"/>
+        <result column="content_hash" property="contentHash"/>
+        <result column="shard_index" property="shardIndex"/>
+        <result column="row_index" property="rowIndex"/>
+    </resultMap>
+
+    <resultMap id="LineageEntityMap" type="com.hub.controlplane.entity.dataset.LineageEntity" autoMapping="false">
+        <id column="edge_id" property="id"/>
+        <result column="project_id" property="projectId"/>
+        <result column="parent_version_id" property="parentVersionId"/>
+        <result column="child_version_id" property="childVersionId"/>
+        <result column="operator_version" property="operatorVersion"/>
+        <result column="run_id" property="runId"/>
+    </resultMap>
+
+    <resultMap id="DatasetRefEntityMap" type="com.hub.controlplane.entity.dataset.DatasetRefEntity" autoMapping="false">
+        <id column="name" property="name"/>
+        <result column="project_id" property="projectId"/>
+        <result column="dataset_id" property="datasetId"/>
+        <result column="kind" property="kind"/>
+        <result column="version_id" property="versionId"/>
+    </resultMap>
+
+    <resultMap id="DatasetReviewEntityMap" type="com.hub.controlplane.entity.dataset.DatasetReviewEntity" autoMapping="false">
+        <id column="review_id" property="id"/>
+        <result column="project_id" property="projectId"/>
+        <result column="version_id" property="versionId"/>
+        <result column="reviewed_by" property="reviewedBy"/>
+        <result column="privacy_passed" property="privacyPassed"/>
+        <result column="leakage_passed" property="leakagePassed"/>
+        <result column="reason" property="reason"/>
+    </resultMap>
+
+    <resultMap id="DatasetDiffProjectionMap" type="com.hub.controlplane.entity.dataset.DatasetDiffProjection" autoMapping="false">
+        <result column="added" property="added"/>
+        <result column="removed" property="removed"/>
+        <result column="changed" property="changed"/>
+        <result column="unchanged" property="unchanged"/>
+    </resultMap>
+
+    <!-- 按项目与版本查询当前有界批次中已存在的样本标识。 -->
+    <select id="existingSampleIds" resultType="String">
+        SELECT sample_id FROM dataset_sample_index WHERE project_id=#{projectId} AND version_id=#{versionId} AND sample_id IN (<foreach collection="ids" item="id" separator=",">#{id}</foreach>)
+    </select>
+
+    <!-- 写入业务已完成校验并生成标识的实体。 -->
+    <insert id="insert">
+        INSERT INTO datasets(dataset_id,project_id,name,description,modality)
+        VALUES (#{entity.id},#{projectId},#{entity.name},#{entity.description},#{entity.modality})
+    </insert>
+
+    <!-- 查询当前项目中指定标识的实体。 -->
+    <select id="find" resultMap="DatasetEntityMap">
+        SELECT d.*,v.version AS latest_version,coalesce(v.sample_count,0) AS latest_samples
+                        FROM datasets d LEFT JOIN LATERAL (
+                            SELECT version,sample_count FROM dataset_versions WHERE project_id=d.project_id
+                                AND dataset_id=d.dataset_id ORDER BY created_at DESC,version_id DESC LIMIT 1
+                        ) v ON true WHERE d.project_id=#{projectId} AND d.dataset_id=#{id}
+    </select>
+
+    <!-- 按稳定排序读取当前项目的有界分页。 -->
+    <select id="list" resultMap="DatasetEntityMap">
+        SELECT d.*,v.version AS latest_version,coalesce(v.sample_count,0) AS latest_samples
+                        FROM datasets d LEFT JOIN LATERAL (
+                            SELECT version,sample_count FROM dataset_versions WHERE project_id=d.project_id
+                                AND dataset_id=d.dataset_id ORDER BY created_at DESC,version_id DESC LIMIT 1
+                        ) v ON true WHERE d.project_id=#{projectId} AND position(lower(#{query}) in lower(d.name))&gt;0 ORDER BY d.updated_at DESC,d.dataset_id LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+    <!-- 统计当前项目满足同样条件的记录数。 -->
+    <select id="count" resultType="long">
+        SELECT count(*)
+        FROM datasets
+        WHERE project_id=#{projectId}
+        AND position(lower(#{query}) in lower(name))&gt;0
+    </select>
+
+    <!-- 写入绑定真实导入任务的草稿版本。 -->
+    <insert id="insertDraft">
+        INSERT INTO dataset_versions(version_id,project_id,dataset_id,version,schema_json,import_task_id)
+        VALUES (#{entity.id},#{projectId},#{entity.datasetId},#{entity.version},#{entity.schemaJson}::jsonb,#{entity.importTaskId})
+    </insert>
+
+    <!-- 写入经过血缘规则校验的父子版本边。 -->
+    <insert id="insertLineage">
+        INSERT INTO lineage_edges(edge_id,project_id,parent_version_id,child_version_id,operator_version,run_id)
+        VALUES (#{entity.id},#{projectId},#{entity.parentVersionId},#{entity.childVersionId},'import@1',#{entity.runId})
+    </insert>
+
+    <!-- 按项目、数据集和版本读取快照并可加行锁。 -->
+    <select id="version" resultMap="DatasetVersionEntityMap">
+        SELECT v.*,d.modality,coalesce((SELECT json_agg(parent_version_id ORDER BY parent_version_id)
+                            FROM lineage_edges WHERE project_id=v.project_id AND child_version_id=v.version_id),'[]') AS parents
+                        FROM dataset_versions v JOIN datasets d ON d.project_id=v.project_id AND d.dataset_id=v.dataset_id WHERE v.project_id=#{projectId} AND v.dataset_id=#{datasetId} AND v.version_id=#{id} <if test="lock">FOR UPDATE OF v</if>
+    </select>
+
+    <!-- 按项目及数据集分页查询版本快照。 -->
+    <select id="versions" resultMap="DatasetVersionEntityMap">
+        SELECT v.*,d.modality,coalesce((SELECT json_agg(parent_version_id ORDER BY parent_version_id)
+                            FROM lineage_edges WHERE project_id=v.project_id AND child_version_id=v.version_id),'[]') AS parents
+                        FROM dataset_versions v JOIN datasets d ON d.project_id=v.project_id AND d.dataset_id=v.dataset_id WHERE v.project_id=#{projectId} AND v.dataset_id=#{datasetId} ORDER BY v.created_at DESC,v.version_id DESC LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+    <!-- 统计本项目数据集的版本数量。 -->
+    <select id="versionCount" resultType="long">
+        SELECT count(*) FROM dataset_versions WHERE project_id=#{projectId} AND dataset_id=#{datasetId}
+    </select>
+
+    <!-- 保存当前租约事务中已上传的分片定位。 -->
+    <insert id="insertShard">
+        INSERT INTO dataset_shards(project_id,version_id,shard_index,object_key,object_version_id,sample_count,storage_bytes)
+        VALUES (#{projectId},#{versionId},#{entity.index},#{entity.objectKey},#{entity.objectVersionId},#{entity.sampleCount},#{entity.storageBytes})
+    </insert>
+
+    <!-- 写入服务层已限制为至多一千条的有界样本目录。 -->
+    <insert id="append">
+        INSERT INTO dataset_sample_index(project_id,version_id,sample_id,ordinal,split,content_hash,shard_index,row_index) VALUES <foreach collection="samples" item="sample" separator=",">(#{projectId},#{versionId},#{sample.sampleId},#{sample.ordinal},#{sample.split},#{sample.contentHash},#{sample.shardIndex},#{sample.rowIndex})</foreach>
+    </insert>
+
+    <!-- 原子累计当前版本的样本总数与各分区计数。 -->
+    <update id="incrementCounts">
+        UPDATE dataset_versions SET sample_count=sample_count+#{count},train_count=train_count+#{train},
+            eval_count=eval_count+#{eval},gold_count=gold_count+#{gold} WHERE project_id=#{projectId} AND version_id=#{versionId}
+    </update>
+
+    <!-- 读取指定项目版本已经提交的有序分片。 -->
+    <select id="shards" resultMap="DatasetShardEntityMap">
+        SELECT *
+        FROM dataset_shards
+        WHERE project_id=#{projectId}
+        AND version_id=#{versionId}
+        ORDER BY shard_index
+    </select>
+
+    <!-- 按序号分页读取样本目录定位。 -->
+    <select id="samples" resultMap="DatasetSampleIndexEntityMap">
+        SELECT *
+        FROM dataset_sample_index
+        WHERE project_id=#{projectId}
+        AND version_id=#{versionId}
+        ORDER BY ordinal
+        LIMIT #{limit}
+        OFFSET #{offset}
+    </select>
+
+    <!-- 在外层事务中逐行回调完整目录；禁止转换为集合加载。 -->
+    <select id="fingerprintRows" resultMap="DatasetSampleIndexEntityMap" fetchSize="500" resultSetType="FORWARD_ONLY">
+        SELECT sample_id,split,content_hash FROM dataset_sample_index
+        WHERE project_id=#{projectId} AND version_id=#{versionId} ORDER BY sample_id COLLATE "C"
+    </select>
+
+    <!-- 保存导入完成标记及真实内容指纹和清单定位。 -->
+    <update id="imported">
+        UPDATE dataset_versions
+        SET import_complete=true,content_hash=#{hash},storage_uri=#{uri}
+        WHERE project_id=#{projectId}
+        AND version_id=#{versionId}
+    </update>
+
+    <!-- 发布已完成审核的不可变版本快照。 -->
+    <update id="publish">
+        UPDATE dataset_versions
+        SET status='PUBLISHED',content_hash=#{hash},published_at=now()
+        WHERE project_id=#{projectId}
+        AND version_id=#{versionId}
+    </update>
+
+    <!-- 更新当前数据集的最后活动时间。 -->
+    <update id="touch">
+        UPDATE datasets SET updated_at=now() WHERE project_id=#{projectId} AND dataset_id=#{datasetId}
+    </update>
+
+    <!-- 追加本项目不可修改的人工复核依据。 -->
+    <insert id="insertReview">
+        INSERT INTO dataset_reviews(review_id,project_id,version_id,reviewed_by,privacy_passed,leakage_passed,reason)
+        VALUES (#{entity.id},#{projectId},#{entity.versionId},#{entity.reviewedBy},#{entity.privacyPassed},#{entity.leakagePassed},#{entity.reason})
+    </insert>
+
+    <!-- 更新草稿复核状态并保留已绑定扫描结论。 -->
+    <update id="reviewStatuses">
+        UPDATE dataset_versions
+        SET privacy_status=#{privacy},leakage_status=CASE WHEN leakage_scan_task_id IS NULL THEN #{leakage} ELSE leakage_status END
+        WHERE project_id=#{projectId}
+        AND version_id=#{versionId}
+    </update>
+
+    <!-- 在数据库中聚合两个同项目版本的完整样本差异。 -->
+    <select id="diff" resultMap="DatasetDiffProjectionMap">
+        SELECT count(*) FILTER (WHERE a.sample_id IS NULL) AS added,
+            count(*) FILTER (WHERE b.sample_id IS NULL) AS removed,
+            count(*) FILTER (WHERE a.sample_id IS NOT NULL AND b.sample_id IS NOT NULL
+                AND (a.content_hash,a.split) IS DISTINCT FROM (b.content_hash,b.split)) AS changed,
+            count(*) FILTER (WHERE a.sample_id IS NOT NULL AND b.sample_id IS NOT NULL
+                AND (a.content_hash,a.split) IS NOT DISTINCT FROM (b.content_hash,b.split)) AS unchanged
+        FROM (SELECT * FROM dataset_sample_index WHERE project_id=#{projectId} AND version_id=#{from}) a
+        FULL JOIN (SELECT * FROM dataset_sample_index WHERE project_id=#{projectId} AND version_id=#{to}) b USING (sample_id)
+    </select>
+
+    <!-- 查询当前项目数据集的分支与标签。 -->
+    <select id="refs" resultMap="DatasetRefEntityMap">
+        SELECT *
+        FROM dataset_refs
+        WHERE project_id=#{projectId}
+        AND dataset_id=#{datasetId}
+        ORDER BY kind,name
+    </select>
+
+    <!-- 移动经过期望原版本校验的已有分支。 -->
+    <update id="updateRef">
+        UPDATE dataset_refs
+        SET version_id=#{entity.versionId}
+        WHERE project_id=#{projectId}
+        AND dataset_id=#{entity.datasetId}
+        AND kind=#{entity.kind}
+        AND name=#{entity.name}
+    </update>
+
+    <!-- 创建已校验目标版本的新分支或标签。 -->
+    <insert id="insertRef">
+        INSERT INTO dataset_refs(project_id,dataset_id,kind,name,version_id)
+        VALUES (#{projectId},#{entity.datasetId},#{entity.kind},#{entity.name},#{entity.versionId})
+    </insert>
+
+</mapper>

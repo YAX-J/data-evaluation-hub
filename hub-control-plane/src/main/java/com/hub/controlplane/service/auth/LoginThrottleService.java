@@ -1,5 +1,6 @@
 package com.hub.controlplane.service.auth;
 
+import com.hub.controlplane.mapper.auth.LoginAttemptMapper;
 import com.hub.core.enums.ErrorCode;
 import com.hub.core.exception.HubException;
 import java.nio.charset.StandardCharsets;
@@ -9,7 +10,6 @@ import java.util.HexFormat;
 import java.util.Locale;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.annotation.Profile;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -20,7 +20,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class LoginThrottleService {
 
     /** 控制面专有计数表。 */
-    private final JdbcTemplate jdbc;
+    private final LoginAttemptMapper attempts;
 
     /**
      * 每个登录标识每分钟最多二十次，每个直连来源每分钟最多六十次。
@@ -30,7 +30,7 @@ public class LoginThrottleService {
      */
     @Transactional
     public void acquire(String login, String remoteAddress) {
-        jdbc.update("DELETE FROM auth_login_attempts WHERE window_start < now()-interval '1 day'");
+        attempts.clearExpired();
         limit("account:" + hash(login.trim().toLowerCase(Locale.ROOT)), 20);
         limit("source:" + hash(remoteAddress), 60);
     }
@@ -42,17 +42,7 @@ public class LoginThrottleService {
      * @param maximum 每分钟上限。
      */
     private void limit(String key, int maximum) {
-        int attempts =
-                jdbc.queryForObject(
-                        """
-                            INSERT INTO auth_login_attempts(scope_hash,attempts)
-                            VALUES (?,1) ON CONFLICT (scope_hash) DO UPDATE
-                            SET attempts=CASE WHEN auth_login_attempts.window_start < now()-interval '1 minute' THEN 1 ELSE auth_login_attempts.attempts+1 END,
-                            window_start=CASE WHEN auth_login_attempts.window_start < now()-interval '1 minute' THEN now() ELSE auth_login_attempts.window_start END
-                            RETURNING attempts\
-                            """,
-                        Integer.class,
-                        key);
+        int attempts = this.attempts.acquire(key);
 
         if (attempts > maximum) {
             throw new HubException(ErrorCode.RATE_LIMITED, "登录尝试过于频繁，请稍后重试");

@@ -34,7 +34,7 @@ public final class TaskRules {
      */
     public static Permission permission(TaskType type) {
         return switch (type) {
-            case DATASET_IMPORT -> Permission.DATASET_WRITE;
+            case DATASET_IMPORT, LEAKAGE_SCAN -> Permission.DATASET_WRITE;
             case PIPELINE -> Permission.PIPELINE_WRITE;
             case EVALUATION -> Permission.EVAL_WRITE;
             case GATE_EVALUATION -> Permission.GATE_WRITE;

@@ -1,6 +1,7 @@
 package com.hub.controlplane.service.impl.auth;
 
 import com.hub.controlplane.config.GovernanceProperties;
+import com.hub.controlplane.converter.auth.UserAccountConverter;
 import com.hub.controlplane.mapper.auth.UserAccountMapper;
 import com.hub.controlplane.service.auth.AccountService;
 import com.hub.core.bo.auth.UserAccount;
@@ -47,7 +48,8 @@ public class AccountServiceImpl implements AccountService {
     /** {@inheritDoc} */
     @Override
     public UserAccount authenticate(LoginRequest request) {
-        var account = accounts.findByLogin(request.getUsername().trim());
+        var account =
+                UserAccountConverter.account(accounts.findByLogin(request.getUsername().trim()));
         boolean matched =
                 encoder.matches(
                         request.getPassword(),
@@ -72,7 +74,7 @@ public class AccountServiceImpl implements AccountService {
             throw new HubException(ErrorCode.UNAUTHENTICATED, "请先登录");
         }
 
-        return accounts.findById(id)
+        return UserAccountConverter.account(accounts.findById(id))
                 .filter(UserAccount::isEnabled)
                 .orElseThrow(() -> new HubException(ErrorCode.UNAUTHENTICATED, "会话已失效"));
     }
@@ -130,7 +132,8 @@ public class AccountServiceImpl implements AccountService {
         var username = request.getUsername().trim().toLowerCase(Locale.ROOT);
         var email = request.getEmail().trim().toLowerCase(Locale.ROOT);
 
-        if (accounts.findByLogin(username).isPresent() || accounts.findByLogin(email).isPresent()) {
+        if (UserAccountConverter.account(accounts.findByLogin(username)).isPresent()
+                || UserAccountConverter.account(accounts.findByLogin(email)).isPresent()) {
             throw new HubException(ErrorCode.CONFLICT, "登录名或邮箱已存在");
         }
         if (request.getPassword().getBytes(StandardCharsets.UTF_8).length > 72) {
@@ -147,7 +150,7 @@ public class AccountServiceImpl implements AccountService {
                         true,
                         admin,
                         admin || request.isProjectCreator());
-        accounts.insert(account);
+        accounts.insert(UserAccountConverter.entity(account));
 
         return account;
     }

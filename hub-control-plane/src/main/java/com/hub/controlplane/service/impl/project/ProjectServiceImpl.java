@@ -1,5 +1,7 @@
 package com.hub.controlplane.service.impl.project;
 
+import com.hub.controlplane.converter.auth.UserAccountConverter;
+import com.hub.controlplane.converter.project.ProjectConverter;
 import com.hub.controlplane.mapper.auth.UserAccountMapper;
 import com.hub.controlplane.mapper.project.ProjectMapper;
 import com.hub.controlplane.service.auth.AccountService;
@@ -52,7 +54,9 @@ public class ProjectServiceImpl implements ProjectService {
             String query) {
         var id = accounts.current().getId();
         var items =
-                projects.list(id, query, pageSize, (long) (page - 1) * pageSize).stream()
+                ProjectConverter.rows(
+                                projects.list(id, query, pageSize, (long) (page - 1) * pageSize))
+                        .stream()
                         .map(this::view)
                         .toList();
 
@@ -72,7 +76,7 @@ public class ProjectServiceImpl implements ProjectService {
         String id = UUID.randomUUID().toString();
         projects.insert(id, request.getName().trim(), request.getDescription());
         projects.addMember(id, subject.getId(), ProjectRole.PROJECT_ADMIN);
-        projects.audit(id, subject.getId(), "PROJECT_CREATED", id);
+        projects.audit(id, UUID.randomUUID().toString(), subject.getId(), "PROJECT_CREATED", id);
 
         return get(id);
     }
@@ -90,7 +94,12 @@ public class ProjectServiceImpl implements ProjectService {
     public ProjectVO update(String projectId, ProjectWriteRequest request) {
         access.require(projectId, Permission.PROJECT_MANAGE, true);
         projects.update(projectId, request.getName().trim(), request.getDescription());
-        projects.audit(projectId, accounts.current().getId(), "PROJECT_UPDATED", projectId);
+        projects.audit(
+                projectId,
+                UUID.randomUUID().toString(),
+                accounts.current().getId(),
+                "PROJECT_UPDATED",
+                projectId);
 
         return get(projectId);
     }
@@ -105,7 +114,12 @@ public class ProjectServiceImpl implements ProjectService {
             throw new HubException(ErrorCode.CONFLICT, "仍有未结算任务，不能归档项目");
         }
         projects.archive(projectId);
-        projects.audit(projectId, accounts.current().getId(), "PROJECT_ARCHIVED", projectId);
+        projects.audit(
+                projectId,
+                UUID.randomUUID().toString(),
+                accounts.current().getId(),
+                "PROJECT_ARCHIVED",
+                projectId);
     }
 
     /** {@inheritDoc} */
@@ -117,7 +131,8 @@ public class ProjectServiceImpl implements ProjectService {
             int pageSize) {
         access.require(projectId, Permission.PROJECT_READ);
         return new PageVO<>(
-                projects.members(projectId, pageSize, (long) (page - 1) * pageSize),
+                ProjectConverter.members(
+                        projects.members(projectId, pageSize, (long) (page - 1) * pageSize)),
                 projects.memberCount(projectId),
                 page,
                 pageSize);
@@ -129,7 +144,7 @@ public class ProjectServiceImpl implements ProjectService {
     public MemberVO addMember(String projectId, MemberWriteRequest request) {
         access.require(projectId, Permission.PROJECT_MANAGE, true);
         var user =
-                users.findByEmail(request.getEmail())
+                UserAccountConverter.account(users.findByEmail(request.getEmail()))
                         .orElseThrow(
                                 () -> new HubException(ErrorCode.NOT_FOUND, "组织账号不存在，请联系账号管理员创建"));
 
@@ -137,7 +152,12 @@ public class ProjectServiceImpl implements ProjectService {
             throw new HubException(ErrorCode.CONFLICT, "该账号已是项目成员");
         }
         projects.addMember(projectId, user.getId(), request.getRole());
-        projects.audit(projectId, accounts.current().getId(), "MEMBER_ADDED", user.getId());
+        projects.audit(
+                projectId,
+                UUID.randomUUID().toString(),
+                accounts.current().getId(),
+                "MEMBER_ADDED",
+                user.getId());
 
         return new MemberVO(user.getId(), user.getName(), user.getEmail(), request.getRole());
     }
@@ -152,10 +172,15 @@ public class ProjectServiceImpl implements ProjectService {
         access.require(projectId, Permission.PROJECT_MANAGE, true);
         protectAdmin(projectId, subjectId, request.getRole());
         var user =
-                users.findById(subjectId)
+                UserAccountConverter.account(users.findById(subjectId))
                         .orElseThrow(() -> new HubException(ErrorCode.NOT_FOUND, "成员不存在"));
         projects.changeRole(projectId, subjectId, request.getRole());
-        projects.audit(projectId, accounts.current().getId(), "MEMBER_ROLE_CHANGED", subjectId);
+        projects.audit(
+                projectId,
+                UUID.randomUUID().toString(),
+                accounts.current().getId(),
+                "MEMBER_ROLE_CHANGED",
+                subjectId);
 
         return new MemberVO(user.getId(), user.getName(), user.getEmail(), request.getRole());
     }
@@ -167,11 +192,16 @@ public class ProjectServiceImpl implements ProjectService {
         access.require(projectId, Permission.PROJECT_MANAGE, true);
         protectAdmin(projectId, subjectId, null);
 
-        if (projects.hasReservations(projectId, subjectId)) {
+        if (projects.hasSubjectReservations(projectId, subjectId)) {
             throw new HubException(ErrorCode.CONFLICT, "该成员仍有未结算任务，暂不能移除");
         }
         projects.removeMember(projectId, subjectId);
-        projects.audit(projectId, accounts.current().getId(), "MEMBER_REMOVED", subjectId);
+        projects.audit(
+                projectId,
+                UUID.randomUUID().toString(),
+                accounts.current().getId(),
+                "MEMBER_REMOVED",
+                subjectId);
     }
 
     /**
@@ -191,7 +221,7 @@ public class ProjectServiceImpl implements ProjectService {
 
         if (current == ProjectRole.PROJECT_ADMIN
                 && nextRole != ProjectRole.PROJECT_ADMIN
-                && users.findById(subjectId)
+                && UserAccountConverter.account(users.findById(subjectId))
                         .filter(localValue -> localValue.isEnabled())
                         .isPresent()
                 && projects.adminCount(projectId) <= 1) {
@@ -214,7 +244,8 @@ public class ProjectServiceImpl implements ProjectService {
         }
 
         return new PageVO<>(
-                projects.audits(projectId, pageSize, (long) (page - 1) * pageSize),
+                ProjectConverter.audits(
+                        projects.audits(projectId, pageSize, (long) (page - 1) * pageSize)),
                 projects.auditCount(projectId),
                 page,
                 pageSize);

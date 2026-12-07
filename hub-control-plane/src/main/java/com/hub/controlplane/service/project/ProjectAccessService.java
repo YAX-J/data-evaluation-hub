@@ -1,5 +1,6 @@
 package com.hub.controlplane.service.project;
 
+import com.hub.controlplane.converter.project.ProjectConverter;
 import com.hub.controlplane.mapper.project.ProjectMapper;
 import com.hub.controlplane.service.auth.AccountService;
 import com.hub.core.bo.project.ProjectRow;
@@ -50,7 +51,7 @@ public class ProjectAccessService {
             Permission permission,
             boolean lock) {
         var subject = accounts.current();
-        var project = projects.find(projectId, lock);
+        var project = ProjectConverter.row(projects.find(projectId, lock));
         // 先校验成员关系，私有项目越权始终为 403，不泄露其资产或配额。
         var role =
                 projects.role(projectId, subject.getId())

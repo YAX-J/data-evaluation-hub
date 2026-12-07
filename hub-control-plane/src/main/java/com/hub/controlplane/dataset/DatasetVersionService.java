@@ -4,9 +4,14 @@ import com.hub.core.enums.ErrorCode;
 import com.hub.core.exception.HubException;
 import com.hub.core.model.DatasetVersion;
 import com.hub.core.model.LineageEdge;
+import com.hub.core.vo.dataset.LineageEdgeVO;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import org.springframework.stereotype.Service;
 import org.springframework.validation.annotation.Validated;
 
@@ -62,6 +67,45 @@ public class DatasetVersionService {
         if (edge.getParentVersionId().equals(edge.getChildVersionId())) {
             throw new HubException(
                     ErrorCode.INVALID_LINEAGE, "A lineage edge cannot reference itself");
+        }
+    }
+
+    /**
+     * 使用拓扑遍历验证完整血缘图无自环和有向环，避免递归栈深度限制。
+     *
+     * @param edges 当前授权范围内的完整边。
+     */
+    public void validateGraph(List<LineageEdgeVO> edges) {
+        var degrees = new HashMap<String, Integer>();
+        var children = new HashMap<String, List<String>>();
+        for (var edge : edges) {
+            if (edge.getSource().equals(edge.getTarget())) {
+                throw new HubException(ErrorCode.INVALID_LINEAGE, "血缘不能指向自身");
+            }
+            degrees.putIfAbsent(edge.getSource(), 0);
+            degrees.merge(edge.getTarget(), 1, Integer::sum);
+            children.computeIfAbsent(edge.getSource(), key -> new ArrayList<>())
+                    .add(edge.getTarget());
+        }
+        var queue = new ArrayDeque<String>();
+        degrees.forEach(
+                (node, degree) -> {
+                    if (degree == 0) {
+                        queue.add(node);
+                    }
+                });
+        int visited = 0;
+        while (!queue.isEmpty()) {
+            String node = queue.remove();
+            visited++;
+            for (String child : children.getOrDefault(node, List.of())) {
+                if (degrees.merge(child, -1, Integer::sum) == 0) {
+                    queue.add(child);
+                }
+            }
+        }
+        if (visited != degrees.size()) {
+            throw new HubException(ErrorCode.INVALID_LINEAGE, "血缘图存在有向环");
         }
     }
 }

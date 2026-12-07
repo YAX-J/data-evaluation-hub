@@ -11,6 +11,10 @@ import {
   credentialWriteSchema,
   resourceStatusSchema,
   permissionSchema,
+  leakageReportSchema,
+  leakageMatchSchema,
+  sharingWriteSchema,
+  datasetReferenceWriteSchema,
 } from './contracts';
 
 describe('domain contract boundaries', () => {
@@ -124,5 +128,57 @@ describe('domain contract boundaries', () => {
     };
     expect(gateRuleSchema.safeParse(rule).success).toBe(true);
     expect(gateRuleSchema.safeParse({ ...rule, maxRegression: -0.1 }).success).toBe(false);
+  });
+  it('keeps incomplete leakage reports distinct from passed scans and rejects invalid rates', () => {
+    const report = {
+      taskId: 'scan',
+      versionId: 'version',
+      status: 'PENDING',
+      candidateCount: 20,
+      scannedCount: 1,
+      matchedCount: 0,
+      pollutionRate: null,
+      ngramSize: 3,
+      similarityThreshold: 0.8,
+      maxPollutionRate: 0,
+      baselineFingerprint: 'hash',
+      createdAt: new Date().toISOString(),
+      completedAt: null,
+    };
+    expect(leakageReportSchema.parse(report).pollutionRate).toBeNull();
+    expect(leakageReportSchema.safeParse({ ...report, pollutionRate: -0.05 }).success).toBe(false);
+    expect(leakageReportSchema.safeParse({ ...report, pollutionRate: Number.NaN }).success).toBe(
+      false,
+    );
+    expect(
+      leakageMatchSchema.safeParse({
+        id: 'e',
+        trainingVersionId: 'v',
+        trainingSampleId: 't',
+        method: 'NGRAM',
+        similarity: 1.1,
+      }).success,
+    ).toBe(false);
+  });
+  it('requires an explicit approved version scope and real sharing reasons', () => {
+    expect(
+      sharingWriteSchema.safeParse({ versionId: 'v', targetVisibility: 'PRIVATE', reason: 'test' })
+        .success,
+    ).toBe(false);
+    expect(
+      sharingWriteSchema.safeParse({ versionId: 'v', targetVisibility: 'PUBLIC', reason: ' ' })
+        .success,
+    ).toBe(false);
+    expect(
+      datasetReferenceWriteSchema.safeParse({ sourceProjectId: 'p', sourceDatasetId: 'd' }).success,
+    ).toBe(false);
+    expect(
+      datasetReferenceWriteSchema.parse({
+        sourceProjectId: 'p',
+        sourceDatasetId: 'd',
+        sourceVersionId: 'v',
+        writable: true,
+      }),
+    ).not.toHaveProperty('writable');
   });
 });

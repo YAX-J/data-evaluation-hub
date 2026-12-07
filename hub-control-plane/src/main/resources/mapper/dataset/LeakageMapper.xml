@@ -1,0 +1,121 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.hub.controlplane.mapper.dataset.LeakageMapper">
+    <resultMap id="LeakageScanEntityMap" type="com.hub.controlplane.entity.dataset.LeakageScanEntity" autoMapping="false">
+        <id column="task_id" property="taskId"/>
+        <result column="project_id" property="projectId"/>
+        <result column="version_id" property="versionId"/>
+        <result column="candidate_hash" property="candidateHash"/>
+        <result column="baseline_fingerprint" property="baselineFingerprint"/>
+        <result column="ngram_size" property="ngramSize"/>
+        <result column="similarity_threshold" property="similarityThreshold"/>
+        <result column="max_pollution_rate" property="maxPollutionRate"/>
+        <result column="candidate_count" property="candidateCount"/>
+        <result column="scanned_count" property="scannedCount"/>
+        <result column="status" property="status"/>
+        <result column="created_at" property="createdAt"/>
+        <result column="completed_at" property="completedAt"/>
+        <result column="matched_count" property="matchedCount"/>
+    </resultMap>
+
+    <resultMap id="LeakageMatchEntityMap" type="com.hub.controlplane.entity.dataset.LeakageMatchEntity" autoMapping="false">
+        <id column="sample_id" property="id"/>
+        <result column="project_id" property="projectId"/>
+        <result column="task_id" property="taskId"/>
+        <result column="training_version_id" property="trainingVersionId"/>
+        <result column="training_sample_id" property="trainingSampleId"/>
+        <result column="method" property="method"/>
+        <result column="similarity" property="similarity"/>
+    </resultMap>
+
+    <resultMap id="LeakageTrainingProjectionMap" type="com.hub.controlplane.entity.dataset.LeakageTrainingProjection" autoMapping="false">
+        <result column="dataset_id" property="datasetId"/>
+        <result column="version_id" property="versionId"/>
+        <result column="content_hash" property="contentHash"/>
+        <result column="sample_count" property="sampleCount"/>
+    </resultMap>
+
+    <!-- 查询当前项目全部已发布训练版本。 -->
+    <select id="training" resultMap="LeakageTrainingProjectionMap">
+        SELECT dataset_id,version_id,content_hash,sample_count
+        FROM dataset_versions WHERE project_id=#{projectId} AND status='PUBLISHED' AND train_count&gt;0
+        ORDER BY version_id COLLATE "C"
+    </select>
+
+    <!-- 读取指定扫描任务冻结的完整训练基线。 -->
+    <select id="trainingForTask" resultMap="LeakageTrainingProjectionMap">
+        SELECT v.dataset_id,v.version_id,v.content_hash,v.sample_count
+        FROM dataset_leakage_training t JOIN dataset_versions v
+          ON v.project_id=t.project_id AND v.version_id=t.version_id
+        WHERE t.project_id=#{projectId} AND t.task_id=#{taskId} ORDER BY v.version_id COLLATE "C"
+    </select>
+
+    <!-- 幂等写入固定候选输入的扫描报告。 -->
+    <insert id="create">
+        INSERT INTO dataset_leakage_scans(project_id,task_id,version_id,candidate_hash,baseline_fingerprint,
+            ngram_size,similarity_threshold,max_pollution_rate,candidate_count)
+        VALUES (#{projectId},#{entity.taskId},#{entity.versionId},#{entity.candidateHash},#{entity.baselineFingerprint},#{entity.ngramSize},#{entity.similarityThreshold},#{entity.maxPollutionRate},#{entity.candidateCount}) ON CONFLICT (project_id,task_id) DO NOTHING
+    </insert>
+
+    <!-- 按有界批次保存扫描任务的训练版本清单。 -->
+    <insert id="insertTraining">
+        INSERT INTO dataset_leakage_training(project_id,task_id,version_id) VALUES <foreach collection="versions" item="version" separator=",">(#{projectId},#{taskId},#{version})</foreach>
+    </insert>
+
+    <!-- 将草稿绑定到当前扫描任务并重置待审状态。 -->
+    <update id="bindVersion">
+        UPDATE dataset_versions SET leakage_scan_task_id=#{taskId},leakage_status='PENDING'
+        WHERE project_id=#{projectId} AND version_id=#{versionId} AND status='DRAFT'
+    </update>
+
+    <!-- 读取指定项目、版本及扫描任务的实际报告。 -->
+    <select id="report" resultMap="LeakageScanEntityMap">
+        SELECT s.*,(SELECT count(*) FROM dataset_leakage_matches m
+            WHERE m.project_id=s.project_id AND m.task_id=s.task_id) AS matched_count
+        FROM dataset_leakage_scans s WHERE s.project_id=#{projectId} AND s.version_id=#{versionId} AND s.task_id=#{taskId}
+    </select>
+
+    <!-- 读取本项目版本当前绑定的扫描任务标识。 -->
+    <select id="latest" resultType="String">
+        SELECT leakage_scan_task_id FROM dataset_versions
+        WHERE project_id=#{projectId} AND version_id=#{versionId} AND leakage_scan_task_id IS NOT NULL
+    </select>
+
+    <!-- 验证当前扫描任务冻结的候选指纹。 -->
+    <select id="matchesContent" resultType="boolean">
+        SELECT EXISTS(SELECT FROM dataset_leakage_scans
+            WHERE project_id=#{projectId} AND task_id=#{taskId} AND candidate_hash=#{hash})
+    </select>
+
+    <!-- 幂等写入已完整比较的候选最佳匹配。 -->
+    <insert id="match">
+        INSERT INTO dataset_leakage_matches(project_id,task_id,sample_id,training_version_id,
+            training_sample_id,method,similarity) VALUES (#{projectId},#{taskId},#{entity.id},#{entity.trainingVersionId},#{entity.trainingSampleId},#{entity.method},#{entity.similarity})
+        ON CONFLICT (project_id,task_id,sample_id) DO NOTHING
+    </insert>
+
+    <!-- 保存当前待完成扫描报告的真实检查点。 -->
+    <update id="progress">
+        UPDATE dataset_leakage_scans SET scanned_count=#{count}
+        WHERE project_id=#{projectId} AND task_id=#{taskId} AND status='PENDING'
+    </update>
+
+    <!-- 冻结已经扫描完全部候选的报告结论。 -->
+    <update id="complete">
+        UPDATE dataset_leakage_scans SET status=#{status},completed_at=now()
+        WHERE project_id=#{projectId} AND task_id=#{taskId} AND status='PENDING' AND scanned_count=candidate_count
+    </update>
+
+    <!-- 只更新仍绑定当前扫描任务的草稿结论。 -->
+    <update id="completeVersion">
+        UPDATE dataset_versions SET leakage_status=#{status}
+        WHERE project_id=#{projectId} AND leakage_scan_task_id=#{taskId} AND status='DRAFT'
+    </update>
+
+    <!-- 分页读取疑似匹配的元数据并排除训练正文。 -->
+    <select id="matches" resultMap="LeakageMatchEntityMap">
+        SELECT * FROM dataset_leakage_matches WHERE project_id=#{projectId} AND task_id=#{taskId}
+        ORDER BY sample_id COLLATE "C" LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+</mapper>

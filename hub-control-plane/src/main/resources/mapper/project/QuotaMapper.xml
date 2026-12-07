@@ -1,0 +1,107 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.hub.controlplane.mapper.project.QuotaMapper">
+    <resultMap id="QuotaReservationEntityMap" type="com.hub.controlplane.entity.project.QuotaReservationEntity" autoMapping="false">
+        <id column="reservation_id" property="id"/>
+        <result column="project_id" property="projectId"/>
+        <result column="subject_id" property="subjectId"/>
+        <result column="request_key" property="requestKey"/>
+        <result column="storage_bytes" property="storageBytes"/>
+        <result column="tokens" property="tokens"/>
+        <result column="month" property="month"/>
+        <result column="permission" property="permission"/>
+        <result column="settled" property="settled"/>
+        <result column="actual_storage_bytes" property="actualStorageBytes"/>
+        <result column="actual_tokens" property="actualTokens"/>
+    </resultMap>
+
+    <resultMap id="QuotaUsageProjectionMap" type="com.hub.controlplane.entity.project.QuotaUsageProjection" autoMapping="false">
+        <result column="storage_limit_bytes" property="storageLimitBytes"/>
+        <result column="storage_used_bytes" property="storageUsedBytes"/>
+        <result column="reserved_storage" property="reservedStorage"/>
+        <result column="monthly_token_limit" property="monthlyTokenLimit"/>
+        <result column="used_tokens" property="usedTokens"/>
+        <result column="reserved_tokens" property="reservedTokens"/>
+        <result column="month" property="month"/>
+    </resultMap>
+
+    <resultMap id="CompletedTaskQuotaProjectionMap" type="com.hub.controlplane.entity.project.CompletedTaskQuotaProjection" autoMapping="false">
+        <result column="quota_reservation_id" property="reservationId"/>
+        <result column="created_by" property="subjectId"/>
+        <result column="actual_storage_bytes" property="storageBytes"/>
+        <result column="actual_tokens" property="tokens"/>
+    </resultMap>
+
+    <!-- 读取当前项目已终态任务绑定的结算用量。 -->
+    <select id="completedTask" resultMap="CompletedTaskQuotaProjectionMap">
+        SELECT quota_reservation_id,created_by,actual_storage_bytes,actual_tokens
+        FROM async_tasks WHERE project_id=#{projectId} AND task_id=#{taskId}
+            AND status IN ('SUCCEEDED','FAILED','CANCELLED')
+    </select>
+
+    <!-- 聚合本项目当前月真实用量与未结算预占。 -->
+    <select id="usage" resultMap="QuotaUsageProjectionMap">
+        SELECT #{month} AS month,p.storage_limit_bytes,p.storage_used_bytes,p.monthly_token_limit,
+        coalesce((SELECT sum(storage_bytes)
+        FROM quota_reservations
+        WHERE project_id=p.project_id
+        AND NOT settled),0) AS reserved_storage,coalesce((SELECT sum(tokens)
+        FROM quota_reservations
+        WHERE project_id=p.project_id
+        AND NOT settled),0) AS reserved_tokens,coalesce((SELECT tokens_used
+        FROM project_monthly_usage
+        WHERE project_id=p.project_id
+        AND month=#{month}),0) AS used_tokens
+        FROM projects p
+        WHERE project_id=#{projectId}
+    </select>
+
+    <!-- 更新当前项目的预算上限。 -->
+    <update id="limits">
+        UPDATE projects
+        SET storage_limit_bytes=#{storage},monthly_token_limit=#{tokens},updated_at=now()
+        WHERE project_id=#{projectId}
+    </update>
+
+    <!-- 读取本项目真实主体的既有幂等预占。 -->
+    <select id="findByKey" resultMap="QuotaReservationEntityMap">
+        SELECT *
+        FROM quota_reservations
+        WHERE project_id=#{projectId}
+        AND subject_id=#{subjectId}
+        AND request_key=#{key}
+    </select>
+
+    <!-- 查询当前项目中指定标识的实体。 -->
+    <select id="find" resultMap="QuotaReservationEntityMap">
+        SELECT * FROM quota_reservations WHERE project_id=#{projectId} AND reservation_id=#{reservationId}
+    </select>
+
+    <!-- 写入业务已完成校验并生成标识的实体。 -->
+    <insert id="insert">
+        INSERT INTO quota_reservations(reservation_id,project_id,subject_id,
+        request_key,storage_bytes,tokens,month,permission)
+        VALUES (#{entity.id},#{projectId},#{entity.subjectId},#{entity.requestKey},#{entity.storageBytes},#{entity.tokens},#{entity.month},#{entity.permission})
+    </insert>
+
+    <!-- 只更新预占结算行，多表累计由业务事务编排。 -->
+    <update id="settle">
+        UPDATE quota_reservations
+        SET settled=true,actual_storage_bytes=#{storage},actual_tokens=#{tokens}
+        WHERE reservation_id=#{reservationId}
+        AND project_id=#{projectId}
+    </update>
+
+    <!-- 按明确归属执行addStorageUsage数据库操作。 -->
+    <update id="addStorageUsage">
+        UPDATE projects SET storage_used_bytes=storage_used_bytes+#{storage} WHERE project_id=#{projectId}
+    </update>
+
+    <!-- 保留按项目月份 UPSERT 累计，禁止应用层先查后写。 -->
+    <insert id="addMonthlyUsage">
+        INSERT INTO project_monthly_usage(project_id,month,tokens_used)
+        VALUES (#{projectId},#{month},#{tokens}) ON CONFLICT (project_id,month) DO UPDATE
+        SET tokens_used=project_monthly_usage.tokens_used+EXCLUDED.tokens_used
+    </insert>
+
+</mapper>

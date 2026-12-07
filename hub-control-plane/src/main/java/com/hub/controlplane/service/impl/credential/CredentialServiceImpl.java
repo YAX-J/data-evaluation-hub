@@ -1,5 +1,7 @@
 package com.hub.controlplane.service.impl.credential;
 
+import com.hub.controlplane.converter.credential.CredentialConverter;
+import com.hub.controlplane.entity.credential.CredentialEntity;
 import com.hub.controlplane.mapper.credential.CredentialMapper;
 import com.hub.controlplane.mapper.project.ProjectMapper;
 import com.hub.controlplane.service.auth.AccountService;
@@ -63,7 +65,8 @@ public class CredentialServiceImpl implements CredentialService {
             String query) {
         access.require(projectId, Permission.PROJECT_READ);
         return new PageVO<>(
-                mapper.list(projectId, query, pageSize, (long) (page - 1) * pageSize),
+                CredentialConverter.metadata(
+                        mapper.list(projectId, query, pageSize, (long) (page - 1) * pageSize)),
                 mapper.count(projectId, query),
                 page,
                 pageSize);
@@ -78,14 +81,19 @@ public class CredentialServiceImpl implements CredentialService {
         var encrypted = cipher.encrypt(projectId, id, request.getSecret());
         mapper.insert(
                 projectId,
-                id,
-                request.getName().trim(),
-                request.getDescription(),
-                request.getKind(),
-                encrypted);
+                CredentialEntity.builder()
+                        .id(id)
+                        .projectId(projectId)
+                        .name(request.getName().trim())
+                        .description(request.getDescription())
+                        .kind(request.getKind().name())
+                        .keyId(encrypted.getKeyId())
+                        .iv(encrypted.getIv())
+                        .ciphertext(encrypted.getCiphertext())
+                        .build());
         audit(projectId, id, "CREDENTIAL_CREATED");
 
-        return mapper.find(projectId, id).getMetadata();
+        return metadata(projectId, id);
     }
 
     /** {@inheritDoc} */
@@ -100,10 +108,10 @@ public class CredentialServiceImpl implements CredentialService {
         row.getMetadata().setDescription(request.getDescription());
         row.getMetadata().setKind(request.getKind());
         row.setEncrypted(cipher.encrypt(projectId, id, request.getSecret()));
-        mapper.update(projectId, row);
+        save(projectId, row);
         audit(projectId, id, "CREDENTIAL_REPLACED");
 
-        return mapper.find(projectId, id).getMetadata();
+        return metadata(projectId, id);
     }
 
     /** {@inheritDoc} */
@@ -115,10 +123,10 @@ public class CredentialServiceImpl implements CredentialService {
             ResourceStatusRequest request) {
         var row = mutable(projectId, id, request.getExpectedRevision());
         row.getMetadata().setStatus(request.getStatus());
-        mapper.update(projectId, row);
+        save(projectId, row);
         audit(projectId, id, "CREDENTIAL_STATUS_CHANGED");
 
-        return mapper.find(projectId, id).getMetadata();
+        return metadata(projectId, id);
     }
 
     /** {@inheritDoc} */
@@ -130,10 +138,10 @@ public class CredentialServiceImpl implements CredentialService {
             RevisionRequest request) {
         var row = mutable(projectId, id, request.getExpectedRevision());
         row.setEncrypted(cipher.rewrap(projectId, id, row.getEncrypted()));
-        mapper.update(projectId, row);
+        save(projectId, row);
         audit(projectId, id, "CREDENTIAL_REWRAPPED");
 
-        return mapper.find(projectId, id).getMetadata();
+        return metadata(projectId, id);
     }
 
     /** {@inheritDoc} */
@@ -141,7 +149,7 @@ public class CredentialServiceImpl implements CredentialService {
     @Transactional
     public CredentialVO validateReference(String projectId, String id) {
         access.require(projectId, Permission.CREDENTIAL_USE);
-        var row = mapper.find(projectId, id);
+        var row = required(projectId, id);
 
         if (row.getMetadata().getStatus() != ManagedStatus.ACTIVE) {
             throw new HubException(ErrorCode.CONFLICT, "凭证已停用");
@@ -149,6 +157,44 @@ public class CredentialServiceImpl implements CredentialService {
         cipher.authenticate(projectId, id, row.getEncrypted());
 
         return row.getMetadata();
+    }
+
+    /**
+     * 使用安全投影读取响应，查询本身不获取秘密列。
+     *
+     * @param projectId 项目。
+     * @param id 凭证标识。
+     * @return 固定掩码元数据。
+     */
+    private CredentialVO metadata(String projectId, String id) {
+        return mapper.metadata(projectId, id)
+                .map(CredentialConverter::metadata)
+                .orElseThrow(() -> new HubException(ErrorCode.NOT_FOUND, "凭证引用不存在"));
+    }
+
+    /**
+     * 受控内部路径读取并恢复认证密文，不改变公开接口边界。
+     *
+     * @param projectId 项目。
+     * @param id 凭证标识。
+     * @return 持锁密文载体。
+     */
+    private CredentialRow required(String projectId, String id) {
+        return mapper.find(projectId, id)
+                .map(CredentialConverter::row)
+                .orElseThrow(() -> new HubException(ErrorCode.NOT_FOUND, "凭证引用不存在"));
+    }
+
+    /**
+     * 按原修订号保存，并在服务事务内识别并发冲突。
+     *
+     * @param projectId 项目。
+     * @param row 已完成业务校验的内部载体。
+     */
+    private void save(String projectId, CredentialRow row) {
+        if (mapper.update(projectId, CredentialConverter.entity(projectId, row)) != 1) {
+            throw new HubException(ErrorCode.CONFLICT, "凭证已被修改，请刷新后重试");
+        }
     }
 
     /**
@@ -164,7 +210,7 @@ public class CredentialServiceImpl implements CredentialService {
             String id,
             long revision) {
         access.require(projectId, Permission.CREDENTIAL_MANAGE, true);
-        var row = mapper.find(projectId, id);
+        var row = required(projectId, id);
 
         if (revision < 1 || revision != row.getMetadata().getRevision()) {
             throw new HubException(ErrorCode.CONFLICT, "凭证已被修改，请刷新后重试");
@@ -184,6 +230,7 @@ public class CredentialServiceImpl implements CredentialService {
             String projectId,
             String id,
             String action) {
-        projects.audit(projectId, accounts.current().getId(), action, id);
+        projects.audit(
+                projectId, UUID.randomUUID().toString(), accounts.current().getId(), action, id);
     }
 }

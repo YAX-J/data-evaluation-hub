@@ -1,6 +1,9 @@
 package com.hub.controlplane.service.impl.task;
 
 import com.hub.controlplane.config.TaskExecutionProperties;
+import com.hub.controlplane.converter.auth.UserAccountConverter;
+import com.hub.controlplane.converter.project.ProjectConverter;
+import com.hub.controlplane.converter.task.TaskConverter;
 import com.hub.controlplane.mapper.auth.UserAccountMapper;
 import com.hub.controlplane.mapper.project.ProjectMapper;
 import com.hub.controlplane.mapper.task.TaskMapper;
@@ -83,7 +86,7 @@ public class TaskServiceImpl implements TaskService {
         access.require(project, TaskRules.permission(request.getType()), true);
         var subject = accounts.current().getId();
         var hash = submissionHash(request);
-        var prior = tasks.byKey(project, subject, key);
+        var prior = TaskConverter.row(tasks.byKey(project, subject, key));
 
         if (prior.isPresent()) {
             if (!prior.get().getRequestHash().equals(hash)) {
@@ -119,9 +122,10 @@ public class TaskServiceImpl implements TaskService {
                         .quotaReservationId(reservation.getId())
                         .payload(TaskRules.map(TaskRules.json(request.getPayload())))
                         .build();
-        tasks.insert(value);
-        tasks.event(value);
-        projects.audit(project, subject, "TASK_SUBMITTED", id);
+        tasks.insert(value.getProjectId(), TaskConverter.entity(value));
+        tasks.event(
+                value.getProjectId(), UUID.randomUUID().toString(), TaskConverter.entity(value));
+        projects.audit(project, UUID.randomUUID().toString(), subject, "TASK_SUBMITTED", id);
 
         return required(project, id, false).getView();
     }
@@ -143,7 +147,7 @@ public class TaskServiceImpl implements TaskService {
             int size) {
         access.require(project, Permission.PROJECT_READ);
         return new PageVO<>(
-                tasks.list(project, size, ((long) page - 1) * size),
+                TaskConverter.views(tasks.list(project, size, ((long) page - 1) * size)),
                 tasks.count(project),
                 page,
                 size);
@@ -171,8 +175,13 @@ public class TaskServiceImpl implements TaskService {
             view.setCancelRequested(true);
 
             if (view.getStatus() == TaskStatus.RUNNING) {
-                tasks.save(value);
-                projects.audit(project, accounts.current().getId(), "TASK_CANCEL_REQUESTED", id);
+                tasks.save(value.getProjectId(), TaskConverter.entity(value));
+                projects.audit(
+                        project,
+                        UUID.randomUUID().toString(),
+                        accounts.current().getId(),
+                        "TASK_CANCEL_REQUESTED",
+                        id);
 
                 return required(project, id, false).getView();
             }
@@ -195,7 +204,11 @@ public class TaskServiceImpl implements TaskService {
             throw invalid();
         }
         projects.audit(
-                project, accounts.current().getId(), "TASK_" + action.toUpperCase(Locale.ROOT), id);
+                project,
+                UUID.randomUUID().toString(),
+                accounts.current().getId(),
+                "TASK_" + action.toUpperCase(Locale.ROOT),
+                id);
 
         return required(project, id, false).getView();
     }
@@ -208,7 +221,7 @@ public class TaskServiceImpl implements TaskService {
             throw invalid();
         }
 
-        var candidate = tasks.candidate(request.getTypes());
+        var candidate = TaskConverter.row(tasks.candidate(request.getTypes()));
 
         if (candidate.isEmpty()) {
             return null;
@@ -255,7 +268,7 @@ public class TaskServiceImpl implements TaskService {
             String project,
             String id,
             TaskUpdateRequest request) {
-        projects.find(project, true)
+        ProjectConverter.row(projects.find(project, true))
                 .orElseThrow(() -> new HubException(ErrorCode.NOT_FOUND, "项目不存在"));
         var value = required(project, id, true);
         verifyToken(value, request.getLeaseToken());
@@ -287,7 +300,9 @@ public class TaskServiceImpl implements TaskService {
         var status = request.getStatus();
 
         if (status == TaskStatus.SUCCEEDED
-                && (request.getProgress() != 100 || view.getType() == TaskType.DATASET_IMPORT)) {
+                && (request.getProgress() != 100
+                        || (view.getType() == TaskType.DATASET_IMPORT
+                                || view.getType() == TaskType.LEAKAGE_SCAN))) {
             throw conflict("导入产物必须由实际导入事务提交，成功进度必须为一百");
         }
         if (status != TaskStatus.RUNNING
@@ -338,7 +353,7 @@ public class TaskServiceImpl implements TaskService {
             String project,
             String id,
             String token) {
-        projects.find(project, true)
+        ProjectConverter.row(projects.find(project, true))
                 .orElseThrow(() -> new HubException(ErrorCode.NOT_FOUND, "项目不存在"));
         var value = required(project, id, true);
         verifyToken(value, token);
@@ -378,14 +393,32 @@ public class TaskServiceImpl implements TaskService {
         return required(project, id, false).getView();
     }
 
+    /** {@inheritDoc} */
+    @Override
+    @Transactional
+    public TaskRunVO completeLeakage(
+            String project,
+            String id,
+            String token) {
+        var value = requireLease(project, id, token);
+
+        if (value.getView().getType() != TaskType.LEAKAGE_SCAN) {
+            throw conflict("任务不是实际防泄漏扫描");
+        }
+        value.getView().setProgress(100);
+        change(value, TaskStatus.SUCCEEDED);
+
+        return required(project, id, false).getView();
+    }
+
     /**
      * 验证任务创建者仍具备实际权限，不依赖过期会话或客户端身份头。
      *
      * @param value 当前任务。
      */
     private void requireCreator(TaskRow value) {
-        var project = projects.find(value.getProjectId(), false);
-        var account = users.findById(value.getCreatedBy());
+        var project = ProjectConverter.row(projects.find(value.getProjectId(), false));
+        var account = UserAccountConverter.account(users.findById(value.getCreatedBy()));
         var role = projects.role(value.getProjectId(), value.getCreatedBy());
 
         if (project.isEmpty()
@@ -438,7 +471,8 @@ public class TaskServiceImpl implements TaskService {
             long tokens) {
         if (storage < value.getView().getStorageBytes()
                 || tokens < value.getView().getTokens()
-                || !tasks.withinBudget(value.getQuotaReservationId(), storage, tokens)) {
+                || !tasks.withinBudget(
+                        value.getProjectId(), value.getQuotaReservationId(), storage, tokens)) {
             throw new HubException(ErrorCode.QUOTA_EXCEEDED, "任务实际用量不能突破预占上界");
         }
     }
@@ -487,10 +521,13 @@ public class TaskServiceImpl implements TaskService {
             value.setWorkerId(null);
             value.setLeaseUntil(null);
         }
-        tasks.save(value);
+        tasks.save(value.getProjectId(), TaskConverter.entity(value));
 
         if (old != status) {
-            tasks.event(value);
+            tasks.event(
+                    value.getProjectId(),
+                    UUID.randomUUID().toString(),
+                    TaskConverter.entity(value));
         }
         if (TaskRules.terminal(status)) {
             quotas.settleCompletedTask(value.getProjectId(), value.getView().getId());
@@ -509,7 +546,7 @@ public class TaskServiceImpl implements TaskService {
             String project,
             String id,
             boolean lock) {
-        return tasks.find(project, id, lock)
+        return TaskConverter.row(tasks.find(project, id, lock))
                 .orElseThrow(() -> new HubException(ErrorCode.NOT_FOUND, "任务不存在"));
     }
 

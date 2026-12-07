@@ -1,5 +1,7 @@
 package com.hub.controlplane.service.impl.project;
 
+import com.hub.controlplane.converter.project.ProjectConverter;
+import com.hub.controlplane.converter.project.QuotaConverter;
 import com.hub.controlplane.mapper.project.ProjectMapper;
 import com.hub.controlplane.mapper.project.QuotaMapper;
 import com.hub.controlplane.service.auth.AccountService;
@@ -53,7 +55,7 @@ public class QuotaServiceImpl implements QuotaService {
     @Transactional(readOnly = true)
     public QuotaVO get(String projectId) {
         access.require(projectId, Permission.PROJECT_READ);
-        return quotas.usage(projectId, month());
+        return QuotaConverter.usage(quotas.usage(projectId, month()));
     }
 
     /** {@inheritDoc} */
@@ -61,7 +63,7 @@ public class QuotaServiceImpl implements QuotaService {
     @Transactional
     public QuotaVO update(String projectId, QuotaWriteRequest request) {
         access.require(projectId, Permission.PROJECT_MANAGE, true);
-        var usage = quotas.usage(projectId, month());
+        var usage = QuotaConverter.usage(quotas.usage(projectId, month()));
         ensure(
                 usage.getStorageUsedBytes(),
                 usage.getStorageReservedBytes(),
@@ -73,9 +75,14 @@ public class QuotaServiceImpl implements QuotaService {
                 0,
                 request.getMonthlyTokenLimit());
         quotas.limits(projectId, request.getStorageLimitBytes(), request.getMonthlyTokenLimit());
-        projects.audit(projectId, accounts.current().getId(), "QUOTA_UPDATED", projectId);
+        projects.audit(
+                projectId,
+                UUID.randomUUID().toString(),
+                accounts.current().getId(),
+                "QUOTA_UPDATED",
+                projectId);
 
-        return quotas.usage(projectId, month());
+        return QuotaConverter.usage(quotas.usage(projectId, month()));
     }
 
     /** {@inheritDoc} */
@@ -92,7 +99,9 @@ public class QuotaServiceImpl implements QuotaService {
         }
         access.require(projectId, request.getPermission(), true);
         var subject = accounts.current().getId();
-        var prior = quotas.findByKey(projectId, subject, request.getRequestKey());
+        var prior =
+                QuotaConverter.reservation(
+                        quotas.findByKey(projectId, subject, request.getRequestKey()));
 
         if (prior.isPresent()) {
             var value = prior.get();
@@ -106,7 +115,7 @@ public class QuotaServiceImpl implements QuotaService {
             return view(value);
         }
 
-        var usage = quotas.usage(projectId, month());
+        var usage = QuotaConverter.usage(quotas.usage(projectId, month()));
         ensure(
                 usage.getStorageUsedBytes(),
                 usage.getStorageReservedBytes(),
@@ -130,8 +139,9 @@ public class QuotaServiceImpl implements QuotaService {
                         false,
                         null,
                         null);
-        quotas.insert(value);
-        projects.audit(projectId, subject, "QUOTA_RESERVED", value.getId());
+        quotas.insert(value.getProjectId(), QuotaConverter.entity(value));
+        projects.audit(
+                projectId, UUID.randomUUID().toString(), subject, "QUOTA_RESERVED", value.getId());
 
         return view(value);
     }
@@ -145,7 +155,7 @@ public class QuotaServiceImpl implements QuotaService {
             QuotaSettlementRequest request) {
         access.require(projectId, Permission.PROJECT_READ, true);
         var value =
-                quotas.find(projectId, reservationId)
+                QuotaConverter.reservation(quotas.find(projectId, reservationId))
                         .orElseThrow(() -> new HubException(ErrorCode.NOT_FOUND, "预占记录不存在"));
         var subject = accounts.current().getId();
 
@@ -156,13 +166,13 @@ public class QuotaServiceImpl implements QuotaService {
     @Override
     @Transactional
     public QuotaReservationVO settleCompletedTask(String projectId, String taskId) {
-        projects.find(projectId, true)
+        ProjectConverter.row(projects.find(projectId, true))
                 .orElseThrow(() -> new HubException(ErrorCode.NOT_FOUND, "项目不存在"));
         var usage =
-                quotas.completedTask(projectId, taskId)
+                QuotaConverter.completed(quotas.completedTask(projectId, taskId))
                         .orElseThrow(() -> new HubException(ErrorCode.CONFLICT, "只能结算已终止任务"));
         var value =
-                quotas.find(projectId, usage.getReservationId())
+                QuotaConverter.reservation(quotas.find(projectId, usage.getReservationId()))
                         .orElseThrow(() -> new HubException(ErrorCode.CONFLICT, "任务预占绑定不存在"));
 
         return complete(
@@ -197,8 +207,19 @@ public class QuotaServiceImpl implements QuotaService {
                 || request.getTokens() > value.getTokens()) {
             throw new HubException(ErrorCode.QUOTA_EXCEEDED, "实际用量不能突破预占上界");
         }
-        quotas.settle(value, request.getStorageBytes(), request.getTokens(), month());
-        projects.audit(value.getProjectId(), subject, "QUOTA_SETTLED", value.getId());
+        quotas.settle(
+                value.getProjectId(),
+                value.getId(),
+                request.getStorageBytes(),
+                request.getTokens());
+        quotas.addStorageUsage(value.getProjectId(), request.getStorageBytes());
+        quotas.addMonthlyUsage(value.getProjectId(), month(), request.getTokens());
+        projects.audit(
+                value.getProjectId(),
+                UUID.randomUUID().toString(),
+                subject,
+                "QUOTA_SETTLED",
+                value.getId());
         value.setSettled(true);
 
         return view(value);

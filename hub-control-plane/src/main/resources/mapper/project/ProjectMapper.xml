@@ -1,0 +1,158 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.hub.controlplane.mapper.project.ProjectMapper">
+    <resultMap id="ProjectEntityMap" type="com.hub.controlplane.entity.project.ProjectEntity" autoMapping="false">
+        <id column="project_id" property="id"/>
+        <result column="name" property="name"/>
+        <result column="description" property="description"/>
+        <result column="created_at" property="createdAt"/>
+        <result column="archived" property="archived"/>
+        <result column="role" property="role"/>
+    </resultMap>
+
+    <resultMap id="ProjectMemberEntityMap" type="com.hub.controlplane.entity.project.ProjectMemberEntity" autoMapping="false">
+        <id column="subject_id" property="subjectId"/>
+        <result column="project_id" property="projectId"/>
+        <result column="display_name" property="name"/>
+        <result column="email" property="email"/>
+        <result column="role" property="role"/>
+    </resultMap>
+
+    <resultMap id="ProjectAuditEntityMap" type="com.hub.controlplane.entity.project.ProjectAuditEntity" autoMapping="false">
+        <id column="event_id" property="id"/>
+        <result column="project_id" property="projectId"/>
+        <result column="subject_id" property="subjectId"/>
+        <result column="action" property="action"/>
+        <result column="resource_id" property="resourceId"/>
+        <result column="created_at" property="createdAt"/>
+    </resultMap>
+
+    <!-- 查询当前项目中指定标识的实体。 -->
+    <select id="find" resultMap="ProjectEntityMap">
+        SELECT * FROM projects WHERE project_id=#{projectId} <if test="lock">FOR UPDATE</if>
+    </select>
+
+    <!-- 按明确归属执行role数据库操作。 -->
+    <select id="role" resultType="com.hub.core.enums.ProjectRole">
+        SELECT role FROM project_members WHERE project_id=#{projectId} AND subject_id=#{subjectId}
+    </select>
+
+    <!-- 按稳定排序读取当前项目的有界分页。 -->
+    <select id="list" resultMap="ProjectEntityMap">
+        SELECT p.*,m.role
+        FROM projects p
+        JOIN project_members m ON m.project_id=p.project_id
+        WHERE m.subject_id=#{subjectId}
+        AND NOT p.archived
+        AND strpos(lower(p.name),lower(#{query}))&gt;0
+        ORDER BY p.created_at DESC,p.project_id
+        LIMIT #{limit}
+        OFFSET #{offset}
+    </select>
+
+    <!-- 统计当前项目满足同样条件的记录数。 -->
+    <select id="count" resultType="long">
+        SELECT count(*)
+        FROM projects p
+        JOIN project_members m ON m.project_id=p.project_id
+        WHERE m.subject_id=#{subjectId}
+        AND NOT p.archived
+        AND strpos(lower(p.name),lower(#{query}))&gt;0
+    </select>
+
+    <!-- 写入业务已完成校验并生成标识的实体。 -->
+    <insert id="insert">
+        INSERT INTO projects(project_id,name,description) VALUES (#{projectId},#{name},#{description})
+    </insert>
+
+    <!-- 按明确归属执行update数据库操作。 -->
+    <update id="update">
+        UPDATE projects SET name=#{name},description=#{description},updated_at=now() WHERE project_id=#{projectId}
+    </update>
+
+    <!-- 按明确归属执行archive数据库操作。 -->
+    <update id="archive">
+        UPDATE projects SET archived=true,updated_at=now() WHERE project_id=#{projectId}
+    </update>
+
+    <!-- 按明确归属执行hasReservations数据库操作。 -->
+    <select id="hasReservations" resultType="boolean">
+        SELECT count(*) &gt; 0 FROM quota_reservations WHERE project_id=#{projectId} AND NOT settled
+    </select>
+
+    <!-- 按明确归属执行hasSubjectReservations数据库操作。 -->
+    <select id="hasSubjectReservations" resultType="boolean">
+        SELECT count(*) &gt; 0
+        FROM quota_reservations
+        WHERE project_id=#{projectId}
+        AND subject_id=#{subjectId}
+        AND NOT settled
+    </select>
+
+    <!-- 按明确归属执行addMember数据库操作。 -->
+    <insert id="addMember">
+        INSERT INTO project_members(project_id,subject_id,role) VALUES (#{projectId},#{subjectId},#{role})
+    </insert>
+
+    <!-- 按明确归属执行changeRole数据库操作。 -->
+    <update id="changeRole">
+        UPDATE project_members SET role=#{role} WHERE project_id=#{projectId} AND subject_id=#{subjectId}
+    </update>
+
+    <!-- 按明确归属执行removeMember数据库操作。 -->
+    <delete id="removeMember">
+        DELETE FROM project_members WHERE project_id=#{projectId} AND subject_id=#{subjectId}
+    </delete>
+
+    <!-- 按明确归属执行adminCount数据库操作。 -->
+    <select id="adminCount" resultType="long">
+        SELECT count(*)
+        FROM project_members m
+        JOIN user_accounts u ON u.subject_id=m.subject_id
+        WHERE m.project_id=#{projectId}
+        AND m.role='PROJECT_ADMIN'
+        AND u.enabled
+    </select>
+
+    <!-- 按明确归属执行members数据库操作。 -->
+    <select id="members" resultMap="ProjectMemberEntityMap">
+        SELECT u.subject_id,u.display_name,u.email,m.role
+        FROM project_members m
+        JOIN user_accounts u ON u.subject_id=m.subject_id
+        WHERE m.project_id=#{projectId}
+        ORDER BY m.created_at DESC,m.subject_id
+        LIMIT #{limit}
+        OFFSET #{offset}
+    </select>
+
+    <!-- 按明确归属执行memberCount数据库操作。 -->
+    <select id="memberCount" resultType="long">
+        SELECT count(*)
+        FROM project_members m
+        JOIN user_accounts u ON u.subject_id=m.subject_id
+        WHERE m.project_id=#{projectId}
+    </select>
+
+    <!-- 按明确归属执行audit数据库操作。 -->
+    <insert id="audit">
+        INSERT INTO project_audit_events(event_id,project_id,subject_id,action,
+        resource_id)
+        VALUES (#{eventId},#{projectId},#{subjectId},#{action},#{resourceId})
+    </insert>
+
+    <!-- 按明确归属执行audits数据库操作。 -->
+    <select id="audits" resultMap="ProjectAuditEntityMap">
+        SELECT *
+        FROM project_audit_events
+        WHERE project_id=#{projectId}
+        ORDER BY created_at DESC,event_id
+        LIMIT #{limit}
+        OFFSET #{offset}
+    </select>
+
+    <!-- 按明确归属执行auditCount数据库操作。 -->
+    <select id="auditCount" resultType="long">
+        SELECT count(*) FROM project_audit_events WHERE project_id=#{projectId}
+    </select>
+
+</mapper>

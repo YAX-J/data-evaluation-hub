@@ -1,6 +1,7 @@
 package com.hub.controlplane.config;
 
 import com.hub.controlplane.controller.common.ApiExceptionHandler;
+import com.hub.controlplane.converter.auth.UserAccountConverter;
 import com.hub.controlplane.mapper.auth.UserAccountMapper;
 import com.hub.controlplane.service.auth.AccountService;
 import jakarta.servlet.FilterChain;
@@ -196,7 +197,8 @@ public class GovernanceSecurityConfiguration {
             if (session != null && session.getAttribute(SUBJECT) instanceof String id) {
                 try {
                     var account =
-                            accounts.findById(id).filter(firstValue -> firstValue.isEnabled());
+                            UserAccountConverter.account(accounts.findById(id))
+                                    .filter(firstValue -> firstValue.isEnabled());
 
                     if (account.isPresent()) {
                         SecurityContextHolder.getContext()

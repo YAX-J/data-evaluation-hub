@@ -81,6 +81,83 @@ export const api = {
     ),
   overview: (p: string, signal?: AbortSignal) =>
     request(projectPath(p, '/overview'), c.overviewSchema, { signal }),
+  scanLeakage: (p: string, d: string, v: string) =>
+    request(
+      projectPath(p, `/datasets/${segment(d)}/versions/${segment(v)}/leakage-scans`),
+      c.taskRunSchema,
+      { ...json({}), headers: { 'Idempotency-Key': crypto.randomUUID() } },
+    ),
+  leakageReport: (p: string, d: string, v: string, signal?: AbortSignal) =>
+    request(
+      projectPath(p, `/datasets/${segment(d)}/versions/${segment(v)}/leakage-scans`),
+      c.leakageReportSchema.nullable(),
+      { signal },
+    ),
+  leakageMatches: (
+    p: string,
+    d: string,
+    v: string,
+    task: string,
+    page: number,
+    signal?: AbortSignal,
+  ) =>
+    request(
+      projectPath(
+        p,
+        `/datasets/${segment(d)}/versions/${segment(v)}/leakage-scans/${segment(task)}/matches${search({ page, pageSize: 20 })}`,
+      ),
+      c.page(c.leakageMatchSchema),
+      { signal },
+    ),
+  persistentTask: (p: string, task: string, signal?: AbortSignal) =>
+    request(projectPath(p, `/tasks/${segment(task)}`), c.taskRunSchema, { signal }),
+  sharingRequests: (p: string, d: string, signal?: AbortSignal) =>
+    request(
+      projectPath(p, `/datasets/${segment(d)}/sharing-requests`),
+      z.array(c.sharingRequestSchema),
+      { signal },
+    ),
+  requestSharing: (p: string, d: string, values: z.infer<typeof c.sharingWriteSchema>) =>
+    request(projectPath(p, `/datasets/${segment(d)}/sharing-requests`), c.sharingRequestSchema, {
+      ...json(c.sharingWriteSchema.parse(values)),
+      headers: { 'Idempotency-Key': crypto.randomUUID() },
+    }),
+  decideSharing: (
+    p: string,
+    d: string,
+    id: string,
+    values: z.infer<typeof c.sharingDecisionSchema>,
+  ) =>
+    request(
+      projectPath(p, `/datasets/${segment(d)}/sharing-requests/${segment(id)}/decision`),
+      c.sharingRequestSchema,
+      json(c.sharingDecisionSchema.parse(values)),
+    ),
+  revokeSharing: (p: string, d: string) =>
+    request(projectPath(p, `/datasets/${segment(d)}/sharing/revoke`), z.undefined(), json({})),
+  sharedDatasets: (p: string, page: number, query: string, signal?: AbortSignal) =>
+    request(
+      projectPath(p, `/shared-datasets${search({ page, pageSize: 20, query })}`),
+      c.page(c.sharedDatasetSchema),
+      { signal },
+    ),
+  createDatasetReference: (p: string, values: z.infer<typeof c.datasetReferenceWriteSchema>) =>
+    request(projectPath(p, '/dataset-references'), c.datasetReferenceSchema, {
+      ...json(c.datasetReferenceWriteSchema.parse(values)),
+      headers: { 'Idempotency-Key': crypto.randomUUID() },
+    }),
+  readonlyReferences: (p: string, page: number, signal?: AbortSignal) =>
+    request(
+      projectPath(p, `/dataset-references${search({ page, pageSize: 20 })}`),
+      c.page(c.datasetReferenceSchema),
+      { signal },
+    ),
+  referencedSamples: (p: string, id: string, page: number, signal?: AbortSignal) =>
+    request(
+      projectPath(p, `/dataset-references/${segment(id)}/samples${search({ page, pageSize: 10 })}`),
+      c.page(c.sampleSchema),
+      { signal },
+    ),
   datasets: (p: string, page: number, query: string, signal?: AbortSignal) =>
     request(
       projectPath(p, `/datasets${search({ page, pageSize: 20, query })}`),

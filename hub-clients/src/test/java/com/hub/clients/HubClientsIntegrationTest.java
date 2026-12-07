@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import com.hub.clients.controlplane.ControlPlaneClient;
 import com.hub.clients.eval.EvaluationClient;
 import com.hub.clients.pipeline.PipelineClient;
+import com.hub.core.enums.Permission;
 import com.sun.net.httpserver.HttpServer;
 import feign.FeignException;
 import java.io.IOException;
@@ -91,6 +92,31 @@ class HubClientsIntegrationTest {
                         .status());
     }
 
+    /** 套件引用客户端保留服务身份、原会话和权限参数，并恢复冻结版本。 */
+    @Test
+    void evaluationReferencePreservesIdentityAndPartitionContract() {
+        String token = "test-service-token-at-least-32-characters";
+        var version =
+                controlPlane.evaluationReference(
+                        token, "HUB_SESSION=test-session", "p", "d", "v", Permission.EVAL_WRITE);
+        assertEquals(0L, version.getSplits().get("TRAIN"));
+        assertEquals(1L, version.getSplits().get("EVAL"));
+        assertEquals("PUBLISHED", version.getStatus());
+        assertEquals(
+                403,
+                assertThrows(
+                                FeignException.class,
+                                () ->
+                                        controlPlane.evaluationReference(
+                                                token,
+                                                "HUB_SESSION=bad",
+                                                "p",
+                                                "d",
+                                                "v",
+                                                Permission.EVAL_WRITE))
+                        .status());
+    }
+
     /** 验证非成功响应保留异常语义，并且同一次失败不会自动重复请求。 */
     @Test
     void propagatesUpstreamFailureWithoutRetrying() {
@@ -120,6 +146,39 @@ class HubClientsIntegrationTest {
                         CALLS.incrementAndGet();
                         String path = exchange.getRequestURI().getPath();
 
+                        if (path.endsWith("/evaluation-reference")) {
+                            boolean valid =
+                                    "test-service-token-at-least-32-characters"
+                                                    .equals(
+                                                            exchange.getRequestHeaders()
+                                                                    .getFirst(
+                                                                            "X-Hub-Service-Token"))
+                                            && "HUB_SESSION=test-session"
+                                                    .equals(
+                                                            exchange.getRequestHeaders()
+                                                                    .getFirst("Cookie"))
+                                            && "permission=EVAL_WRITE"
+                                                    .equals(exchange.getRequestURI().getRawQuery());
+                            String content =
+                                    valid
+                                            ? """
+                                                {\"id\":\"v\",\"version\":\"v1\",\"contentHash\":null,\"status\":\"PUBLISHED\",
+                                                \"sampleCount\":1,\"splits\":{\"TRAIN\":0,\"EVAL\":1,\"GOLD\":0},\"parentVersionIds\":[],
+                                                \"createdAt\":\"2026-12-06T00:00:00Z\",\"privacyStatus\":\"PASSED\",\"leakageStatus\":\"PASSED\",
+                                                \"importComplete\":true,\"importTaskId\":null}
+                                                \
+                                                """
+                                            : "{}";
+                            byte[] response = content.getBytes(StandardCharsets.UTF_8);
+                            exchange.getResponseHeaders().set("Content-Type", "application/json");
+                            exchange.sendResponseHeaders(valid ? 200 : 403, response.length);
+
+                            try (var output = exchange.getResponseBody()) {
+                                output.write(response);
+                            }
+
+                            return;
+                        }
                         if (path.endsWith("/internal/v1/plugins")
                                 || path.equals(
                                         "/control/internal/v1/projects/p/credentials/ref/reference")) {

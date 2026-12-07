@@ -117,4 +117,17 @@ public interface TaskService {
             String versionId,
             long storage,
             Map<String, Object> checkpoint);
+
+    /**
+     * 仅供真实扫描事务在报告冻结后原子结束任务，不对外暴露成功回报。
+     *
+     * @param project 项目。
+     * @param id 扫描任务。
+     * @param token 当前租约。
+     * @return 实际终态。
+     */
+    TaskRunVO completeLeakage(
+            String project,
+            String id,
+            String token);
 }

@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
+import com.hub.controlplane.converter.project.ProjectConverter;
 import com.hub.controlplane.mapper.project.ProjectMapper;
 import com.hub.controlplane.service.auth.AccountService;
 import com.hub.controlplane.service.project.ProjectAccessService;
@@ -53,7 +54,14 @@ class ProjectAccessServiceTest {
         when(projects.find("p", false))
                 .thenReturn(
                         Optional.of(
-                                new ProjectRow("p", "项目", "", OffsetDateTime.now(), null, false)));
+                                ProjectConverter.entity(
+                                        new ProjectRow(
+                                                "p",
+                                                "项目",
+                                                "",
+                                                OffsetDateTime.now(),
+                                                null,
+                                                false))));
         when(projects.role("p", "u")).thenReturn(Optional.of(role));
         var expected =
                 switch (role) {
@@ -125,7 +133,9 @@ class ProjectAccessServiceTest {
         when(projects.find("p", false))
                 .thenReturn(
                         Optional.of(
-                                new ProjectRow("p", "项目", "", OffsetDateTime.now(), null, true)));
+                                ProjectConverter.entity(
+                                        new ProjectRow(
+                                                "p", "项目", "", OffsetDateTime.now(), null, true))));
         when(projects.role("p", "u")).thenReturn(Optional.of(ProjectRole.PROJECT_ADMIN));
         assertEquals(
                 ErrorCode.NOT_FOUND,

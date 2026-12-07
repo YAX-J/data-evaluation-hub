@@ -33,7 +33,20 @@ public class DatasetFingerprint {
             datasets.fingerprintRows(
                     project,
                     version,
-                    value -> digest.update(value.getBytes(StandardCharsets.UTF_8)));
+                    context -> {
+                        var value = context.getResultObject();
+                        var id = value.getSampleId();
+                        digest.update(
+                                (id.length()
+                                                + ":"
+                                                + id
+                                                + ":"
+                                                + value.getSplit()
+                                                + ":"
+                                                + value.getContentHash()
+                                                + "\n")
+                                        .getBytes(StandardCharsets.UTF_8));
+                    });
 
             return HexFormat.of().formatHex(digest.digest());
         } catch (Exception exception) {

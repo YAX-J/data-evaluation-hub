@@ -7,6 +7,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import com.hub.controlplane.entity.auth.UserAccountEntity;
 import com.hub.controlplane.mapper.auth.UserAccountMapper;
 import com.hub.controlplane.mapper.project.ProjectMapper;
 import com.hub.controlplane.service.auth.AccountService;
@@ -56,7 +57,7 @@ class ProjectServiceTest {
     void cannotDemoteLastAdministrator() {
         when(projects.role("p", "u")).thenReturn(Optional.of(ProjectRole.PROJECT_ADMIN));
         when(users.findById("u"))
-                .thenReturn(Optional.of(UserAccount.builder().id("u").enabled(true).build()));
+                .thenReturn(Optional.of(UserAccountEntity.builder().id("u").enabled(true).build()));
         when(projects.adminCount("p")).thenReturn(1L);
         assertEquals(
                 ErrorCode.CONFLICT,
@@ -70,7 +71,8 @@ class ProjectServiceTest {
                         .getErrorCode());
         verify(access).require("p", Permission.PROJECT_MANAGE, true);
         verify(projects, never()).changeRole(anyString(), anyString(), any());
-        verify(projects, never()).audit(anyString(), anyString(), anyString(), anyString());
+        verify(projects, never())
+                .audit(anyString(), anyString(), anyString(), anyString(), anyString());
     }
 
     /** 最后有效管理员不能被删除。 */
@@ -78,7 +80,7 @@ class ProjectServiceTest {
     void cannotRemoveLastAdministrator() {
         when(projects.role("p", "u")).thenReturn(Optional.of(ProjectRole.PROJECT_ADMIN));
         when(users.findById("u"))
-                .thenReturn(Optional.of(UserAccount.builder().id("u").enabled(true).build()));
+                .thenReturn(Optional.of(UserAccountEntity.builder().id("u").enabled(true).build()));
         when(projects.adminCount("p")).thenReturn(1L);
         assertThrows(HubException.class, () -> service.removeMember("p", "u"));
         verify(projects, never()).removeMember(anyString(), anyString());
@@ -105,7 +107,7 @@ class ProjectServiceTest {
     @Test
     void duplicateMemberReturnsConflict() {
         when(users.findByEmail("u@example.com"))
-                .thenReturn(Optional.of(UserAccount.builder().id("u").build()));
+                .thenReturn(Optional.of(UserAccountEntity.builder().id("u").build()));
         when(projects.role("p", "u")).thenReturn(Optional.of(ProjectRole.VIEWER));
         assertEquals(
                 ErrorCode.CONFLICT,

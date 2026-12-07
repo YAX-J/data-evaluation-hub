@@ -2,11 +2,11 @@
 
 ## 当前状态
 
-当前已有 F1.1 核心契约、F1.2 插件 SPI 和 F1.3 中间件迁移基线。F2.1 增加真实本地账号、JDBC 持久化会话、项目及成员管理、四角色 RBAC、配额账本和只追加审计。D1/D2 已实现持久化任务及数据集真实导入、人工审核、不可变发布、分支标签和 Diff；加工与评测业务执行仍按后续功能实现。SPI 详情见 [plugin-spi.md](./plugin-spi.md)。
+当前已有 F1.1 核心契约、F1.2 插件 SPI 和 F1.3 中间件迁移基线。F2.1 增加真实本地账号、JDBC 持久化会话、项目及成员管理、四角色 RBAC、配额账本和只追加审计。D1/D2 已实现持久化任务及数据集真实导入、人工审核、不可变发布、分支标签和 Diff；D3 已实现自动防泄漏、完整血缘、版本范围共享审批及跨项目只读引用；加工与评测业务执行仍按后续功能实现。SPI 详情见 [plugin-spi.md](./plugin-spi.md)。
 
 前端在已有的 `hub-web` 中实现，遵循 React 19 + TypeScript 方案，围绕“数据 → 版本 → 加工 → SUT → 评测 → 报告/门禁 → 难例回流”提供操作界面。通过独立服务层请求真实控制面，不引入 Java 模块间耦合，不模拟业务服务。
 
-[`openapi.json`](./openapi.json) 由 `hub-web/scripts/export-openapi.ts` 与运行时模型导出。auth、users、项目、成员、quota、audit-events、health、F2.2 plugin-catalog/plugins/credentials 及 D1/D2 tasks/datasets 已有后端实现（datasets/lineage 全图接口仍属 D3）；其余仍为目标契约。任务和版本的发布前提、接口用法及验收见 [D1/D2 说明](./tasks-and-datasets.md)。
+[`openapi.json`](./openapi.json) 由 `hub-web/scripts/export-openapi.ts` 与运行时模型导出。auth、users、项目、成员、quota、audit-events、health、F2.2 plugin-catalog/plugins/credentials、D1/D2 tasks/datasets，以及 D3 自动防泄漏、lineage、sharing-requests、shared-datasets、dataset-references 均已有后端实现；其余仍为目标契约。任务和版本的发布前提、接口用法及验收见 [D1/D2 说明](./tasks-and-datasets.md)。
 
 后端 DTO、VO、BO 统一在 `hub-core` 的 `dto`、`vo`、`bo` 包中定义。接口校验入口、对象转换、权限判断和业务实现留在对应服务；加工和评测服务通过受保护的控制面内部接口验证原始会话及项目权限，不共享控制面数据库。
 
@@ -52,7 +52,9 @@ F2.2 已实现真实插件目录、项目版本登记、离线 Schema 校验和�
 
 ## 数据与流水线
 
-新数据集默认 PRIVATE。导入 multipart `file/version/split`，最大 100 MiB，支持 JSONL/CSV/Parquet；后端检查内容格式、样本 schema、展开边界与路径穿越。导入生成草稿，当前由项目管理员人工复核隐私、防泄漏与分区隔离并记录依据后才能发布，内容哈希固定；自动扫描属于后续 D3/F4.4。
+D3 接口、固定训练基线、共享撤回与验收记录见 [防泄漏、血缘与受控共享](./leakage-lineage-sharing.md)。
+
+新数据集默认 PRIVATE。导入 multipart `file/version/split`，最大 100 MiB，支持 JSONL/CSV/Parquet；后端检查内容格式、样本 schema、展开边界与路径穿越。导入生成草稿，当前由项目管理员人工复核隐私、防泄漏与分区隔离并记录依据后才能发布，内容哈希固定；评测版本还必须完成 D3 自动防泄漏扫描；自动 PII 算子仍属于 F4.4。
 
 发布后不能修改样本或分片。流水线输入绑定已发布版本，执行保存定义快照；后续编辑不影响历史运行。加工和回流均创建新版本，保留父版本、算子版本与任务血缘。
 

@@ -1,6 +1,8 @@
 package com.hub.controlplane.service.dataset;
 
+import com.hub.controlplane.converter.dataset.DatasetConverter;
 import com.hub.controlplane.converter.dataset.DatasetSampleConverter;
+import com.hub.controlplane.converter.task.TaskConverter;
 import com.hub.controlplane.infrastructure.DatasetObjectStore;
 import com.hub.controlplane.mapper.dataset.DatasetMapper;
 import com.hub.controlplane.mapper.task.TaskMapper;
@@ -178,7 +180,9 @@ public class DatasetImportWorker {
 
             var options = converter.options(payload.get("options"));
             var snapshot =
-                    datasets.version(lease.getProjectId(), dataset, version, false).orElseThrow();
+                    DatasetConverter.row(
+                                    datasets.version(lease.getProjectId(), dataset, version, false))
+                            .orElseThrow();
 
             try (var cursor =
                     new ImportCursor(
@@ -204,7 +208,9 @@ public class DatasetImportWorker {
                                             "inputHash",
                                             payload.get("inputHash"),
                                             "shards",
-                                            datasets.shards(lease.getProjectId(), version))),
+                                            DatasetConverter.shards(
+                                                    datasets.shards(
+                                                            lease.getProjectId(), version)))),
                             StandardCharsets.UTF_8);
                     objectVersion = store.put(manifestKey, manifest);
                     transactions.complete(lease, manifestKey, Files.size(manifest));
@@ -247,7 +253,7 @@ public class DatasetImportWorker {
     @Scheduled(fixedDelay = 30000)
     public void cleanSources() {
         try {
-            for (var task : taskRows.pendingSourceCleanup()) {
+            for (var task : TaskConverter.rows(taskRows.pendingSourceCleanup())) {
                 var payload = task.getPayload();
                 var prefix =
                         store.prefix(
@@ -319,7 +325,9 @@ public class DatasetImportWorker {
             String error) {
         try {
             var view =
-                    taskRows.find(lease.getProjectId(), lease.getTask().getId(), false)
+                    TaskConverter.row(
+                                    taskRows.find(
+                                            lease.getProjectId(), lease.getTask().getId(), false))
                             .orElseThrow()
                             .getView();
 

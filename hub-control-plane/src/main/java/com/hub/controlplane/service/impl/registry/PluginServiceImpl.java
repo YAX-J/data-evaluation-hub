@@ -1,5 +1,6 @@
 package com.hub.controlplane.service.impl.registry;
 
+import com.hub.controlplane.converter.registry.PluginConverter;
 import com.hub.controlplane.mapper.project.ProjectMapper;
 import com.hub.controlplane.mapper.registry.PluginMapper;
 import com.hub.controlplane.service.auth.AccountService;
@@ -57,7 +58,7 @@ public class PluginServiceImpl implements PluginService {
     @Transactional(readOnly = true)
     public PluginVO reference(String projectId, String id) {
         access.require(projectId, Permission.PROJECT_READ);
-        var snapshot = mapper.find(projectId, id);
+        var snapshot = required(projectId, id);
         access.require(
                 projectId,
                 snapshot.getKind() == PluginKind.OPERATOR
@@ -89,7 +90,8 @@ public class PluginServiceImpl implements PluginService {
             String query) {
         access.require(projectId, Permission.PROJECT_READ);
         return new PageVO<>(
-                mapper.list(projectId, query, pageSize, (long) (page - 1) * pageSize),
+                PluginConverter.views(
+                        mapper.list(projectId, query, pageSize, (long) (page - 1) * pageSize)),
                 mapper.count(projectId, query),
                 page,
                 pageSize);
@@ -124,10 +126,15 @@ public class PluginServiceImpl implements PluginService {
         }
 
         String id = UUID.randomUUID().toString();
-        mapper.insert(projectId, id, entry);
-        projects.audit(projectId, accounts.current().getId(), "PLUGIN_REGISTERED", id);
+        mapper.insert(projectId, PluginConverter.entity(projectId, id, entry));
+        projects.audit(
+                projectId,
+                UUID.randomUUID().toString(),
+                accounts.current().getId(),
+                "PLUGIN_REGISTERED",
+                id);
 
-        return mapper.find(projectId, id);
+        return required(projectId, id);
     }
 
     /** {@inheritDoc} */
@@ -138,7 +145,7 @@ public class PluginServiceImpl implements PluginService {
             String id,
             ResourceStatusRequest request) {
         access.require(projectId, Permission.PLUGIN_MANAGE, true);
-        var snapshot = mapper.find(projectId, id);
+        var snapshot = required(projectId, id);
 
         if (snapshot.getRevision() != request.getExpectedRevision()) {
             throw new HubException(ErrorCode.CONFLICT, "插件状态已变化，请刷新后重试");
@@ -146,10 +153,17 @@ public class PluginServiceImpl implements PluginService {
         if (request.getStatus() == ManagedStatus.ACTIVE) {
             requireRuntime(snapshot);
         }
-        mapper.status(projectId, id, request.getStatus(), request.getExpectedRevision());
-        projects.audit(projectId, accounts.current().getId(), "PLUGIN_STATUS_CHANGED", id);
+        if (mapper.status(projectId, id, request.getStatus(), request.getExpectedRevision()) != 1) {
+            throw new HubException(ErrorCode.CONFLICT, "插件状态已变化，请刷新后重试");
+        }
+        projects.audit(
+                projectId,
+                UUID.randomUUID().toString(),
+                accounts.current().getId(),
+                "PLUGIN_STATUS_CHANGED",
+                id);
 
-        return mapper.find(projectId, id);
+        return required(projectId, id);
     }
 
     /** {@inheritDoc} */
@@ -160,7 +174,7 @@ public class PluginServiceImpl implements PluginService {
             String id,
             PluginValidateRequest request) {
         access.require(projectId, Permission.PROJECT_READ);
-        var snapshot = mapper.find(projectId, id);
+        var snapshot = required(projectId, id);
 
         if (snapshot.getStatus() != ManagedStatus.ACTIVE) {
             throw new HubException(ErrorCode.CONFLICT, "插件登记已停用");
@@ -168,6 +182,18 @@ public class PluginServiceImpl implements PluginService {
         requireRuntime(snapshot);
 
         return schemas.validate(snapshot.getConfigSchema(), request.getParameters());
+    }
+
+    /**
+     * 在服务边界转换实体并保留原有不存在错误。
+     *
+     * @param projectId 项目。
+     * @param id 插件登记标识。
+     * @return 冻结插件视图。
+     */
+    private PluginVO required(String projectId, String id) {
+        return PluginConverter.view(mapper.find(projectId, id))
+                .orElseThrow(() -> new HubException(ErrorCode.NOT_FOUND, "插件登记不存在"));
     }
 
     /**

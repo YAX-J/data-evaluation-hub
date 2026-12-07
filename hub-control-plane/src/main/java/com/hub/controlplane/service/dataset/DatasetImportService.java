@@ -1,5 +1,6 @@
 package com.hub.controlplane.service.dataset;
 
+import com.hub.controlplane.converter.task.TaskConverter;
 import com.hub.controlplane.infrastructure.DatasetObjectStore;
 import com.hub.controlplane.mapper.task.TaskMapper;
 import com.hub.controlplane.service.project.ProjectAccessService;
@@ -159,7 +160,7 @@ public class DatasetImportService {
                                     0L),
                             options);
             retained =
-                    tasks.find(project, result.getId(), false)
+                    TaskConverter.row(tasks.find(project, result.getId(), false))
                             .orElseThrow()
                             .getPayload()
                             .get("versionId")
@@ -205,7 +206,7 @@ public class DatasetImportService {
         access.require(project, Permission.PROJECT_READ);
         datasets.get(project, dataset);
 
-        return tasks.find(project, id, false)
+        return TaskConverter.row(tasks.find(project, id, false))
                 .filter(
                         task ->
                                 task.getView().getType() == TaskType.DATASET_IMPORT

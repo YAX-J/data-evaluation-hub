@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { Form, Select, Tag } from 'antd';
+import { Button, Form, Modal, Select, Tag } from 'antd';
+import { SharedDatasetMarket } from './DatasetGovernance';
 import { Link } from 'react-router-dom';
 import { Database } from 'lucide-react';
 import { api } from '../services/api';
@@ -36,20 +37,24 @@ export default function Datasets() {
     api.datasets(p, list.page, list.query, signal),
   );
   const [open, setOpen] = useState(false);
+  const [market, setMarket] = useState(false);
   return (
     <>
       <PageHeader
         title="数据资产"
         description="统一管理多模态数据，让每一份样本都有来源、版本与边界。"
         action={
-          <PermissionButton
-            permission="DATASET_WRITE"
-            type="primary"
-            icon={plusIcon}
-            onClick={() => setOpen(true)}
-          >
-            注册数据集
-          </PermissionButton>
+          <div className="inline-actions">
+            <Button onClick={() => setMarket(true)}>共享市场</Button>
+            <PermissionButton
+              permission="DATASET_WRITE"
+              type="primary"
+              icon={plusIcon}
+              onClick={() => setOpen(true)}
+            >
+              注册数据集
+            </PermissionButton>
+          </div>
         }
       />
       <div className="domain-note">
@@ -112,6 +117,16 @@ export default function Datasets() {
           ]}
         />
       </section>
+      <Modal
+        open={market}
+        title="共享市场"
+        onCancel={() => setMarket(false)}
+        width={1100}
+        footer={null}
+        destroyOnHidden
+      >
+        {market && <SharedDatasetMarket key={projectId} />}
+      </Modal>
       <CreateModal<z.infer<typeof createDatasetSchema>, Dataset>
         open={open}
         onClose={() => setOpen(false)}

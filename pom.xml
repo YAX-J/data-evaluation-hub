@@ -29,6 +29,10 @@
     <minio.version>8.5.17</minio.version>
     <!-- Jackson 2 兼容的离线 JSON Schema 校验器。 -->
     <json-schema-validator.version>1.5.9</json-schema-validator.version>
+    <!-- Spring Boot 3 专用持久层依赖，业务模块按需引入，公共契约不继承运行时依赖。 -->
+    <mybatis-plus.version>3.5.16</mybatis-plus.version>
+    <!-- 可为验收指定输出根目录，避免覆盖正在运行的服务 JAR。 -->
+    <isolated-build.directory>${maven.multiModuleProjectDirectory}/target/isolated-build</isolated-build.directory>
     <lombok.version>1.18.36</lombok.version>
   </properties>
   <dependencyManagement>
@@ -66,6 +70,16 @@
         <groupId>org.springdoc</groupId>
         <artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>
         <version>${springdoc.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.baomidou</groupId>
+        <artifactId>mybatis-plus-spring-boot3-starter</artifactId>
+        <version>${mybatis-plus.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.baomidou</groupId>
+        <artifactId>mybatis-plus-jsqlparser</artifactId>
+        <version>${mybatis-plus.version}</version>
       </dependency>
       <dependency>
         <groupId>com.hub</groupId>
@@ -133,7 +147,7 @@
     <profile>
       <id>isolated-build</id>
       <build>
-        <directory>${maven.multiModuleProjectDirectory}/target/isolated-build/${project.artifactId}</directory>
+        <directory>${isolated-build.directory}/${project.artifactId}</directory>
       </build>
     </profile>
     <profile>

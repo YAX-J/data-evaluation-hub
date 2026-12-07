@@ -1,198 +1,73 @@
 package com.hub.controlplane.mapper.credential;
 
-import com.hub.core.bo.credential.CredentialRow;
-import com.hub.core.bo.credential.EncryptedSecret;
-import com.hub.core.enums.CredentialKind;
-import com.hub.core.enums.ErrorCode;
-import com.hub.core.enums.ManagedStatus;
-import com.hub.core.exception.HubException;
-import com.hub.core.vo.credential.CredentialVO;
-import java.sql.ResultSet;
-import java.sql.SQLException;
-import java.time.OffsetDateTime;
+import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+import com.hub.controlplane.entity.credential.CredentialEntity;
 import java.util.List;
-import lombok.RequiredArgsConstructor;
-import org.springframework.context.annotation.Profile;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.stereotype.Repository;
+import java.util.Optional;
+import org.apache.ibatis.annotations.Param;
 
-/** 只访问控制面拥有的凭证表，列表不读取秘密列。 */
-@Repository
-@Profile("middleware")
-@RequiredArgsConstructor
-public class CredentialMapper {
-
-    /** 安全元数据投影。 */
-    private static final String META =
-            "id,name,description,kind,status,revision,created_at,updated_at";
-
-    /** 本服务数据源。 */
-    private final JdbcTemplate jdbc;
+/** CredentialMapper 的纯数据库访问契约；项目业务 SQL 均由 XML 明确限定归属。 */
+public interface CredentialMapper extends BaseMapper<CredentialEntity> {
 
     /**
-     * 查询项目元数据页。
+     * 显式只读元数据投影，严禁读取 IV 和认证密文。
      *
-     * @param project 项目。
-     * @param query 名称子串。
-     * @param limit 页大小。
-     * @param offset 偏移。
-     * @return 固定掩码的元数据。
+     * @param projectId 项目隔离标识。
+     * @param query 按字面量匹配的名称关键词。
+     * @param limit 有界页大小。
+     * @param offset 稳定排序偏移。
+     * @return 数据库查询结果，不执行业务转换或异常判断。
      */
-    public List<CredentialVO> list(
-            String project,
-            String query,
-            int limit,
-            long offset) {
-        return jdbc.query(
-                "SELECT "
-                        + META
-                        + """
-
-                            FROM project_credentials
-                            WHERE project_id=?
-                            AND position(lower(?) in lower(name))>0
-                            ORDER BY created_at DESC,id
-                            LIMIT ?
-                            OFFSET ?\
-                            """,
-                this::metadata,
-                project,
-                query,
-                limit,
-                offset);
-    }
+    List<CredentialEntity> list(
+            @Param("projectId") String projectId,
+            @Param("query") String query,
+            @Param("limit") int limit,
+            @Param("offset") long offset);
 
     /**
-     * 统计项目结果数。
+     * 统计当前项目满足同样条件的记录数。
      *
-     * @param project 项目。
-     * @param query 名称子串。
-     * @return 结果数。
+     * @param projectId 项目隔离标识。
+     * @param query 按字面量匹配的名称关键词。
+     * @return 数据库查询结果，不执行业务转换或异常判断。
      */
-    public long count(String project, String query) {
-        return jdbc.queryForObject(
-                """
-                    SELECT count(*)
-                    FROM project_credentials
-                    WHERE project_id=?
-                    AND position(lower(?) in lower(name))>0\
-                    """,
-                Long.class,
-                project,
-                query);
-    }
+    long count(@Param("projectId") String projectId, @Param("query") String query);
 
     /**
-     * 项目条件限定的锁定读取，跨项目引用一律找不到。
+     * 按项目读取安全元数据，显式排除密文与 IV 列。
      *
-     * @param project 项目。
-     * @param id 引用。
-     * @return 密文内部载体。
+     * @param projectId 项目隔离标识。
+     * @param id 资源标识。
+     * @return 数据库查询结果，不执行业务转换或异常判断。
      */
-    public CredentialRow find(String project, String id) {
-        return jdbc
-                .query(
-                        "SELECT * FROM project_credentials WHERE project_id=? AND id=? FOR UPDATE",
-                        (rs, rowIndex) ->
-                                new CredentialRow(
-                                        metadata(rs, rowIndex),
-                                        new EncryptedSecret(
-                                                rs.getString("key_id"),
-                                                rs.getBytes("iv"),
-                                                rs.getBytes("ciphertext"))),
-                        project,
-                        id)
-                .stream()
-                .findFirst()
-                .orElseThrow(() -> new HubException(ErrorCode.NOT_FOUND, "凭证引用不存在"));
-    }
+    Optional<CredentialEntity> metadata(
+            @Param("projectId") String projectId,
+            @Param("id") String id);
 
     /**
-     * 插入已加密秘密，不接受明文参数。
+     * 受控内部密文读取，保留项目和凭证行锁。
      *
-     * @param project 项目。
-     * @param id 引用。
-     * @param name 凭证名称。
-     * @param description 说明。
-     * @param kind 秘密类型。
-     * @param encrypted 认证密文。
+     * @param projectId 项目隔离标识。
+     * @param id 资源标识。
+     * @return 数据库查询结果，不执行业务转换或异常判断。
      */
-    public void insert(
-            String project,
-            String id,
-            String name,
-            String description,
-            CredentialKind kind,
-            EncryptedSecret encrypted) {
-        jdbc.update(
-                """
-                    INSERT INTO project_credentials(id,project_id,name,description,kind,
-                    status,key_id,iv,ciphertext)
-                    VALUES (?,?,?,?,?,'ACTIVE',?,?,?)\
-                    """,
-                id,
-                project,
-                name,
-                description,
-                kind.name(),
-                encrypted.getKeyId(),
-                encrypted.getIv(),
-                encrypted.getCiphertext());
-    }
+    Optional<CredentialEntity> find(@Param("projectId") String projectId, @Param("id") String id);
 
     /**
-     * 在业务已锁定行后更新元数据和认证密文。
+     * 只接收已加密实体，字节列使用 PostgreSQL JDBC 二进制绑定。
      *
-     * @param project 项目。
-     * @param row 更新内容。
+     * @param projectId 项目隔离标识。
+     * @param entity 本服务数据库实体。
+     * @return 受影响行数。
      */
-    public void update(String project, CredentialRow row) {
-        var metadata = row.getMetadata();
-        var encrypted = row.getEncrypted();
-        int changed =
-                jdbc.update(
-                        """
-                            UPDATE project_credentials
-                            SET name=?,description=?,kind=?,status=?,revision=revision+1,key_id=?,
-                            iv=?,ciphertext=?,updated_at=now()
-                            WHERE project_id=?
-                            AND id=?
-                            AND revision=?\
-                            """,
-                        metadata.getName(),
-                        metadata.getDescription(),
-                        metadata.getKind().name(),
-                        metadata.getStatus().name(),
-                        encrypted.getKeyId(),
-                        encrypted.getIv(),
-                        encrypted.getCiphertext(),
-                        project,
-                        metadata.getId(),
-                        metadata.getRevision());
-
-        if (changed != 1) {
-            throw new HubException(ErrorCode.CONFLICT, "凭证已被修改，请刷新后重试");
-        }
-    }
+    int insert(@Param("projectId") String projectId, @Param("entity") CredentialEntity entity);
 
     /**
-     * 从安全投影恢复视图。
+     * 按项目、主键及原修订号更新，冲突由服务层判断。
      *
-     * @param rs 当前行。
-     * @param index 行号。
-     * @return 固定掩码元数据。
-     * @throws SQLException 读取失败。
+     * @param projectId 项目隔离标识。
+     * @param entity 本服务数据库实体。
+     * @return 受影响行数。
      */
-    private CredentialVO metadata(ResultSet rs, int index) throws SQLException {
-        return new CredentialVO(
-                rs.getString("id"),
-                rs.getString("name"),
-                rs.getString("description"),
-                CredentialKind.valueOf(rs.getString("kind")),
-                ManagedStatus.valueOf(rs.getString("status")),
-                rs.getLong("revision"),
-                "********",
-                rs.getObject("created_at", OffsetDateTime.class),
-                rs.getObject("updated_at", OffsetDateTime.class));
-    }
+    int update(@Param("projectId") String projectId, @Param("entity") CredentialEntity entity);
 }

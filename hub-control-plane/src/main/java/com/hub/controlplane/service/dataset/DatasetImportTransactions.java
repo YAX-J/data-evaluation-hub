@@ -1,5 +1,12 @@
 package com.hub.controlplane.service.dataset;
 
+import com.hub.controlplane.converter.dataset.DatasetConverter;
+import com.hub.controlplane.converter.task.TaskConverter;
+import com.hub.controlplane.dataset.DatasetVersionService;
+import com.hub.controlplane.entity.dataset.DatasetSampleIndexEntity;
+import com.hub.controlplane.entity.dataset.DatasetShardEntity;
+import com.hub.controlplane.entity.dataset.DatasetVersionEntity;
+import com.hub.controlplane.entity.dataset.LineageEntity;
 import com.hub.controlplane.infrastructure.DatasetObjectStore;
 import com.hub.controlplane.mapper.dataset.DatasetMapper;
 import com.hub.controlplane.mapper.project.ProjectMapper;
@@ -13,16 +20,20 @@ import com.hub.core.bo.dataset.DatasetShard;
 import com.hub.core.dto.dataset.DatasetImportRequest;
 import com.hub.core.dto.task.TaskSubmitRequest;
 import com.hub.core.dto.task.TaskUpdateRequest;
+import com.hub.core.enums.DataSplit;
 import com.hub.core.enums.ErrorCode;
 import com.hub.core.enums.Permission;
 import com.hub.core.enums.TaskStatus;
 import com.hub.core.exception.HubException;
+import com.hub.core.model.LineageEdge;
 import com.hub.core.vo.task.TaskLeaseVO;
 import com.hub.core.vo.task.TaskRunVO;
 import java.math.BigDecimal;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Service;
@@ -58,6 +69,9 @@ public class DatasetImportTransactions {
     /** 完整目录摘要。 */
     private final DatasetFingerprint fingerprint;
 
+    /** 血缘元数据校验，数据库继续保护完整图无环。 */
+    private final DatasetVersionService versionRules;
+
     /**
      * 原子创建草稿、任务、父血缘和配额，重复提交返回原始任务。
      *
@@ -76,12 +90,14 @@ public class DatasetImportTransactions {
             TaskSubmitRequest request,
             DatasetImportRequest options) {
         access.require(project, Permission.DATASET_WRITE, true);
-        datasets.find(project, dataset)
+        DatasetConverter.view(datasets.find(project, dataset))
                 .orElseThrow(() -> new HubException(ErrorCode.NOT_FOUND, "数据集不存在"));
 
         if (options.getParentVersionId() != null) {
             var parent =
-                    datasets.version(project, dataset, options.getParentVersionId(), false)
+                    DatasetConverter.row(
+                                    datasets.version(
+                                            project, dataset, options.getParentVersionId(), false))
                             .orElseThrow(
                                     () -> new HubException(ErrorCode.NOT_FOUND, "父版本不属于当前数据集"));
 
@@ -91,18 +107,52 @@ public class DatasetImportTransactions {
         }
 
         var result = tasks.submit(project, key, request);
-        var row = taskRows.find(project, result.getId(), false).orElseThrow();
+        var row = TaskConverter.row(taskRows.find(project, result.getId(), false)).orElseThrow();
         var version = (String) request.getPayload().get("versionId");
 
         if (version.equals(row.getPayload().get("versionId"))) {
-            datasets.draft(
+            if (options.getParentVersionId() != null) {
+                versionRules.validateLineage(
+                        new LineageEdge(
+                                project,
+                                options.getParentVersionId(),
+                                version,
+                                "import@1",
+                                result.getId()));
+            }
+            datasets.insertDraft(
                     project,
-                    dataset,
-                    version,
-                    result.getId(),
-                    options,
-                    options.getContract() == null ? "{}" : TaskRules.json(options.getContract()));
-            projects.audit(project, accounts.current().getId(), "DATASET_IMPORT_QUEUED", version);
+                    DatasetVersionEntity.builder()
+                            .id(version)
+                            .projectId(project)
+                            .datasetId(dataset)
+                            .version(options.getVersion())
+                            .importTaskId(result.getId())
+                            .schemaJson(
+                                    options.getContract() == null
+                                            ? "{}"
+                                            : TaskRules.json(options.getContract()))
+                            .build());
+
+            if (options.getParentVersionId() != null) {
+                datasets.insertLineage(
+                        project,
+                        LineageEntity.builder()
+                                .id(UUID.randomUUID().toString())
+                                .projectId(project)
+                                .parentVersionId(options.getParentVersionId())
+                                .childVersionId(version)
+                                .runId(result.getId())
+                                .operatorVersion("import@1")
+                                .build());
+            }
+            datasets.touch(project, dataset);
+            projects.audit(
+                    project,
+                    UUID.randomUUID().toString(),
+                    accounts.current().getId(),
+                    "DATASET_IMPORT_QUEUED",
+                    version);
         }
 
         return result;
@@ -131,8 +181,10 @@ public class DatasetImportTransactions {
         var project = task.getProjectId();
         var dataset = (String) task.getPayload().get("datasetId");
         var version = (String) task.getPayload().get("versionId");
-        var snapshot = datasets.version(project, dataset, version, true).orElseThrow();
-        var existing = datasets.shards(project, version);
+        var snapshot =
+                DatasetConverter.row(datasets.version(project, dataset, version, true))
+                        .orElseThrow();
+        var existing = DatasetConverter.shards(datasets.shards(project, version));
 
         if (!Objects.equals(snapshot.getImportTaskId(), task.getView().getId())
                 || snapshot.getView().isImportComplete()
@@ -151,13 +203,60 @@ public class DatasetImportTransactions {
             throw new HubException(ErrorCode.CONFLICT, "分片与版本或当前断点不一致");
         }
 
-        var duplicate = datasets.duplicateLine(project, version, samples);
+        var ids =
+                new HashSet<>(
+                        datasets.existingSampleIds(
+                                project,
+                                version,
+                                samples.stream().map(DatasetSampleIndex::getSampleId).toList()));
+        var duplicate =
+                samples.stream()
+                        .filter(sample -> ids.contains(sample.getSampleId()))
+                        .mapToLong(sample -> sample.getOrdinal() + 1)
+                        .findFirst()
+                        .orElse(0);
 
         if (duplicate != 0) {
             throw new HubException(
                     ErrorCode.INVALID_PAYLOAD, "IMPORT_DUPLICATE_SAMPLE:line=" + duplicate);
         }
-        datasets.append(project, version, shard, samples);
+        datasets.insertShard(
+                project,
+                version,
+                DatasetShardEntity.builder()
+                        .projectId(project)
+                        .versionId(version)
+                        .index(shard.getIndex())
+                        .objectKey(shard.getObjectKey())
+                        .objectVersionId(shard.getObjectVersionId())
+                        .sampleCount(shard.getSampleCount())
+                        .storageBytes(shard.getStorageBytes())
+                        .build());
+        // 上方已验证一千条上界；单条 SQL 最多八千个绑定参数，不随数据集规模增长。
+        datasets.append(
+                project,
+                version,
+                samples.stream()
+                        .map(
+                                sample ->
+                                        DatasetSampleIndexEntity.builder()
+                                                .projectId(project)
+                                                .versionId(version)
+                                                .sampleId(sample.getSampleId())
+                                                .ordinal(sample.getOrdinal())
+                                                .split(sample.getSplit().name())
+                                                .contentHash(sample.getContentHash())
+                                                .shardIndex(shard.getIndex())
+                                                .rowIndex(sample.getRowIndex())
+                                                .build())
+                        .toList());
+        datasets.incrementCounts(
+                project,
+                version,
+                samples.size(),
+                samples.stream().filter(sample -> sample.getSplit() == DataSplit.TRAIN).count(),
+                samples.stream().filter(sample -> sample.getSplit() == DataSplit.EVAL).count(),
+                samples.stream().filter(sample -> sample.getSplit() == DataSplit.GOLD).count());
         var rows = snapshot.getView().getSampleCount() + samples.size();
         var bytes = task.getView().getStorageBytes() + shard.getStorageBytes();
         var checkpoint =
@@ -203,7 +302,9 @@ public class DatasetImportTransactions {
                         lease.getProjectId(), lease.getTask().getId(), lease.getLeaseToken());
         var dataset = (String) task.getPayload().get("datasetId");
         var version = (String) task.getPayload().get("versionId");
-        var snapshot = datasets.version(task.getProjectId(), dataset, version, true).orElseThrow();
+        var snapshot =
+                DatasetConverter.row(datasets.version(task.getProjectId(), dataset, version, true))
+                        .orElseThrow();
 
         if (!Objects.equals(snapshot.getImportTaskId(), task.getView().getId())
                 || snapshot.getView().getSampleCount() == 0
@@ -216,7 +317,11 @@ public class DatasetImportTransactions {
         datasets.imported(task.getProjectId(), version, hash, store.uri(manifestKey));
         datasets.touch(task.getProjectId(), dataset);
         projects.audit(
-                task.getProjectId(), task.getCreatedBy(), "DATASET_IMPORT_COMPLETED", version);
+                task.getProjectId(),
+                UUID.randomUUID().toString(),
+                task.getCreatedBy(),
+                "DATASET_IMPORT_COMPLETED",
+                version);
 
         return tasks.completeImport(
                 task.getProjectId(),

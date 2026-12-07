@@ -12,7 +12,7 @@ import org.springframework.scheduling.annotation.EnableScheduling;
 @Configuration(proxyBeanMethods = false)
 @Profile("middleware")
 @EnableScheduling
-@EnableConfigurationProperties(TaskExecutionProperties.class)
+@EnableConfigurationProperties({TaskExecutionProperties.class, LeakageProperties.class})
 public class TaskExecutionConfiguration {
 
     /**

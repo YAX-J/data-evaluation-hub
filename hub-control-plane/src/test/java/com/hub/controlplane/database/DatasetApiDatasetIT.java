@@ -8,18 +8,30 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.hub.clients.eval.EvaluationClient;
 import com.hub.clients.pipeline.PipelineClient;
+import com.hub.controlplane.config.LeakageProperties;
 import com.hub.controlplane.controller.dataset.DatasetController;
+import com.hub.controlplane.controller.dataset.DatasetGovernanceController;
+import com.hub.controlplane.controller.dataset.DatasetSharingController;
+import com.hub.controlplane.controller.dataset.InternalDatasetController;
 import com.hub.controlplane.converter.dataset.DatasetSampleConverter;
+import com.hub.controlplane.dataset.DatasetVersionService;
 import com.hub.controlplane.infrastructure.DatasetObjectStore;
 import com.hub.controlplane.infrastructure.ObjectStorageConfiguration;
 import com.hub.controlplane.mapper.dataset.DatasetMapper;
+import com.hub.controlplane.mapper.dataset.LeakageMapper;
 import com.hub.controlplane.mapper.task.TaskMapper;
 import com.hub.controlplane.service.dataset.DatasetFiles;
 import com.hub.controlplane.service.dataset.DatasetFingerprint;
 import com.hub.controlplane.service.dataset.DatasetImportService;
 import com.hub.controlplane.service.dataset.DatasetImportTransactions;
 import com.hub.controlplane.service.dataset.DatasetImportWorker;
+import com.hub.controlplane.service.dataset.DatasetSampleReader;
+import com.hub.controlplane.service.dataset.LeakageScanTransactions;
+import com.hub.controlplane.service.dataset.LeakageScanWorker;
+import com.hub.controlplane.service.dataset.LeakageSimilarity;
+import com.hub.controlplane.service.impl.dataset.DatasetGovernanceServiceImpl;
 import com.hub.controlplane.service.impl.dataset.DatasetServiceImpl;
+import com.hub.controlplane.service.impl.dataset.LeakageScanServiceImpl;
 import com.hub.controlplane.service.task.TaskService;
 import com.hub.core.dto.dataset.DatasetImportRequest;
 import com.hub.core.dto.task.TaskClaimRequest;
@@ -764,6 +776,671 @@ class DatasetApiDatasetIT {
                                 true,
                                 "reason",
                                 "人工逐条复核本次测试夹具，仅含无敏感信息的问答，且未混入训练分区样本")));
+        var versions = expect(200, send("GET", root + "/versions?pageSize=100", null));
+        for (var item : versions.path("items")) {
+            if (item.path("id").asText().equals(version)
+                    && item.path("splits").path("TRAIN").asLong() == 0) {
+                scan(root, version);
+            }
+        }
+    }
+
+    /** 真实分片中混入 5% 精确及近重复时均检出，人工复核不能覆盖失败。 */
+    @Test
+    void detectsFivePercentCrossSplitLeakageAndBlocksPublish() throws Exception {
+        String project = project();
+        String root = "/api/v1/projects/" + project + "/datasets/" + dataset(project);
+        String text = "训练数据中的黄金问答必须严格隔离，避免污染正式评测的最终结果。";
+        String train = importFixture(root, "train", "TRAIN", fixture("train", text));
+        approve(root, train);
+        expect(200, send("POST", root + "/versions/" + train + "/publish", Map.of()));
+        expect(409, evaluationReference(root, train, "EVAL_WRITE", true, admin));
+        expect(409, evaluationReference(root, train, "GATE_WRITE", true, admin));
+        for (String mode : List.of("exact", "near")) {
+            var source = new StringBuilder();
+            for (int index = 0; index < 20; index++) {
+                source.append(
+                        fixture(
+                                "candidate-" + index,
+                                index == 0
+                                        ? text + (mode.equals("near") ? "！" : "")
+                                        : "astronomy orbit unique planet position " + index));
+            }
+            String version = importFixture(root, mode, "EVAL", source.toString());
+            scan(root, version);
+            var report =
+                    expect(
+                            200,
+                            send("GET", root + "/versions/" + version + "/leakage-scans", null));
+            assertEquals("FAILED", report.path("status").asText());
+            assertEquals(0.05, report.path("pollutionRate").asDouble(), 1e-9);
+            assertEquals(20, report.path("scannedCount").asLong());
+            var matches =
+                    expect(
+                            200,
+                            send(
+                                    "GET",
+                                    root
+                                            + "/versions/"
+                                            + version
+                                            + "/leakage-scans/"
+                                            + report.path("taskId").asText()
+                                            + "/matches?pageSize=1",
+                                    null));
+            assertEquals(1, matches.path("total").asLong());
+            assertEquals(
+                    mode.equals("exact") ? "EXACT" : "NGRAM",
+                    matches.path("items").get(0).path("method").asText());
+            var reviewed =
+                    expect(
+                            200,
+                            send(
+                                    "POST",
+                                    root + "/versions/" + version + "/review",
+                                    Map.of(
+                                            "privacyPassed",
+                                            true,
+                                            "leakagePassed",
+                                            true,
+                                            "reason",
+                                            "人工不能覆盖自动失败")));
+            assertEquals("FAILED", reviewed.path("leakageStatus").asText());
+            expect(409, send("POST", root + "/versions/" + version + "/publish", Map.of()));
+        }
+    }
+
+    /** 共享只开放审批的发布版本，源私有草稿、写接口和撤回后的样本均拒绝。 */
+    @Test
+    void sharesOnlyApprovedSnapshotAndRevokesExistingReadonlyReference() throws Exception {
+        String source = project();
+        String sourceDataset = dataset(source);
+        String root = "/api/v1/projects/" + source + "/datasets/" + sourceDataset;
+        String version =
+                importFixture(root, "share", "EVAL", fixture("public", "经人工确认没有敏感信息的公开问答"));
+        expect(
+                409,
+                send(
+                        "POST",
+                        root + "/sharing-requests",
+                        Map.of(
+                                "versionId",
+                                version,
+                                "targetVisibility",
+                                "PUBLIC",
+                                "reason",
+                                "未完成隐私审核必须拒绝")));
+        approve(root, version);
+        expect(200, send("POST", root + "/versions/" + version + "/publish", Map.of()));
+        expect(200, evaluationReference(root, version, "EVAL_WRITE", true, admin));
+        expect(200, evaluationReference(root, version, "GATE_WRITE", true, admin));
+        expect(403, evaluationReference(root, version, "EVAL_WRITE", false, admin));
+        expect(
+                401,
+                evaluationReference(root, version, "EVAL_WRITE", true, HttpClient.newHttpClient()));
+        String target = project();
+        String targetRoot = "/api/v1/projects/" + target;
+        var body =
+                Map.of(
+                        "sourceProjectId",
+                        source,
+                        "sourceDatasetId",
+                        sourceDataset,
+                        "sourceVersionId",
+                        version);
+        expect(403, send("POST", targetRoot + "/dataset-references", body));
+        var request =
+                expect(
+                        200,
+                        send(
+                                "POST",
+                                root + "/sharing-requests",
+                                Map.of(
+                                        "versionId",
+                                        version,
+                                        "targetVisibility",
+                                        "SHARED",
+                                        "reason",
+                                        "隐私审核通过，申请只读共享")));
+        expect(
+                200,
+                send(
+                        "POST",
+                        root + "/sharing-requests/" + request.path("id").asText() + "/decision",
+                        Map.of("approved", true, "reason", "审核脱敏与版本范围后批准")));
+        var catalog = expect(200, send("GET", targetRoot + "/shared-datasets", null));
+        assertEquals(version, catalog.path("items").get(0).path("versionId").asText());
+        String draft = importFixture(root, "private-draft", "EVAL", fixture("private", "未审批的私有草稿"));
+        var original = admin;
+        var consumer = targetOnlyDeveloper(target);
+
+        try {
+            admin = consumer;
+            expect(403, send("GET", root + "/versions/" + version + "/samples", null));
+            expect(403, send("GET", root + "/lineage", null));
+            expect(403, send("GET", root + "/versions/" + version + "/leakage-scans", null));
+            expect(403, send("POST", root + "/versions/" + version + "/publish", Map.of()));
+            expect(
+                    403,
+                    send(
+                            "POST",
+                            root + "/versions/" + version + "/review",
+                            Map.of(
+                                    "privacyPassed",
+                                    true,
+                                    "leakagePassed",
+                                    true,
+                                    "reason",
+                                    "不能修改源版本")));
+            String reference =
+                    expect(200, send("POST", targetRoot + "/dataset-references", body))
+                            .path("id")
+                            .asText();
+            var samples =
+                    expect(
+                            200,
+                            send(
+                                    "GET",
+                                    targetRoot + "/dataset-references/" + reference + "/samples",
+                                    null));
+            assertEquals("public", samples.path("items").get(0).path("id").asText());
+            assertFalse(samples.toString().contains("objectKey"));
+            expect(
+                    404,
+                    send(
+                            "GET",
+                            targetRoot
+                                    + "/datasets/"
+                                    + sourceDataset
+                                    + "/versions/"
+                                    + version
+                                    + "/samples",
+                            null));
+            expect(
+                    404,
+                    send(
+                            "POST",
+                            targetRoot
+                                    + "/datasets/"
+                                    + sourceDataset
+                                    + "/versions/"
+                                    + version
+                                    + "/publish",
+                            Map.of()));
+            expect(
+                    403,
+                    send(
+                            "POST",
+                            targetRoot + "/dataset-references",
+                            Map.of(
+                                    "sourceProjectId",
+                                    source,
+                                    "sourceDatasetId",
+                                    sourceDataset,
+                                    "sourceVersionId",
+                                    draft)));
+            admin = original;
+            expect(204, send("POST", root + "/sharing/revoke", Map.of()));
+            admin = consumer;
+            expect(
+                    403,
+                    send(
+                            "GET",
+                            targetRoot + "/dataset-references/" + reference + "/samples",
+                            null));
+            assertEquals(
+                    0,
+                    expect(200, send("GET", targetRoot + "/shared-datasets", null))
+                            .path("total")
+                            .asLong());
+        } finally {
+            admin = original;
+        }
+    }
+
+    /** 新训练版本使旧扫描失效，旧租约无法提交，重领可完成实际扫描。 */
+    @Test
+    void invalidatesBaselineAndFencesExpiredScanner() throws Exception {
+        String project = project();
+        String root = "/api/v1/projects/" + project + "/datasets/" + dataset(project);
+        String eval =
+                importFixture(
+                        root,
+                        "candidate",
+                        "EVAL",
+                        fixture("candidate", "清洁的评测问题") + fixture("candidate-2", "第二条不相交的评测内容"));
+        expect(
+                200,
+                send(
+                        "POST",
+                        root + "/versions/" + eval + "/review",
+                        Map.of(
+                                "privacyPassed",
+                                true,
+                                "leakagePassed",
+                                true,
+                                "reason",
+                                "固定测试夹具隐私复核")));
+        String stableKey = UUID.randomUUID().toString();
+        var originalScan = expect(200, submitScan(root, eval, stableKey));
+        scanWorker()
+                .execute(
+                        context.getBean(TaskService.class)
+                                .claim(
+                                        new TaskClaimRequest(
+                                                "initial-baseline-scan",
+                                                List.of(TaskType.LEAKAGE_SCAN))));
+        String train =
+                importFixture(root, "baseline", "TRAIN", fixture("baseline", "另一个完全不同的训练领域文本"));
+        approve(root, train);
+        expect(200, send("POST", root + "/versions/" + train + "/publish", Map.of()));
+        assertEquals(
+                originalScan.path("id"), expect(200, submitScan(root, eval, stableKey)).path("id"));
+        expect(409, submitScan(root, train, stableKey));
+        expect(409, send("POST", root + "/versions/" + eval + "/publish", Map.of()));
+        var queued =
+                expect(200, send("POST", root + "/versions/" + eval + "/leakage-scans", Map.of()));
+        var tasks = context.getBean(TaskService.class);
+        var stale = tasks.claim(new TaskClaimRequest("stale-scan", List.of(TaskType.LEAKAGE_SCAN)));
+        context.getBean(LeakageScanTransactions.class).checkpoint(stale, 1, null);
+
+        try (var connection = connection();
+                var statement =
+                        connection.prepareStatement(
+                                "UPDATE async_tasks SET lease_until=now()-interval '1 second' WHERE task_id=?")) {
+            statement.setString(1, queued.path("id").asText());
+            statement.executeUpdate();
+        }
+        var current =
+                tasks.claim(new TaskClaimRequest("current-scan", List.of(TaskType.LEAKAGE_SCAN)));
+        scanWorker().execute(stale);
+        assertEquals(
+                1,
+                expect(200, send("GET", root + "/versions/" + eval + "/leakage-scans", null))
+                        .path("scannedCount")
+                        .asLong());
+        scanWorker().execute(current);
+        expect(200, send("POST", root + "/versions/" + eval + "/publish", Map.of()));
+        assertEquals(
+                originalScan.path("id"), expect(200, submitScan(root, eval, stableKey)).path("id"));
+    }
+
+    /** 完整血缘包含上游和下游，跨项目资源 ID 不会混入图谱。 */
+    @Test
+    void returnsCompleteDirectedLineageAndRejectsCyclesInDatabase() throws Exception {
+        String project = project();
+        String root = "/api/v1/projects/" + project + "/datasets/" + dataset(project);
+        String parent = importFixture(root, "root", "EVAL", fixture("root", "无污染的父版本"));
+        approve(root, parent);
+        expect(200, send("POST", root + "/versions/" + parent + "/publish", Map.of()));
+        var upload =
+                expect(
+                        200,
+                        upload(
+                                root,
+                                UUID.randomUUID().toString(),
+                                "child.jsonl",
+                                fixture("child", "无污染的子版本").getBytes(StandardCharsets.UTF_8),
+                                Map.of(
+                                        "version",
+                                        "child",
+                                        "split",
+                                        "EVAL",
+                                        "parentVersionId",
+                                        parent)));
+        executeNext();
+        String child =
+                expect(200, send("GET", root + "/imports/" + upload.path("id").asText(), null))
+                        .path("outputVersionId")
+                        .asText();
+        var graph =
+                expect(
+                        200,
+                        send(
+                                "GET",
+                                root + "/lineage?versionId=" + child + "&direction=UPSTREAM",
+                                null));
+        assertEquals(2, graph.path("nodes").size());
+        assertEquals(1, graph.path("edges").size());
+        assertEquals(parent, graph.path("edges").get(0).path("source").asText());
+        assertEquals(
+                1,
+                expect(
+                                200,
+                                send(
+                                        "GET",
+                                        root
+                                                + "/lineage?versionId="
+                                                + child
+                                                + "&direction=DOWNSTREAM",
+                                        null))
+                        .path("nodes")
+                        .size());
+        expect(422, send("GET", root + "/lineage?direction=INVALID", null));
+        String last = child;
+
+        try (var connection = connection()) {
+            for (int index = 0; index < 25; index++) {
+                String next = UUID.randomUUID().toString();
+
+                try (var statement =
+                        connection.prepareStatement(
+                                """
+                                    INSERT INTO dataset_versions(version_id,project_id,dataset_id,version)
+                                    SELECT ?,project_id,dataset_id,? FROM dataset_versions WHERE version_id=?
+                                    \
+                                    """)) {
+                    statement.setString(1, next);
+                    statement.setString(2, "lineage-" + index);
+                    statement.setString(3, child);
+                    assertEquals(1, statement.executeUpdate());
+                }
+
+                try (var statement =
+                        connection.prepareStatement(
+                                """
+                                    INSERT INTO lineage_edges(edge_id,project_id,parent_version_id,child_version_id,operator_version,run_id)
+                                    VALUES (?,?,?,?, 'fixture@1','fixture')
+                                    \
+                                    """)) {
+                    statement.setString(1, UUID.randomUUID().toString());
+                    statement.setString(2, project);
+                    statement.setString(3, last);
+                    statement.setString(4, next);
+                    statement.executeUpdate();
+                }
+                last = next;
+            }
+
+            try (var statement =
+                    connection.prepareStatement(
+                            """
+                                INSERT INTO lineage_edges(edge_id,project_id,parent_version_id,child_version_id,operator_version,run_id)
+                                VALUES (?,?,?,?, 'cycle@1','cycle')
+                                \
+                                """)) {
+                statement.setString(1, UUID.randomUUID().toString());
+                statement.setString(2, project);
+                statement.setString(3, last);
+                statement.setString(4, child);
+                assertEquals(
+                        "23514",
+                        assertThrows(SQLException.class, statement::executeUpdate).getSQLState());
+            }
+        }
+        var full =
+                expect(
+                        200,
+                        send(
+                                "GET",
+                                root + "/lineage?versionId=" + last + "&direction=UPSTREAM",
+                                null));
+        assertEquals(27, full.path("nodes").size());
+        assertEquals(26, full.path("edges").size());
+
+        try (var connection = connection();
+                var statement =
+                        connection.prepareStatement(
+                                """
+                                    INSERT INTO lineage_edges(edge_id,project_id,parent_version_id,child_version_id,operator_version,run_id)
+                                    VALUES (?,?,?,?, 'test@1','test')
+                                    \
+                                    """)) {
+            statement.setString(1, UUID.randomUUID().toString());
+            statement.setString(2, project);
+            statement.setString(3, child);
+            statement.setString(4, child);
+            assertEquals(
+                    "23514",
+                    assertThrows(SQLException.class, statement::executeUpdate).getSQLState());
+        }
+    }
+
+    /** 计算预算超限与主动取消都不生成通过报告，也不能绕过发布。 */
+    @Test
+    void failsClosedOnComparisonBudgetAndCancellation() throws Exception {
+        String project = project();
+        String root = "/api/v1/projects/" + project + "/datasets/" + dataset(project);
+        String train =
+                importFixture(
+                        root, "train", "TRAIN", fixture("t1", "训练内容一") + fixture("t2", "训练内容二"));
+        approve(root, train);
+        expect(200, send("POST", root + "/versions/" + train + "/publish", Map.of()));
+        String eval = importFixture(root, "eval", "EVAL", fixture("e1", "独立的评测内容"));
+        assertTrue(
+                expect(200, send("GET", root + "/versions/" + eval + "/leakage-scans", null))
+                        .isNull());
+        var queued =
+                expect(200, send("POST", root + "/versions/" + eval + "/leakage-scans", Map.of()));
+        var lease =
+                context.getBean(TaskService.class)
+                        .claim(new TaskClaimRequest("budget-test", List.of(TaskType.LEAKAGE_SCAN)));
+        var policy = context.getBean(LeakageProperties.class);
+        long previous = policy.getMaxComparisons();
+
+        try {
+            policy.setMaxComparisons(1);
+            scanWorker().execute(lease);
+        } finally {
+            policy.setMaxComparisons(previous);
+        }
+        var task =
+                expect(
+                        200,
+                        send(
+                                "GET",
+                                "/api/v1/projects/"
+                                        + project
+                                        + "/tasks/"
+                                        + queued.path("id").asText(),
+                                null));
+        assertEquals("FAILED", task.path("status").asText());
+        assertEquals("LEAKAGE_COMPARISON_LIMIT", task.path("error").asText());
+        expect(409, send("POST", root + "/versions/" + eval + "/publish", Map.of()));
+        queued = expect(200, send("POST", root + "/versions/" + eval + "/leakage-scans", Map.of()));
+        String taskPath = "/api/v1/projects/" + project + "/tasks/" + queued.path("id").asText();
+        expect(200, send("POST", taskPath + "/cancel", Map.of()));
+        assertEquals("CANCELLED", expect(200, send("GET", taskPath, null)).path("status").asText());
+        assertTrue(
+                expect(200, send("GET", root + "/versions/" + eval + "/leakage-scans", null))
+                        .path("pollutionRate")
+                        .isNull());
+    }
+
+    /**
+     * 通过真实受保护内部协议校验套件分区与双重身份。
+     *
+     * @param root 数据集路径。
+     * @param version 固定版本。
+     * @param permission 评测或门禁权限。
+     * @param service 是否附带正确服务身份。
+     * @param client 原始用户会话或无会话客户端。
+     * @return 实际 HTTP 响应。
+     * @throws Exception 网络失败。
+     */
+    private HttpResponse<String> evaluationReference(
+            String root,
+            String version,
+            String permission,
+            boolean service,
+            HttpClient client)
+            throws Exception {
+        var builder =
+                HttpRequest.newBuilder(
+                        uri(
+                                root.replace("/api/v1/", "/internal/v1/")
+                                        + "/versions/"
+                                        + version
+                                        + "/evaluation-reference?permission="
+                                        + permission));
+
+        if (service) {
+            builder.header("X-Hub-Service-Token", "dataset-test-service-token-for-isolation-2026");
+        }
+
+        return client.send(builder.GET().build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    /**
+     * 创建仅属于目标项目的真实开发者会话，用于验证共享不转授源权限。
+     *
+     * @param project 目标项目。
+     * @return 仅有目标权限的会话。
+     * @throws Exception 实际账号或登录失败。
+     */
+    private HttpClient targetOnlyDeveloper(String project) throws Exception {
+        String username = "shared-reader-" + UUID.randomUUID();
+        String email = username + "@example.test";
+        String password = "Test-only-shared-reader-2026";
+        expect(
+                200,
+                send(
+                        "POST",
+                        "/api/v1/users",
+                        Map.of(
+                                "username",
+                                username,
+                                "name",
+                                "目标项目开发者",
+                                "email",
+                                email,
+                                "password",
+                                password,
+                                "projectCreator",
+                                false)));
+        expect(
+                200,
+                send(
+                        "POST",
+                        "/api/v1/projects/" + project + "/members",
+                        Map.of("email", email, "role", "DEVELOPER")));
+        var original = admin;
+
+        try {
+            admin =
+                    HttpClient.newBuilder()
+                            .cookieHandler(new CookieManager(null, CookiePolicy.ACCEPT_ALL))
+                            .build();
+            expect(401, send("GET", "/api/v1/auth/me", null));
+            expect(
+                    200,
+                    send(
+                            "POST",
+                            "/api/v1/auth/login",
+                            Map.of("username", username, "password", password)));
+
+            return admin;
+        } finally {
+            admin = original;
+        }
+    }
+
+    /**
+     * 生成不含 PII 的 JSONL 夹具。
+     *
+     * @param id 样本标识。
+     * @param prompt 样本内容。
+     * @return JSONL 行。
+     * @throws Exception 编码失败。
+     */
+    private String fixture(String id, String prompt) throws Exception {
+        return JSON.writeValueAsString(Map.of("id", id, "payload", Map.of("prompt", prompt)))
+                + "\n";
+    }
+
+    /**
+     * 导入真实测试分片并返回完成草稿。
+     *
+     * @param root 数据集路径。
+     * @param version 版本名称。
+     * @param split 分区。
+     * @param content JSONL 夹具。
+     * @return 真实版本标识。
+     * @throws Exception 导入失败。
+     */
+    private String importFixture(
+            String root,
+            String version,
+            String split,
+            String content)
+            throws Exception {
+        var task =
+                expect(
+                        200,
+                        upload(
+                                root,
+                                UUID.randomUUID().toString(),
+                                "fixture.jsonl",
+                                content.getBytes(StandardCharsets.UTF_8),
+                                Map.of("version", version, "split", split)));
+        executeNext();
+
+        return expect(200, send("GET", root + "/imports/" + task.path("id").asText(), null))
+                .path("outputVersionId")
+                .asText();
+    }
+
+    /**
+     * 使用稳定幂等键提交真实扫描，验证基线变化和发布后的重放语义。
+     *
+     * @param root 数据集路径。
+     * @param version 候选版本。
+     * @param key 固定提交键。
+     * @return 真实 HTTP 响应。
+     * @throws Exception 网络失败。
+     */
+    private HttpResponse<String> submitScan(
+            String root,
+            String version,
+            String key)
+            throws Exception {
+        return admin.send(
+                HttpRequest.newBuilder(uri(root + "/versions/" + version + "/leakage-scans"))
+                        .header("X-XSRF-TOKEN", csrf())
+                        .header("Idempotency-Key", key)
+                        .POST(HttpRequest.BodyPublishers.noBody())
+                        .build(),
+                HttpResponse.BodyHandlers.ofString());
+    }
+
+    /**
+     * 真实领取并执行版本扫描，运行路径不使用模拟存储或数据库。
+     *
+     * @param root 数据集路径。
+     * @param version 候选版本。
+     * @throws Exception HTTP 或真实执行失败。
+     */
+    private void scan(String root, String version) throws Exception {
+        expect(200, send("POST", root + "/versions/" + version + "/leakage-scans", Map.of()));
+        var lease =
+                context.getBean(TaskService.class)
+                        .claim(
+                                new TaskClaimRequest(
+                                        "d3-test-scan", List.of(TaskType.LEAKAGE_SCAN)));
+        assertTrue(lease != null);
+        scanWorker().execute(lease);
+        var report =
+                expect(200, send("GET", root + "/versions/" + version + "/leakage-scans", null));
+        assertTrue(
+                List.of("PASSED", "FAILED").contains(report.path("status").asText()),
+                report.toString());
+    }
+
+    /**
+     * 使用全部真实依赖构造受控扫描驱动器。
+     *
+     * @return 手动驱动的真实扫描 Worker。
+     */
+    private LeakageScanWorker scanWorker() {
+        return new LeakageScanWorker(
+                context.getBean(TaskService.class),
+                context.getBean(TaskMapper.class),
+                context.getBean(LeakageMapper.class),
+                context.getBean(DatasetSampleReader.class),
+                context.getBean(LeakageSimilarity.class),
+                context.getBean(LeakageScanTransactions.class),
+                context.getBean(LeakageProperties.class),
+                List.of(),
+                context.getBean(ExecutorService.class));
     }
 
     /**
@@ -937,11 +1614,19 @@ class DatasetApiDatasetIT {
     @Import({
         GovernanceHttpIT.TestApplication.class,
         DatasetController.class,
+        DatasetGovernanceController.class,
+        DatasetSharingController.class,
+        InternalDatasetController.class,
+        DatasetVersionService.class,
+        DatasetSampleReader.class,
+        LeakageSimilarity.class,
+        LeakageScanTransactions.class,
+        LeakageScanServiceImpl.class,
+        DatasetGovernanceServiceImpl.class,
         DatasetSampleConverter.class,
         DatasetServiceImpl.class,
         DatasetImportService.class,
         DatasetImportTransactions.class,
-        DatasetMapper.class,
         DatasetFingerprint.class,
         DatasetFiles.class,
         DatasetObjectStore.class,

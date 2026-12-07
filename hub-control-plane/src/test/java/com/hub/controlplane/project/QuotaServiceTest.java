@@ -10,6 +10,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
+import com.hub.controlplane.converter.project.QuotaConverter;
 import com.hub.controlplane.mapper.project.ProjectMapper;
 import com.hub.controlplane.mapper.project.QuotaMapper;
 import com.hub.controlplane.service.auth.AccountService;
@@ -72,7 +73,7 @@ class QuotaServiceTest {
         when(accounts.current()).thenReturn(UserAccount.builder().id("u").build());
         when(quotas.findByKey("p", "u", "key")).thenReturn(Optional.empty());
         when(quotas.usage("p", "2026-12"))
-                .thenReturn(new QuotaVO(100, 50, 40, 100, 0, 0, "2026-12"));
+                .thenReturn(QuotaConverter.entity(new QuotaVO(100, 50, 40, 100, 0, 0, "2026-12")));
         assertEquals(
                 ErrorCode.QUOTA_EXCEEDED,
                 assertThrows(
@@ -83,14 +84,15 @@ class QuotaServiceTest {
                                                 new QuotaReservationRequest(
                                                         "key", 11L, 1L, Permission.EVAL_WRITE)))
                         .getErrorCode());
-        verify(quotas, never()).insert(any());
+        verify(quotas, never()).insert(anyString(), any());
     }
 
     /** 同键同内容返回原预占，即便配额已经耗尽也不重复扣减。 */
     @Test
     void replaysIdenticalReservationWithoutChargingAgain() {
         when(accounts.current()).thenReturn(UserAccount.builder().id("u").build());
-        when(quotas.findByKey("p", "u", "key")).thenReturn(Optional.of(reservation(false)));
+        when(quotas.findByKey("p", "u", "key"))
+                .thenReturn(Optional.of(QuotaConverter.entity(reservation(false))));
         assertEquals(
                 "r",
                 service.reserve(
@@ -98,14 +100,15 @@ class QuotaServiceTest {
                                 new QuotaReservationRequest("key", 10L, 20L, Permission.EVAL_WRITE))
                         .getId());
         verify(quotas, never()).usage(anyString(), anyString());
-        verify(quotas, never()).insert(any());
+        verify(quotas, never()).insert(anyString(), any());
     }
 
     /** 同键不同内容返回冲突，不能悄悄复用另一预算。 */
     @Test
     void rejectsDifferentPayloadForSameKey() {
         when(accounts.current()).thenReturn(UserAccount.builder().id("u").build());
-        when(quotas.findByKey("p", "u", "key")).thenReturn(Optional.of(reservation(false)));
+        when(quotas.findByKey("p", "u", "key"))
+                .thenReturn(Optional.of(QuotaConverter.entity(reservation(false))));
         assertEquals(
                 ErrorCode.CONFLICT,
                 assertThrows(
@@ -122,7 +125,16 @@ class QuotaServiceTest {
     @Test
     void rejectsCapacityThatWouldOverflowLong() {
         when(quotas.usage("p", "2026-12"))
-                .thenReturn(new QuotaVO(Long.MAX_VALUE, Long.MAX_VALUE - 1, 2, 0, 0, 0, "2026-12"));
+                .thenReturn(
+                        QuotaConverter.entity(
+                                new QuotaVO(
+                                        Long.MAX_VALUE,
+                                        Long.MAX_VALUE - 1,
+                                        2,
+                                        0,
+                                        0,
+                                        0,
+                                        "2026-12")));
         assertThrows(
                 HubException.class,
                 () -> service.update("p", new QuotaWriteRequest(Long.MAX_VALUE, 0L)));
@@ -149,7 +161,8 @@ class QuotaServiceTest {
     @Test
     void rejectsSettlementByAnotherSubject() {
         when(accounts.current()).thenReturn(UserAccount.builder().id("other").build());
-        when(quotas.find("p", "r")).thenReturn(Optional.of(reservation(false)));
+        when(quotas.find("p", "r"))
+                .thenReturn(Optional.of(QuotaConverter.entity(reservation(false))));
         assertEquals(
                 ErrorCode.FORBIDDEN,
                 assertThrows(
@@ -162,18 +175,20 @@ class QuotaServiceTest {
     @Test
     void rejectsSettlementBeyondReservedCapacity() {
         when(accounts.current()).thenReturn(UserAccount.builder().id("u").build());
-        when(quotas.find("p", "r")).thenReturn(Optional.of(reservation(false)));
+        when(quotas.find("p", "r"))
+                .thenReturn(Optional.of(QuotaConverter.entity(reservation(false))));
         assertThrows(
                 HubException.class,
                 () -> service.settle("p", "r", new QuotaSettlementRequest(11L, 0L)));
-        verify(quotas, never()).settle(any(), anyLong(), anyLong(), anyString());
+        verify(quotas, never()).settle(anyString(), anyString(), anyLong(), anyLong());
     }
 
     /** 相同结算幂等，后续更改实际用量被拒绝。 */
     @Test
     void settlementIsIdempotentAndImmutable() {
         when(accounts.current()).thenReturn(UserAccount.builder().id("u").build());
-        when(quotas.find("p", "r")).thenReturn(Optional.of(reservation(true)));
+        when(quotas.find("p", "r"))
+                .thenReturn(Optional.of(QuotaConverter.entity(reservation(true))));
         assertTrue(service.settle("p", "r", new QuotaSettlementRequest(3L, 4L)).isSettled());
         assertEquals(
                 ErrorCode.CONFLICT,
@@ -181,7 +196,7 @@ class QuotaServiceTest {
                                 HubException.class,
                                 () -> service.settle("p", "r", new QuotaSettlementRequest(3L, 5L)))
                         .getErrorCode());
-        verify(quotas, never()).settle(any(), anyLong(), anyLong(), anyString());
+        verify(quotas, never()).settle(anyString(), anyString(), anyLong(), anyLong());
     }
 
     /**

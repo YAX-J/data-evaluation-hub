@@ -83,7 +83,7 @@ class PostgresSchemaIT {
                             .validateMigrationNaming(true)
                             .load();
             assertEquals(
-                    entry.getKey().equals("control") ? 5 : 1, flyway.migrate().migrationsExecuted);
+                    entry.getKey().equals("control") ? 6 : 1, flyway.migrate().migrationsExecuted);
             assertEquals(0, flyway.migrate().migrationsExecuted, "重复启动不应重新执行已完成迁移");
         }
     }
@@ -165,7 +165,7 @@ class PostgresSchemaIT {
                                 .createSchemas(false)
                                 .locations(location)
                                 .load();
-                assertEquals(4, upgraded.migrate().migrationsExecuted);
+                assertEquals(5, upgraded.migrate().migrationsExecuted);
                 assertEquals(0, upgraded.migrate().migrationsExecuted);
 
                 try (var published =

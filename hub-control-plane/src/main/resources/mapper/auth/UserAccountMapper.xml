@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.hub.controlplane.mapper.auth.UserAccountMapper">
+    <resultMap id="UserAccountEntityMap" type="com.hub.controlplane.entity.auth.UserAccountEntity" autoMapping="false">
+        <id column="subject_id" property="id"/>
+        <result column="username" property="username"/>
+        <result column="display_name" property="name"/>
+        <result column="email" property="email"/>
+        <result column="password_hash" property="passwordHash"/>
+        <result column="enabled" property="enabled"/>
+        <result column="platform_admin" property="platformAdmin"/>
+        <result column="project_creator" property="projectCreator"/>
+    </resultMap>
+
+    <!-- 按组织账号作用域读取id，该表不属于任何项目。 -->
+    <select id="findById" resultMap="UserAccountEntityMap">
+        SELECT * FROM user_accounts WHERE subject_id=#{id}
+    </select>
+
+    <!-- 按组织账号作用域读取login，该表不属于任何项目。 -->
+    <select id="findByLogin" resultMap="UserAccountEntityMap">
+        SELECT *
+        FROM user_accounts
+        WHERE lower(username)=lower(#{login}) OR lower(email)=lower(#{login})
+    </select>
+
+    <!-- 按组织账号作用域读取email，该表不属于任何项目。 -->
+    <select id="findByEmail" resultMap="UserAccountEntityMap">
+        SELECT * FROM user_accounts WHERE lower(email)=lower(#{email}) AND enabled
+    </select>
+
+    <!-- 保留首次账号初始化的事务级 advisory lock。 -->
+    <select id="lockAccounts" resultType="string">
+        SELECT pg_advisory_xact_lock(72590121)
+    </select>
+
+    <!-- 统计组织账号，仅用于空库初始化。 -->
+    <select id="count" resultType="long">
+        SELECT count(*) FROM user_accounts
+    </select>
+
+    <!-- 插入业务已哈希并生成标识的组织账号。 -->
+    <insert id="insert">
+        INSERT INTO user_accounts(subject_id,username,display_name,email,password_hash,
+        enabled,platform_admin,project_creator)
+        VALUES (#{entity.id},#{entity.username},#{entity.name},#{entity.email},#{entity.passwordHash},#{entity.enabled},#{entity.platformAdmin},#{entity.projectCreator})
+    </insert>
+
+</mapper>

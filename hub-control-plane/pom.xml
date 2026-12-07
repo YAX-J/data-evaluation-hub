@@ -7,6 +7,9 @@
   </parent>
   <artifactId>hub-control-plane</artifactId>
   <dependencies>
+    <!-- MyBatis-Plus 仅在控制面落地，Spring Session 继续保留 JDBC 数据源依赖。 -->
+    <dependency><groupId>com.baomidou</groupId><artifactId>mybatis-plus-spring-boot3-starter</artifactId></dependency>
+    <dependency><groupId>com.baomidou</groupId><artifactId>mybatis-plus-jsqlparser</artifactId></dependency>
     <!-- 真实流式导入及 Parquet 分片仅由控制面执行，不给 core 引入运行时依赖。 -->
     <dependency><groupId>org.apache.parquet</groupId><artifactId>parquet-avro</artifactId><version>1.16.0</version></dependency>
     <dependency><groupId>org.apache.hadoop</groupId><artifactId>hadoop-common</artifactId><version>3.4.2</version>
