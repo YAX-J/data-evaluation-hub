@@ -1,0 +1,251 @@
+package com.hub.eval.sut;
+
+import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
+import static com.github.tomakehurst.wiremock.client.WireMock.absent;
+import static com.github.tomakehurst.wiremock.client.WireMock.equalToJson;
+import static com.github.tomakehurst.wiremock.client.WireMock.post;
+import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
+import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
+import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.options;
+import static com.github.tomakehurst.wiremock.stubbing.Scenario.STARTED;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.github.tomakehurst.wiremock.junit5.WireMockExtension;
+import com.google.protobuf.Struct;
+import com.google.protobuf.Value;
+import com.hub.core.dto.sut.SutConfig;
+import com.hub.core.enums.DataSplit;
+import com.hub.core.enums.Modality;
+import com.hub.core.exception.HubException;
+import com.hub.core.exception.SutInvocationException;
+import com.hub.core.model.DataSample;
+import io.grpc.MethodDescriptor;
+import io.grpc.ServerServiceDefinition;
+import io.grpc.netty.shaded.io.grpc.netty.NettyServerBuilder;
+import io.grpc.stub.ServerCalls;
+import java.io.InputStream;
+import java.net.InetSocketAddress;
+import java.net.URI;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.TimeUnit;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.RegisterExtension;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.junit.jupiter.api.extension.ExtendWith;
+
+/** 使用实际 HTTP 与 gRPC 调用验证传输边界和预测观测。 */
+@ExtendWith(OutputCaptureExtension.class)
+class SutAdaptersTest {
+
+    /** 独立的本地 HTTP 服务。 */
+    @RegisterExtension
+    static final WireMockExtension SERVER = WireMockExtension.newInstance()
+            .options(options().bindAddress("127.0.0.1").dynamicPort())
+            .build();
+
+    /** 安全传输使用的 JSON 配置。 */
+    private final ObjectMapper json = new ObjectMapper();
+
+    /** 流式模型应使用实际文本帧计算首 Token 与后续生成耗时。 */
+    @Test
+    void measuresActualStreamingContentAndUsage() {
+        SERVER.stubFor(post(urlEqualTo("/v1/chat/completions"))
+                .withRequestBody(equalToJson("""
+                        {"model":"example","max_tokens":1024,"temperature":0.0,"stream":true,
+                        "stream_options":{"include_usage":true},
+                        "messages":[{"role":"system","content":"be concise"},{"role":"user","content":"question"}]}
+                        """))
+                .willReturn(aResponse().withHeader("Content-Type", "text/event-stream")
+                        .withFixedDelay(40).withChunkedDribbleDelay(8, 240).withBody("""
+                                data: {"choices":[{"delta":{"role":"assistant"}}]}
+
+                                data: {"choices":[{"delta":{"content":"hel"}}]}
+
+                                data: {"choices":[{"delta":{"content":"lo"}}]}
+
+                                data: {"choices":[],"usage":{"prompt_tokens":7,"completion_tokens":2}}
+
+                                data: [DONE]
+
+                                """)));
+
+        var props = properties(SERVER.getPort());
+        var model = new OpenAiCompatibleSutAdapter(transport(props), json);
+        var sample = sample(Map.of("messages", List.of(Map.of("role", "system", "content", "be concise"),
+                Map.of("role", "user", "content", "question"))));
+        var prediction = model.predict(sample, config(SERVER.getPort(), "/v1/chat/completions", Map.of("model", "example")));
+        assertThat(prediction.getOutput()).containsEntry("text", "hello");
+        assertThat(prediction.getInputTokens()).isEqualTo(7);
+        assertThat(prediction.getOutputTokens()).isEqualTo(2);
+        assertThat(prediction.getTtftMs()).isGreaterThanOrEqualTo(30).isLessThanOrEqualTo(prediction.getLatencyMs());
+        assertThat(prediction.getTpotMs()).isGreaterThanOrEqualTo(0);
+    }
+
+    /** 429 与 503 均重试，实际退避覆盖 100 和 200 毫秒。 */
+    @Test
+    void retriesRateLimitAndUnavailableWithoutForwardingHeaders() {
+        SERVER.stubFor(post(urlEqualTo("/predict")).inScenario("limited").whenScenarioStateIs(STARTED)
+                .willReturn(aResponse().withStatus(429)).willSetStateTo("unavailable"));
+        SERVER.stubFor(post(urlEqualTo("/predict")).inScenario("limited").whenScenarioStateIs("unavailable")
+                .willReturn(aResponse().withStatus(503)).willSetStateTo("ok"));
+        SERVER.stubFor(post(urlEqualTo("/predict")).inScenario("limited").whenScenarioStateIs("ok")
+                .willReturn(aResponse().withBody("{\"answer\":{\"text\":\"ok\"}}")));
+
+        var rest = new HttpRestSutAdapter(transport(properties(SERVER.getPort())), json);
+        var result = rest.predict(sample(Map.of("prompt", "question")),
+                config(SERVER.getPort(), "/predict", Map.of(
+                        "requestTemplate", Map.of("query", "$.prompt"), "responsePath", "$.answer")));
+
+        assertThat(result.getLatencyMs()).isGreaterThanOrEqualTo(285);
+        assertThat(result.getOutput()).containsEntry("text", "ok");
+        SERVER.verify(3, postRequestedFor(urlEqualTo("/predict")).withHeader("Authorization", absent())
+                .withRequestBody(equalToJson("{\"query\":\"question\"}")));
+    }
+
+    /** 解析错误、凭证反射和被拒绝的跳转不输出下游敏感正文。 */
+    @Test
+    void hidesDownstreamBodyAndReflectedCredential(CapturedOutput output) {
+        String marker = "fixture-credential-do-not-log";
+        SERVER.stubFor(post(urlEqualTo("/bad")).willReturn(aResponse().withBody("invalid " + marker)));
+        SERVER.stubFor(post(urlEqualTo("/redirect")).willReturn(aResponse().withStatus(302)
+                .withHeader("Location", "/blocked")));
+        var rest = new HttpRestSutAdapter(transport(properties(SERVER.getPort())), json);
+        var input = sample(Map.of("prompt", "test"));
+
+        assertThatThrownBy(() -> rest.predict(input, config(SERVER.getPort(), "/bad", Map.of())))
+                .isInstanceOf(SutInvocationException.class).hasNoCause().hasMessageNotContaining(marker);
+        assertThatThrownBy(() -> rest.predict(input, config(SERVER.getPort(), "/redirect", Map.of())))
+                .isInstanceOf(SutInvocationException.class);
+        assertThatThrownBy(() -> SutHttpTransport.rejectEcho(marker, marker.getBytes(java.nio.charset.StandardCharsets.US_ASCII)))
+                .isInstanceOf(SutInvocationException.class).hasNoCause().hasMessageNotContaining(marker);
+        assertThat(output.getAll()).doesNotContain(marker);
+        SERVER.verify(0, postRequestedFor(urlEqualTo("/blocked")));
+    }
+
+    /** 集成顶部工具调用轨迹和检索上下文字段。 */
+    @Test
+    void preservesAgentTraceAndRetrievedContexts() {
+        SERVER.stubFor(post(urlEqualTo("/agent")).willReturn(aResponse().withBody("""
+                {"answer":{"text":"ok"},"tool_calls":[{"name":"retrieve"}],"retrieved_contexts":["ctx"]}
+                """)));
+        var rest = new HttpRestSutAdapter(transport(properties(SERVER.getPort())), json);
+        var result = new AgentTraceSutAdapter(rest).predict(sample(Map.of("prompt", "question")),
+                config(SERVER.getPort(), "/agent", Map.of("responsePath", "$.answer")));
+        assertThat(result.getTrace()).containsExactly(Map.of("name", "retrieve"));
+        assertThat(result.getOutput()).containsEntry("retrieved_contexts", List.of("ctx"));
+    }
+
+    /** 私网、元数据地址与凭证在明文链路上的使用均受限。 */
+    @Test
+    void enforcesEndpointAndCredentialBoundaries() {
+        var props = properties(SERVER.getPort());
+        var policy = new SutEndpointPolicy(props);
+        assertThatThrownBy(() -> new SutEndpointPolicy(new SutExecutionProperties())
+                .resolve(URI.create("https://127.0.0.1"), false, false)).isInstanceOf(HubException.class);
+        assertThatThrownBy(() -> policy.resolve(URI.create("https://169.254.169.254"), false, false))
+                .isInstanceOf(HubException.class);
+        assertThatThrownBy(() -> policy.resolve(URI.create("//127.0.0.1"), false, false))
+                .isInstanceOf(HubException.class);
+        assertThatThrownBy(() -> policy.resolve(config(SERVER.getPort(), "", Map.of()).getEndpoint(), false, true))
+                .isInstanceOf(HubException.class);
+        assertThatThrownBy(() -> policy.requireCredentialDestination(
+                new SutConfig("project", "v1", URI.create("https://example.invalid"), "credential", Map.of())))
+                .isInstanceOf(HubException.class);
+    }
+
+    /** 通用一元 gRPC 适配器使用固定方法名与 protobuf Struct 传输。 */
+    @Test
+    void invokesGrpcUnaryAndMapsResponse() throws Exception {
+        var marshaller = new MethodDescriptor.Marshaller<Struct>() {
+
+            /** {@inheritDoc} */
+            @Override
+            public InputStream stream(Struct value) {
+                return value.toByteString().newInput();
+            }
+
+            /** {@inheritDoc} */
+            @Override
+            public Struct parse(InputStream stream) {
+                try {
+                    return Struct.parseFrom(stream);
+                } catch (java.io.IOException exception) {
+                    throw new IllegalArgumentException(exception);
+                }
+            }
+        };
+        var method = MethodDescriptor.<Struct, Struct>newBuilder()
+                .setType(MethodDescriptor.MethodType.UNARY).setFullMethodName("fixtures.Predict/Call")
+                .setRequestMarshaller(marshaller).setResponseMarshaller(marshaller).build();
+        var service = ServerServiceDefinition.builder("fixtures.Predict")
+                .addMethod(method, ServerCalls.asyncUnaryCall((request, observer) -> {
+                    observer.onNext(Struct.newBuilder().putFields("prediction", Value.newBuilder()
+                            .setStringValue(request.getFieldsOrThrow("prompt").getStringValue()).build()).build());
+                    observer.onCompleted();
+                })).build();
+        var server = NettyServerBuilder.forAddress(new InetSocketAddress("127.0.0.1", 0))
+                .addService(service).build().start();
+        try {
+            var props = new SutExecutionProperties();
+            var endpoint = URI.create("grpc://127.0.0.1:" + server.getPort());
+            props.setPrivateOrigins(Set.of(endpoint.toString()));
+            var adapter = new GrpcSutAdapter(new SutEndpointPolicy(props), json, Optional.empty());
+            var config = new SutConfig("project", "v1", endpoint, null,
+                    Map.of("method", "fixtures.Predict/Call", "responsePath", "$.prediction"));
+            assertThat(adapter.predict(sample(Map.of("prompt", "question")), config).getOutput())
+                    .containsEntry("value", "question");
+        } finally {
+            server.shutdownNow().awaitTermination(5, TimeUnit.SECONDS);
+        }
+    }
+
+    /**
+     * 为隔离测试启用一个指定回环服务。
+     *
+     * @param port 模拟服务端口。
+     * @return 运行配置。
+     */
+    private SutExecutionProperties properties(int port) {
+        var props = new SutExecutionProperties();
+        props.setPrivateOrigins(Set.of("http://127.0.0.1:" + port));
+        return props;
+    }
+
+    /**
+     * 创建模拟服务使用的受限传输。
+     *
+     * @param props 运行策略配置。
+     * @return 实际 HTTP 传输。
+     */
+    private SutHttpTransport transport(SutExecutionProperties props) {
+        return new SutHttpTransport(new SutEndpointPolicy(props), json, Optional.empty());
+    }
+
+    /**
+     * 创建固定被测版本。
+     *
+     * @param port 模拟服务端口。
+     * @param path 调用路径。
+     * @param parameters 运行参数。
+     * @return 被测版本。
+     */
+    private SutConfig config(int port, String path, Map<String, Object> parameters) {
+        return new SutConfig("project", "v1", URI.create("http://127.0.0.1:" + port + path), null, parameters);
+    }
+
+    /**
+     * 创建测试用评测样本。
+     *
+     * @param payload 样本内容。
+     * @return 不可变样本。
+     */
+    private DataSample sample(Map<String, Object> payload) {
+        return new DataSample("sample", Modality.TEXT, DataSplit.EVAL, List.of(), List.of(), payload);
+    }
+}

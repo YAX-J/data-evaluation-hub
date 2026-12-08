@@ -5,6 +5,7 @@ import {
   Button,
   Descriptions,
   Form,
+  InputNumber,
   Popconfirm,
   Progress,
   Select,
@@ -31,6 +32,39 @@ import {
 import { ResourceSelect } from '../components/ResourceSelect';
 import { formatDate, formatNumber, isRunning } from '../lib/pipeline';
 import type { Report } from '../services/contracts';
+
+function SampleScores({ taskId }: { taskId: string }) {
+  const [page, setPage] = useState(1);
+  const query = useProjectQuery(['evaluation-scores', taskId, page], (project, signal) =>
+    api.evaluationScores(project, taskId, page, signal),
+  );
+  return (
+    <DataTable
+      query={query}
+      page={page}
+      setPage={setPage}
+      rowKey={(row) => JSON.stringify([row.sutId, row.sampleId])}
+      emptyText="暂无评分"
+      columns={[
+        { title: '样本', dataIndex: 'sampleId' },
+        { title: '被测版本', dataIndex: 'sutId' },
+        {
+          title: '指标得分',
+          render: (_, row) =>
+            Object.entries(row.scores).map(([metric, score]) => (
+              <Tag key={metric}>
+                {metric} {formatNumber(score)}
+              </Tag>
+            )),
+        },
+        {
+          title: '说明',
+          render: (_, row) => row.errorCode || Object.values(row.reasons).join(' / '),
+        },
+      ]}
+    />
+  );
+}
 
 function ReportView({ taskId }: { taskId: string }) {
   const report = useProjectQuery(['report', taskId], (p, signal) => api.report(p, taskId, signal));
@@ -343,6 +377,7 @@ export default function EvaluationDetail() {
   const { projectId } = useWorkspace();
   const { message } = App.useApp();
   const client = useQueryClient();
+  const [arenaOpen, setArenaOpen] = useState(false);
   const query = useProjectQuery(
     ['evaluation', taskId],
     (p, signal) => api.task(p, taskId, signal),
@@ -401,7 +436,7 @@ export default function EvaluationDetail() {
                       </PermissionButton>
                     </Popconfirm>
                   )}
-                  {['FAILED', 'CANCELLED'].includes(task.status) && (
+                  {task.status === 'PAUSED' && (
                     <PermissionButton
                       permission="EVAL_WRITE"
                       icon={<Play size={15} />}
@@ -409,6 +444,11 @@ export default function EvaluationDetail() {
                       onClick={() => action.mutate('resume')}
                     >
                       从断点续评
+                    </PermissionButton>
+                  )}
+                  {task.status === 'SUCCEEDED' && task.sutIds.length >= 2 && (
+                    <PermissionButton permission="EVAL_WRITE" onClick={() => setArenaOpen(true)}>
+                      加入人工盲测
                     </PermissionButton>
                   )}
                 </div>
@@ -435,11 +475,51 @@ export default function EvaluationDetail() {
                 <Alert type="error" message={task.error} showIcon className="error-panel" />
               )}
             </section>
+            <CreateModal<{ sutIds: string[]; count: number }, { created: number }>
+              open={arenaOpen}
+              onClose={() => setArenaOpen(false)}
+              title="加入人工盲测"
+              initialValues={{ sutIds: task.sutIds.length === 2 ? task.sutIds : [], count: 10 }}
+              mutation={({ sutIds, count }) =>
+                api.createArena(projectId, {
+                  evaluationId: taskId,
+                  firstSutId: sutIds[0],
+                  secondSutId: sutIds[1],
+                  count,
+                })
+              }
+              onSuccess={({ created }) => {
+                void message.success(
+                  created ? `已加入 ${created} 条盲测样本` : '没有新的可配对样本',
+                );
+                void client.invalidateQueries({ queryKey: ['project', projectId] });
+              }}
+            >
+              <Form.Item
+                name="sutIds"
+                label="选择两个被测版本"
+                rules={[{ type: 'array', required: true, len: 2 }]}
+              >
+                <Select
+                  mode="multiple"
+                  maxCount={2}
+                  options={task.sutIds.map((id) => ({ label: id, value: id }))}
+                />
+              </Form.Item>
+              <Form.Item name="count" label="样本数" rules={[{ required: true }]}>
+                <InputNumber min={1} max={100} precision={0} style={{ width: '100%' }} />
+              </Form.Item>
+            </CreateModal>
             {task.status === 'SUCCEEDED' ? (
               <section className="panel">
                 <Tabs
                   destroyOnHidden
                   items={[
+                    {
+                      key: 'scores',
+                      label: '样本评分',
+                      children: <SampleScores taskId={taskId} />,
+                    },
                     { key: 'report', label: '评测报告', children: <ReportView taskId={taskId} /> },
                     {
                       key: 'badcases',

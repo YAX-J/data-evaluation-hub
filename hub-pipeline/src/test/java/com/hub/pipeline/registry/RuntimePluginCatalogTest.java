@@ -22,13 +22,14 @@ import org.springframework.web.server.ResponseStatusException;
 /** 使用真实 Spring 插件实例验证目录发现、冲突与内部身份。 */
 class RuntimePluginCatalogTest {
 
-    /** 无插件时真实空目录，未配置及错误服务密钥都拒绝访问。 */
+    /** Spring 容器为空时仍发现内置 SPI 插件，内部访问要求正确服务密钥。 */
     @Test
-    void emptyCatalogAndServiceGuard() {
+    void spiCatalogAndServiceGuard() {
         try (var context = new GenericApplicationContext()) {
             context.refresh();
             var catalog = new RuntimePluginCatalog(context);
-            assertTrue(catalog.list().isEmpty());
+            var deployed = catalog.list();
+            assertTrue(deployed.stream().anyMatch(plugin -> plugin.getPluginId().startsWith("hub.")));
             var properties = new AuthorizationProperties();
             var controller = new RuntimePluginController(properties, catalog);
             assertEquals(
@@ -42,7 +43,7 @@ class RuntimePluginCatalogTest {
                     assertThrows(ResponseStatusException.class, () -> controller.list("bad"))
                             .getStatusCode()
                             .value());
-            assertTrue(controller.list(properties.getInternalToken()).isEmpty());
+            assertEquals(deployed, controller.list(properties.getInternalToken()));
         }
     }
 

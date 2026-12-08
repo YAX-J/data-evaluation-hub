@@ -2,11 +2,11 @@
 
 ## 当前状态
 
-当前已有 F1.1 核心契约、F1.2 插件 SPI 和 F1.3 中间件迁移基线。F2.1 增加真实本地账号、JDBC 持久化会话、项目及成员管理、四角色 RBAC、配额账本和只追加审计。D1/D2 已实现持久化任务及数据集真实导入、人工审核、不可变发布、分支标签和 Diff；D3 已实现自动防泄漏、完整血缘、版本范围共享审批及跨项目只读引用；D4 已实现本地 DAG 执行和真实数据版本回写，详见 [流水线 DAG](./pipeline-dag.md)。清洗算子族和评测业务继续按后续功能实现。SPI 详情见 [plugin-spi.md](./plugin-spi.md)。
+当前已有 F1.1 核心契约、F1.2 插件 SPI 和 F1.3 中间件迁移基线。F2.1 增加真实本地账号、JDBC 持久化会话、项目及成员管理、四角色 RBAC、配额账本和只追加审计。D1/D2 已实现持久化任务及数据集真实导入、人工审核、不可变发布、分支标签和 Diff；D3 已实现自动防泄漏、完整血缘、版本范围共享审批及跨项目只读引用；D4 已实现本地 DAG 执行和真实数据版本回写，详见 [流水线 DAG](./pipeline-dag.md)。D7 提供项目 SUT 管理和异步推理。SPI 详情见 [plugin-spi.md](./plugin-spi.md)。
 
 前端在已有的 `hub-web` 中实现，遵循 React 19 + TypeScript 方案，围绕“数据 → 版本 → 加工 → SUT → 评测 → 报告/门禁 → 难例回流”提供操作界面。通过独立服务层请求真实控制面，不引入 Java 模块间耦合，不模拟业务服务。
 
-[`openapi.json`](./openapi.json) 由 `hub-web/scripts/export-openapi.ts` 与运行时模型导出。auth、users、项目、成员、quota、audit-events、health、F2.2 plugin-catalog/plugins/credentials、D1/D2 tasks/datasets，以及 D3 自动防泄漏、lineage、sharing-requests、shared-datasets、dataset-references 均已有后端实现；其余仍为目标契约。任务和版本的发布前提、接口用法及验收见 [D1/D2 说明](./tasks-and-datasets.md)。
+[`openapi.json`](./openapi.json) 由 `hub-web/scripts/export-openapi.ts` 与运行时模型导出。D7 的 SUT 和推理入口见下文。任务和版本的发布前提、接口用法及验收见 [D1/D2 说明](./tasks-and-datasets.md)。
 
 后端 DTO、VO、BO 统一在 `hub-core` 的 `dto`、`vo`、`bo` 包中定义。接口校验入口、对象转换、权限判断和业务实现留在对应服务；加工和评测服务通过受保护的控制面内部接口验证原始会话及项目权限，不共享控制面数据库。
 
@@ -62,11 +62,70 @@ D3 接口、固定训练基线、共享撤回与验收记录见 [防泄漏、血
 
 ## 被测对象与评测
 
-SUT 通过授权适配器接入，只保存服务版本与凭证引用；后端校验 endpoint、SSRF 网络边界、凭证归属和适配器参数。
+### D7 项目接口
 
-套件创建后不可变，只绑定已发布且含 Eval/Gold 的版本，训练分区禁止参与评测。任务固定套件、SUT 版本、配置和样本；缓存键为 `(sutVersion, configHash, sampleHash)`。取消与续评幂等，执行受项目配额约束。
+以下路径均相对于 `/api/v1/projects/{projectId}`。写操作沿用会话和 CSRF。
 
-指标、置信区间、费用与 Token 来自后端。无置信区间返回 `ciLow/ciHigh: null`。样本对比需同套件和指标口径，响应必须完整；超限返回明确错误，禁止静默截断。海量明细后续需把 comparison.items 演进为服务端分页。
+| 方法与路径 | 用途 |
+| --- | --- |
+| `GET /suts`、`GET /suts/{id}` | 分页查询和读取已登记版本 |
+| `POST /suts` | 以 `SUT_WRITE` 登记 `name`、`version`、`adapterId`、`endpoint`、可选 `credentialRef` 和 `config`。也接受 `sutVersion` 作为 `version` 的别名 |
+| `POST /suts/{id}/status?status=ACTIVE` | 以 `SUT_WRITE` 启用或以 `DISABLED` 停用固定版本 |
+| `POST /suts/{id}/test` | 测试真实 TCP/TLS 连接，返回 `reachable`、`latencyMs` 和 `message` |
+| `POST /evaluations/inference` | 以 `EVAL_WRITE` 和 `Idempotency-Key` 提交固定 SUT 的全量推理或快速预检 |
+
+推理提交需提供 `name`、`targetId`、`datasetId`、`datasetVersionId`。可选 `previewPercent` 取 5～10，省略时执行全量。可选 `concurrency` 取 1～32，默认 8。`tokenBudget` 为任务预占，默认 0。版本须已发布且通过评测数据治理检查，仅允许 EVAL/GOLD。返回 202 和持久化任务，后续通过 `GET /tasks/{id}` 查看执行进度和实际 Token。
+
+预检按分区、模态和首标签分层，选量向上取整。批次包含失败样本时完成其余样本并进入 `PAUSED`，可调用 `POST /tasks/{id}/resume` 补跑未成功样本。若已发出请求报告的实际 Token 超过预算，停止新增调用并以 `TOKEN_BUDGET_EXCEEDED` 结束。断点保留实际计量，控制面按预占上界结算。
+
+### 适配器和部署
+
+| 适配器 | 配置与输入 |
+| --- | --- |
+| `openai-compatible` | endpoint 指向完整的 chat/completions 接口。配置 `model`，可选 `maxTokens`、`temperature`、`stream`。使用样本的 `prompt` 或 `messages`，记录 TTFT、TPOT 和供应商报告的 Token |
+| `http-rest` | POST JSON。可选 `requestPath`、`responsePath` 支持确定性 JSONPath 字段和下标。也可用 `requestTemplate` 逐字段映射，例如 `{"query":"$.prompt"}`。默认传递样本 payload 和完整响应对象 |
+| `agent-trace` | 同 REST，规范化 `trace`、`tool_calls` 和 `retrieved_contexts` |
+| `grpc` | 一元 RPC，`method` 格式为 `package.Service/Method`。可选 `descriptorSet` 为含依赖且按依赖顺序导出的 Base64 `FileDescriptorSet`。省略时请求与响应均使用 Protobuf Struct。支持 REST 同款 JSONPath |
+
+运行 `middleware` profile。评测数据库应用 V2 样本断点迁移，Redis 用于跨实例限流和七天缓存，ClickHouse 复用 `eval_sample_results`。缓存键绑定项目、SUT 版本、规范化配置及凭证修订、样本内容。命中后不取密、不调用下游，并对本次计零 Token。ClickHouse 行使用任务创建月和递增领取代次作为修订，查询逻辑最新结果使用 `FINAL`。
+
+凭证使用 API_KEY 或 BEARER_TOKEN，注册及提交时校验项目归属和 `CREDENTIAL_USE`。部署为控制面和评测服务分别设置同一专用 `HUB_INFERENCE_SIGNING_KEY`（至少 32 字符），评测服务还需设置 `HUB_INFERENCE_CREDENTIAL_SERVICE` 为控制面的直连 HTTPS origin。签名请求绑定项目、任务、租约、时间及一次性值。TLS 加密取密响应，常规 F2.2 接口保留原元数据语义。
+
+通过评测服务配置 `hub.inference.credential-origins` 将每个凭证标识绑定到一个明确的 TLS origin，例如 `https://model.example:443`。内网服务另在 `hub.inference.private-origins` 显式登记精确 scheme、host 和 port。仅管理员可修改这些部署参数。禁止出站重定向，实际连接固定本次核验的解析地址。`HUB_INFERENCE_WORKER_ENABLED=false` 可暂停本实例领取。
+
+任务接口返回真实进度和用量，样本预测明细写入评测分析库。
+
+### D7 验收
+
+- JDK 21 在仓库根目录运行 `mvn -Pisolated-build,database-it verify`，342 项通过。WireMock 和本机 gRPC 覆盖重试、流式计时、结构化响应和敏感内容处理。隔离 PostgreSQL 验证迁移、项目隔离和断点修订，隔离 Redis 验证第二次全量推理无新增远程调用且本次 Token 为零。
+- ClickHouse local 使用独立目录验证 `JSONEachRow` 写入、月度分区和修订重放。重复写入第二修订后，`FINAL` 返回唯一最新行。
+- `hub-web` 的格式检查、类型检查、OpenAPI 一致性、32 项测试和生产构建均通过。
+
+### D8 套件、指标与沙箱
+
+`POST /suites` 固定项目数据版本、评判器版本与参数，只接收通过发布与数据治理检查的 EVAL/GOLD 样本。标准数据先作为已发布数据集导入，`config.benchmark` 支持 `native`、`mmlu`、`ceval`、`gsm8k` 和 `humaneval`。标准模板只向被测对象发送题面，评判侧保留参考答案及测试。
+
+`POST /evaluations` 接收 `Idempotency-Key`，每个 SUT 使用独立的真实推理子任务。可配置 1～32 路并发、按整百分点取样及每个 SUT 的 Token 预算。样本有推理或评分失败时，成功样本的断点仍会保存，可从任务详情恢复。详情的“样本评分”来自 `GET /evaluations/{id}/scores`，分析库同时记录归一化分数、原始分、有无通过和原因。
+
+内置客观指标使用 `hub.metric.` 前缀，包括 `exact-match`、`token-f1`、`bleu`、`rouge-l`、`regex`、`json-schema`、`accuracy`、`precision`、`recall`、`f1`、`mrr-at-k`、`ndcg-at-k` 和 `recall-at-k`。参考字段为 `reference` 或 `label`，预测字段为 `value`、`text` 或完整预测对象。可在 `config.metrics` 中按评判器标识配置 `threshold`、`k`、`pattern` 或 `schema`。JSON Schema 支持受限的本地自包含结构，正则指标单独使用 RE2。
+
+代码指标 `hub.sandbox.pass-at-1` 与 `hub.sandbox.pass-at-k` 接收 Python 文本或代码围栏。普通样本提供 `entry_point` 和结构化 `tests[{args,expected}]`，HumanEval 使用官方的 `prompt`、`entry_point` 和 `test`。多候选通过 `candidates` 提交，`pass-at-k` 使用无偏估计。SQL 指标 `hub.sandbox.sql-execution` 以 `sqliteSetup` 建立内存夹具，以 `referenceSql` 生成参考结果，候选只读执行并以多重集合比较，可配置 `ordered: true`。
+
+部署时将 `HUB_EVALUATION_SANDBOX_IMAGE` 设为 Docker 本地已有的 Linux Python 镜像摘要，格式为 `repository@sha256:...`。同服务内限制并发容器数量，容器断网、只读、非 root、256 MiB 内存、0.5 CPU、24 个 PID，单次约五秒。运行时不可用时记录评分失败，任务保留断点。真实容器专项由 `HUB_IT_SANDBOX_IMAGE` 启用。
+
+### D9 裁判与盲测
+
+- `GET/POST /evaluations/rubrics` 查询和发布不可覆盖的量表版本。内置版本 `1` 包含 `context-relevance`、`faithfulness`、`answer-completeness`。
+- 套件可登记 `hub.judge.pointwise` 或 `hub.judge.pairwise`。在 `config.metrics` 对应项配置 `rubricId`、`rubricVersion` 和 `judges`（部署别名到权重）。`aggregation: "majority"` 启用同权多数票。`reviewTies: true` 将平局转为待复核。成对裁判每个模型执行两次位置交换，对调后结论冲突时归为平局。
+- 裁判可使用部署的 Spring AI `ChatModel` Bean，也可在 `hub.evaluation.judge.models` 按别名配置完整 OpenAI 兼容 `endpoint`、`model` 与可选 `api-key`。带凭证的配置按 D7 的目的地主机策略绑定 `judge-<别名>`。供应商凭证仅由部署环境提供。
+- 成功任务可从详情加入人工盲测。也可用 `POST /arena` 选择同一评测的两个版本，`autoJudge: true` 时为最多五个选定样本执行套件绑定的双向裁判。`GET /arena/next` 以 `ARENA_REVIEW` 分发题面与匿名答案，空队列返回 JSON null。`POST /arena/{id}/votes` 对同一评审员的相同提交幂等。
+- `GET /arena?evaluationId=...` 返回匿名工作项及仲裁状态。达到要求票数且至少三分之二一致自动封箱，其他分歧进入 `REVIEW`。有分歧或到期的工作项可由具备 `EVAL_WRITE` 的成员调用 `POST /arena/{id}/close?outcome=...` 仲裁。模型登记仅在封箱后的结果中提供。`GET /arena/calibration?evaluationId=...` 对封箱样本计算 Cohen’s Kappa。
+
+### D8 / D9 验收
+
+- JDK 21 全仓 `mvn -Pisolated-build,database-it verify` 通过，共 354 项通过、1 项跳过。隔离 PostgreSQL 验证 V3 迁移、幂等发题、独立投票和封箱后读取结果。Mock ChatModel 验证响应修复、位置交换冲突判平和 Kappa。HTTP 测试验证匿名响应结构和密钥信息隔离。
+- 当前 Windows 与 WSL 无 Docker 运行时，真实容器专项跳过。沙箱命令隔离参数、未配置时失败关闭和评分算法的自动化测试通过。
+- 前端格式、类型、OpenAPI 一致性、32 项测试及生产构建通过。页面验收由使用方执行。
 
 ## 盲测与门禁
 

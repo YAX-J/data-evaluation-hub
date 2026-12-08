@@ -48,7 +48,7 @@ public class TaskController {
             @RequestHeader("Idempotency-Key") String key,
             @Valid @RequestBody TaskSubmitRequest body) {
         if (Set.of(TaskType.DATASET_IMPORT, TaskType.LEAKAGE_SCAN, TaskType.PIPELINE)
-                .contains(body.getType())) {
+                .contains(body.getType()) || "sut-inference-v1".equals(body.getPayload().get("kind"))) {
             throw new HubException(ErrorCode.INVALID_ARGUMENT, "导入、泄漏扫描与流水线须通过对应资源入口提交");
         }
         return tasks.submit(projectId, key, body);

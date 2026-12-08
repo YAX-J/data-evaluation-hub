@@ -8,6 +8,7 @@ import com.hub.core.dto.pipeline.PipelinePluginValidationRequest;
 import com.hub.core.dto.pipeline.PipelineSubmitRequest;
 import com.hub.core.dto.project.QuotaReservationRequest;
 import com.hub.core.dto.project.QuotaSettlementRequest;
+import com.hub.core.dto.sut.InferenceSubmission;
 import com.hub.core.dto.task.TaskClaimRequest;
 import com.hub.core.dto.task.TaskUpdateRequest;
 import com.hub.core.enums.Permission;
@@ -64,6 +65,73 @@ public interface ControlPlaneClient {
             @PathVariable String projectId,
             @PathVariable String id,
             @RequestBody TaskUpdateRequest request);
+
+    /**
+     * 提交绑定固定模型及数据版本的推理任务。
+     *
+     * @param token 服务身份。
+     * @param projectId 项目。
+     * @param cookie 真实用户会话。
+     * @param csrf 写操作 CSRF。
+     * @param key 幂等键。
+     * @param request 提交快照。
+     * @return 控制面任务状态。
+     */
+    @PostMapping("/internal/v1/projects/{projectId}/inference-submissions")
+    TaskRunVO submitInference(
+            @RequestHeader("X-Hub-Service-Token") String token,
+            @PathVariable String projectId,
+            @RequestHeader("Cookie") String cookie,
+            @RequestHeader("X-XSRF-TOKEN") String csrf,
+            @RequestHeader("Idempotency-Key") String key,
+            @RequestBody InferenceSubmission request);
+
+    /**
+     * 按真实用户会话查询同项目的任务状态。
+     *
+     * @param cookie 用户会话。
+     * @param projectId 项目。
+     * @param id 任务标识。
+     * @return 当前任务。
+     */
+    @GetMapping("/api/v1/projects/{projectId}/tasks/{id}")
+    TaskRunVO taskState(
+            @RequestHeader("Cookie") String cookie, @PathVariable String projectId, @PathVariable String id);
+
+    /**
+     * 使用用户会话发起真实任务操作。
+     *
+     * @param cookie 用户会话。
+     * @param csrf 防跨站请求值。
+     * @param projectId 项目。
+     * @param id 任务标识。
+     * @param action 任务命令。
+     * @return 当前任务。
+     */
+    @PostMapping("/api/v1/projects/{projectId}/tasks/{id}/{action}")
+    TaskRunVO taskCommand(
+            @RequestHeader("Cookie") String cookie, @RequestHeader("X-XSRF-TOKEN") String csrf,
+            @PathVariable String projectId, @PathVariable String id, @PathVariable String action);
+
+    /**
+     * 获取租约绑定的已发布样本。
+     *
+     * @param token 服务身份。
+     * @param projectId 项目。
+     * @param taskId 任务。
+     * @param lease 当前租约。
+     * @param offset 起始位置。
+     * @param size 分页大小。
+     * @return 有界样本页。
+     */
+    @GetMapping("/internal/v1/projects/{projectId}/inference-tasks/{taskId}/samples")
+    List<DatasetSampleVO> inferenceSamples(
+            @RequestHeader("X-Hub-Service-Token") String token,
+            @PathVariable String projectId,
+            @PathVariable String taskId,
+            @RequestHeader("X-Hub-Lease") String lease,
+            @RequestParam long offset,
+            @RequestParam int size);
 
     /**
      * 验证任务插件的项目权限和运行时契约。

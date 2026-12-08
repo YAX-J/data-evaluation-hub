@@ -3,7 +3,9 @@ package com.hub.eval.config;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.hub.clients.controlplane.ControlPlaneClient;
 import com.hub.core.dto.auth.AuthorizationRequest;
+import com.hub.core.enums.ErrorCode;
 import com.hub.core.enums.Permission;
+import com.hub.core.exception.HubException;
 import com.hub.core.vo.common.ApiErrorVO;
 import feign.FeignException;
 import jakarta.servlet.FilterChain;
@@ -109,6 +111,8 @@ public class ProjectAuthorizationFilter extends OncePerRequestFilter {
             }
             // 仅从已认证的控制面响应构建上下文，不读取外部主体、角色或项目头。
             request.setAttribute("hub.subject", subject.getId());
+            request.setAttribute("hub.authorizedProject", match.group(1));
+            request.setAttribute("hub.authorizedPermission", permission);
         } catch (FeignException exception) {
             int status = exception.status();
 
@@ -130,6 +134,20 @@ public class ProjectAuthorizationFilter extends OncePerRequestFilter {
     }
 
     /**
+     * 服务入口核对控制面已验证的项目信息和当前权限。
+     *
+     * @param request 经认证过滤器处理的请求。
+     * @param project 业务操作项目。
+     * @param permission 服务入口要求的权限。
+     */
+    public static void require(HttpServletRequest request, String project, Permission permission) {
+        if (!project.equals(request.getAttribute("hub.authorizedProject"))
+                || permission != request.getAttribute("hub.authorizedPermission")) {
+            throw new HubException(ErrorCode.FORBIDDEN, "没有当前项目操作权限");
+        }
+    }
+
+    /**
      * 根据本服务拥有的业务域选择所需权限，读操作也检查项目成员关系。
      *
      * @param path 请求路径。
@@ -137,17 +155,19 @@ public class ProjectAuthorizationFilter extends OncePerRequestFilter {
      * @return 所需项目权限。
      */
     private Permission permission(String path, boolean write) {
+        String[] segments = path.split("/");
+        String domain = segments.length > 5 ? segments[5] : "";
+        if (domain.equals("arena")) {
+            String resource = segments.length > 6 ? segments[6] : "";
+            String operation = segments.length > 7 ? segments[7] : "";
+            return resource.equals("next") || operation.equals("votes")
+                    ? Permission.ARENA_REVIEW : Permission.EVAL_WRITE;
+        }
         if (!write) {
             return Permission.PROJECT_READ;
         }
 
         // 只按项目后的第一个业务段判定，资源 ID 恰好叫 arena 或 suts 不改变权限。
-        String[] segments = path.split("/");
-        String domain = segments.length > 5 ? segments[5] : "";
-
-        if (domain.equals("arena")) {
-            return Permission.ARENA_REVIEW;
-        }
         if (domain.equals("gates") || domain.equals("gate-results")) {
             return Permission.GATE_WRITE;
         }

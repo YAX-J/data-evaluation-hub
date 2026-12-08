@@ -82,8 +82,13 @@ class PostgresSchemaIT {
                                                     .resolve("src/main/resources/db/migration"))
                             .validateMigrationNaming(true)
                             .load();
-            assertEquals(
-                    entry.getKey().equals("control") ? 6 : 1, flyway.migrate().migrationsExecuted);
+            int expectedMigrations = switch (entry.getKey()) {
+                case "control" -> 6;
+                case "pipeline" -> 3;
+                case "eval" -> 3;
+                default -> throw new IllegalArgumentException("未知服务迁移目录");
+            };
+            assertEquals(expectedMigrations, flyway.migrate().migrationsExecuted);
             assertEquals(0, flyway.migrate().migrationsExecuted, "重复启动不应重新执行已完成迁移");
         }
     }

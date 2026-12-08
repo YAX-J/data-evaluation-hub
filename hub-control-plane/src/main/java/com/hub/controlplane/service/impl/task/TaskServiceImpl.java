@@ -221,7 +221,7 @@ public class TaskServiceImpl implements TaskService {
             throw invalid();
         }
 
-        var candidate = TaskConverter.row(tasks.candidate(request.getTypes()));
+        var candidate = TaskConverter.row(tasks.candidateForWorker(request.getTypes(), request.getPayloadKind()));
 
         if (candidate.isEmpty()) {
             return null;

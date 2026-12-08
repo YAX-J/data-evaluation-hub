@@ -157,6 +157,19 @@ public class CredentialCipher {
     }
 
     /**
+     * 为已完成任务租约和专用身份验证的内部通道解密。
+     *
+     * @param projectId 项目。
+     * @param id 凭证引用。
+     * @param source 已锁定的密文修订。
+     * @return 需要由内部调用方立即清理的明文字节。
+     */
+    public byte[] decryptForInference(String projectId, String id, EncryptedSecret source) {
+        return crypt(Cipher.DECRYPT_MODE, projectId, id,
+                source.getKeyId(), source.getIv(), source.getCiphertext());
+    }
+
+    /**
      * 加密已有秘密字节，每次独立产生初始化向量。
      *
      * @param projectId 项目。

@@ -9,6 +9,7 @@ type Operation = {
   path: string;
   summary: string;
   response?: string;
+  successStatus?: 201 | 202;
   paged?: boolean;
   array?: boolean;
   body?: string;
@@ -476,6 +477,21 @@ const operations: Operation[] = [
     response: 'Sut',
     body: 'CreateSut',
     permission: 'SUT_WRITE',
+    successStatus: 201,
+  },
+  {
+    method: 'get',
+    path: '/projects/{projectId}/suts/{sutId}',
+    summary: '查询固定被测对象版本',
+    response: 'Sut',
+  },
+  {
+    method: 'post',
+    path: '/projects/{projectId}/suts/{sutId}/status',
+    summary: '切换被测对象启停状态',
+    response: 'Sut',
+    query: ['status'],
+    permission: 'SUT_WRITE',
   },
   {
     method: 'post',
@@ -491,6 +507,16 @@ const operations: Operation[] = [
     summary: '分页读取不可变评测套件',
     response: 'Suite',
     paged: true,
+  },
+  {
+    method: 'post',
+    path: '/projects/{projectId}/evaluations/inference',
+    summary: '提交固定版本的全量推理或分层预检',
+    response: 'TaskRun',
+    body: 'InferenceRun',
+    permission: 'EVAL_WRITE',
+    idempotent: true,
+    successStatus: 202,
   },
   {
     method: 'post',
@@ -521,6 +547,29 @@ const operations: Operation[] = [
     path: '/projects/{projectId}/evaluations/{taskId}',
     summary: '读取真实任务进度',
     response: 'EvalTask',
+  },
+  {
+    method: 'get',
+    path: '/projects/{projectId}/evaluations/{taskId}/scores',
+    summary: '分页读取当前样本的实际评分',
+    response: 'EvalSampleScore',
+    paged: true,
+  },
+  {
+    method: 'get',
+    path: '/projects/{projectId}/evaluations/rubrics',
+    summary: '读取项目及内置评分量表版本',
+    response: 'Rubric',
+    array: true,
+  },
+  {
+    method: 'post',
+    path: '/projects/{projectId}/evaluations/rubrics',
+    summary: '发布不可覆盖的裁判量表版本',
+    body: 'Rubric',
+    response: 'Rubric',
+    permission: 'EVAL_WRITE',
+    successStatus: 201,
   },
   ...(['cancel', 'resume'] as const).map((action) => ({
     method: 'post' as const,
@@ -599,6 +648,24 @@ const operations: Operation[] = [
     paged: true,
   },
   {
+    method: 'post',
+    path: '/projects/{projectId}/arena',
+    summary: '将同一评测的两组真实预测加入人工盲测',
+    body: 'ArenaCreate',
+    response: 'ArenaCreated',
+    permission: 'EVAL_WRITE',
+    successStatus: 201,
+  },
+  {
+    method: 'get',
+    path: '/projects/{projectId}/arena',
+    summary: '读取指定评测的匿名仲裁队列',
+    response: 'ArenaQueueItem',
+    array: true,
+    query: ['evaluationId'],
+    permission: 'EVAL_WRITE',
+  },
+  {
     method: 'get',
     path: '/projects/{projectId}/arena/next',
     summary: '分配匿名左右随机样本；无样本返回 JSON null，禁止返回模型标识',
@@ -612,6 +679,29 @@ const operations: Operation[] = [
     body: 'ArenaVote',
     permission: 'ARENA_REVIEW',
     idempotent: true,
+  },
+  {
+    method: 'post',
+    path: '/projects/{projectId}/arena/{pairId}/close',
+    summary: '仲裁或封箱已经到期的对比',
+    response: 'ArenaResult',
+    query: ['outcome'],
+    permission: 'EVAL_WRITE',
+  },
+  {
+    method: 'get',
+    path: '/projects/{projectId}/arena/{pairId}/result',
+    summary: '读取已封箱后的评审结果',
+    response: 'ArenaResult',
+    permission: 'EVAL_WRITE',
+  },
+  {
+    method: 'get',
+    path: '/projects/{projectId}/arena/calibration',
+    summary: '计算已封箱样本的 Cohen Kappa',
+    response: 'ArenaCalibration',
+    query: ['evaluationId'],
+    permission: 'EVAL_WRITE',
   },
   {
     method: 'get',
@@ -645,6 +735,15 @@ const extras = {
     latencyMs: z.number().nonnegative(),
     message: z.string(),
   }),
+  InferenceRun: z.object({
+    name: z.string().trim().min(1).max(200),
+    targetId: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/),
+    datasetId: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/),
+    datasetVersionId: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/),
+    previewPercent: z.number().int().min(5).max(10).optional(),
+    concurrency: z.number().int().min(1).max(32).default(8),
+    tokenBudget: z.number().int().min(0).default(0),
+  }),
   Feedback: z.object({
     sampleIds: z.array(z.string().min(1)).min(1),
     datasetId: z.string().min(1),
@@ -656,6 +755,29 @@ const extras = {
     pipelineUrl: z.url().optional(),
   }),
   ArenaNext: schemas.ArenaPair.nullable(),
+  ArenaCreated: z.object({ created: z.number().int().min(0) }),
+  ArenaQueueItem: z.object({
+    id: z.string().uuid(),
+    state: z.enum(['OPEN', 'REVIEW', 'CLOSED']),
+    votes: z.number().int().min(0),
+    expiresAt: z.string(),
+  }),
+  ArenaResult: z.object({
+    id: z.string().uuid(),
+    firstSutId: z.string().min(1),
+    secondSutId: z.string().min(1),
+    outcome: z.enum(['FIRST', 'SECOND', 'TIE', 'BOTH_BAD']),
+    votes: z.number().int().min(0),
+    agreement: z.number().min(0).max(1),
+    judgeOutcome: z.string().nullable(),
+  }),
+  ArenaCalibration: z.object({ count: z.number().int().min(0), kappa: z.number().nullable() }),
+  Rubric: z.object({
+    id: z.string().regex(/^[A-Za-z0-9._-]{1,80}$/),
+    version: z.string().regex(/^[A-Za-z0-9._-]{1,32}$/),
+    name: z.string().trim().min(1).max(100),
+    instructions: z.string().trim().min(1).max(4000),
+  }),
   InviteMember: schemas.MemberWrite,
   ImportDataset: z.object({
     version: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/),
@@ -753,7 +875,7 @@ for (const operation of operations) {
 
   const responseSchema = resolveResponseSchema();
   const responses: Record<string, unknown> = {
-    [operation.response ? '200' : '204']: {
+    [operation.successStatus ?? (operation.response ? 200 : 204)]: {
       description: '成功。直接返回 JSON，不套额外 data/code 包装。',
       ...(responseSchema ? { content: { 'application/json': { schema: responseSchema } } } : {}),
     },

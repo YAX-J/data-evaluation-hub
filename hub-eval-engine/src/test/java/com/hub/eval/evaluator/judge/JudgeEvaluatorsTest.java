@@ -1,0 +1,94 @@
+package com.hub.eval.evaluator.judge;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.within;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.hub.core.bo.eval.EvaluationContext;
+import com.hub.core.dto.eval.RubricDefinition;
+import com.hub.core.enums.DataSplit;
+import com.hub.core.enums.Modality;
+import com.hub.core.enums.PairwiseOutcome;
+import com.hub.core.model.DataSample;
+import com.hub.core.vo.sut.PredictionResult;
+import java.util.List;
+import java.util.Map;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.model.ChatModel;
+import org.springframework.ai.chat.model.ChatResponse;
+import org.springframework.ai.chat.model.Generation;
+import org.springframework.ai.chat.prompt.ChatOptions;
+import org.springframework.ai.chat.prompt.Prompt;
+
+/** 通过 Mock Spring AI 模型验证消偏、结构修复与统计。 */
+class JudgeEvaluatorsTest {
+
+    /** 同位置连续获胜意味着实际候选结论冲突，归为平局。 */
+    @Test
+    void retriesInvalidJsonAndDiscardsPositionBias() {
+        var model = mock(ChatModel.class);
+        when(model.call(any(Prompt.class))).thenReturn(reply("not-json"), reply(vote("LEFT")), reply(vote("LEFT")));
+        var registry = mock(JudgeModelRegistry.class);
+        when(registry.model("project", "fixture")).thenReturn(model);
+        when(registry.options("fixture")).thenReturn(ChatOptions.builder().build());
+        var rubrics = mock(RubricCatalog.class);
+        when(rubrics.require("project", "answer-completeness", "1"))
+                .thenReturn(new RubricDefinition("answer-completeness", "1", "Completeness", "Coverage"));
+        var evaluator = new JudgeEvaluators(registry, rubrics, new ObjectMapper()).pairwiseJudge();
+        var sample = new DataSample("sample", Modality.TEXT, DataSplit.EVAL, List.of(), List.of(), Map.of("prompt", "question"));
+        var result = evaluator.evaluate(sample, prediction("alpha"), prediction("beta"),
+                new EvaluationContext("project", "task", "suite", Map.of("judges", Map.of("fixture", 1))));
+        assertThat(result.getOutcome()).isEqualTo(PairwiseOutcome.TIE);
+        var inputs = ArgumentCaptor.forClass(Prompt.class);
+        verify(model, times(3)).call(inputs.capture());
+        assertThat(inputs.getAllValues().get(1).getUserMessage().getText()).contains("上次响应格式不合法");
+        assertThat(inputs.getAllValues().getLast().getUserMessage().getText()).contains("\"left\":\"beta\"");
+    }
+
+    /** 通过黄金子集校验期望一致率修正。 */
+    @Test
+    void calibratesAgainstHumanLabels() {
+        var left = PairwiseOutcome.LEFT_WIN;
+        var right = PairwiseOutcome.RIGHT_WIN;
+        assertThat(JudgeEvaluators.kappa(List.of(left, left, right, right), List.of(left, right, right, right)))
+                .isCloseTo(0.5, within(1e-9));
+        assertThat(JudgeEvaluators.kappa(List.of(left), List.of(left))).isNull();
+    }
+
+    /**
+     * 构造测试的聊天响应。
+     *
+     * @param body 响应正文。
+     * @return Spring AI 结果。
+     */
+    private ChatResponse reply(String body) {
+        return new ChatResponse(List.of(new Generation(new AssistantMessage(body))));
+    }
+
+    /**
+     * 固定结构化投票。
+     *
+     * @param winner 模拟胜者。
+     * @return 评分 JSON。
+     */
+    private String vote(String winner) {
+        return "{\"winner\":\"" + winner + "\",\"leftScore\":0.8,\"rightScore\":0.2,\"reason\":\"ok\"}";
+    }
+
+    /**
+     * 创建待比较预测。
+     *
+     * @param text 匿名答案。
+     * @return 预测。
+     */
+    private PredictionResult prediction(String text) {
+        return new PredictionResult("sample", "fixed", Map.of("text", text), null, null, null, null, List.of());
+    }
+}

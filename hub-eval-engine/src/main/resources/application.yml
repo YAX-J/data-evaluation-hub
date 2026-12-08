@@ -36,6 +36,10 @@ logging:
   pattern:
     level: "%5p [${spring.application.name},%X{traceId:-},%X{spanId:-}]"
 hub:
+  inference:
+    credential-service: ${HUB_INFERENCE_CREDENTIAL_SERVICE:}
+    signing-key: ${HUB_INFERENCE_SIGNING_KEY:}
+    worker-enabled: ${HUB_INFERENCE_WORKER_ENABLED:true}
   clients:
     enabled: true
   authorization:

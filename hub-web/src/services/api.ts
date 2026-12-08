@@ -344,6 +344,12 @@ export const api = {
     ),
   task: (p: string, id: string, signal?: AbortSignal) =>
     request(projectPath(p, `/evaluations/${segment(id)}`), c.evalTaskSchema, { signal }),
+  evaluationScores: (p: string, id: string, page: number, signal?: AbortSignal) =>
+    request(
+      projectPath(p, `/evaluations/${segment(id)}/scores${search({ page, pageSize: 20 })}`),
+      c.page(c.evalSampleScoreSchema),
+      { signal },
+    ),
   createTask: (p: string, values: z.infer<typeof c.createEvalSchema>) =>
     request(projectPath(p, '/evaluations'), c.evalTaskSchema, {
       ...json(c.createEvalSchema.parse(values)),
@@ -400,6 +406,12 @@ export const api = {
     }),
   arena: (p: string, signal?: AbortSignal) =>
     request(projectPath(p, '/arena/next'), c.arenaSchema.nullable(), { signal }),
+  createArena: (p: string, body: z.infer<typeof c.arenaCreateSchema>) =>
+    request(
+      projectPath(p, '/arena'),
+      z.object({ created: z.number().int().nonnegative() }),
+      json(c.arenaCreateSchema.parse(body)),
+    ),
   vote: (p: string, pairId: string, values: z.infer<typeof c.voteSchema>) =>
     request(projectPath(p, `/arena/${segment(pairId)}/votes`), z.void(), {
       ...json(c.voteSchema.parse(values)),

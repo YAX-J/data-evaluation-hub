@@ -373,7 +373,7 @@ export const sutSchema = z.object({
   version: z.string(),
   adapterId: id,
   endpoint: z.string(),
-  credentialRef: z.string(),
+  credentialRef: z.string().nullable(),
   config: z.record(z.string(), z.unknown()),
   status: statusSchema,
   createdAt: timestamp,
@@ -394,6 +394,14 @@ export const evalTaskSchema = runSchema.extend({
   sutIds: z.array(id),
   completedSamples: count,
   totalSamples: count,
+});
+
+export const evalSampleScoreSchema = z.object({
+  sampleId: id,
+  sutId: id,
+  scores: z.record(z.string(), z.number().min(0).max(1)),
+  reasons: z.record(z.string(), z.string()),
+  errorCode: z.string().nullable(),
 });
 
 export const reportSchema = z.object({
@@ -609,8 +617,10 @@ export const createSutSchema = sutSchema
   .extend({
     name: z.string().trim().min(1),
     version: id,
-    endpoint: z.url().refine((v) => /^https?:/.test(v), '服务地址必须使用 HTTP 或 HTTPS'),
-    credentialRef: z.string().trim().min(1),
+    endpoint: z
+      .url()
+      .refine((v) => /^(https?|grpcs?):\/\//i.test(v), '使用 HTTP(S) 或 gRPC(S) 地址'),
+    credentialRef: z.string().trim().min(1).optional(),
   });
 
 export const createSuiteSchema = suiteSchema
@@ -633,9 +643,21 @@ export const createGateSchema = gateSchema
 export const createEvalSchema = z.object({
   name: z.string().trim().min(1),
   suiteId: id,
-  sutIds: z.array(id).min(1),
-  concurrency: z.number().int().min(1).max(256),
+  sutIds: z.array(id).min(1).max(8),
+  concurrency: z.number().int().min(1).max(32),
   samplingRate: z.number().min(0.01).max(1),
+  tokenBudget: count.optional(),
+});
+
+export const arenaCreateSchema = z.object({
+  evaluationId: id,
+  firstSutId: id,
+  secondSutId: id,
+  count: z.number().int().min(1).max(100).optional(),
+  votesRequired: z.number().int().min(2).max(10).optional(),
+  ttlMinutes: z.number().int().min(5).max(10080).optional(),
+  dimensions: z.array(z.string().min(1).max(40)).max(8).optional(),
+  autoJudge: z.boolean().optional(),
 });
 
 export const voteSchema = z.object({
@@ -709,6 +731,7 @@ export const schemas = {
   Sut: sutSchema,
   Suite: suiteSchema,
   EvalTask: evalTaskSchema,
+  EvalSampleScore: evalSampleScoreSchema,
   Report: reportSchema,
   Badcase: badcaseSchema,
   Comparison: comparisonSchema,
@@ -716,6 +739,7 @@ export const schemas = {
   Gate: gateSchema,
   GateResult: gateResultSchema,
   ArenaPair: arenaSchema,
+  ArenaCreate: arenaCreateSchema,
   Overview: overviewSchema,
   Health: healthSchema,
   Member: memberSchema,

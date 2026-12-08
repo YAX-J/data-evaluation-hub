@@ -100,6 +100,7 @@ export default function Evaluations() {
           sutIds: string[];
           concurrency: number;
           samplingPercent: number;
+          tokenBudget: number;
         },
         EvalTask
       >
@@ -107,7 +108,7 @@ export default function Evaluations() {
         onClose={() => setOpen(false)}
         title="发起评测任务"
         submitText="发起评测"
-        initialValues={{ concurrency: 8, samplingPercent: 100 }}
+        initialValues={{ concurrency: 8, samplingPercent: 100, tokenBudget: 0 }}
         mutation={(values) =>
           api.createTask(projectId, {
             name: values.name,
@@ -115,6 +116,7 @@ export default function Evaluations() {
             sutIds: values.sutIds,
             concurrency: values.concurrency,
             samplingRate: values.samplingPercent / 100,
+            tokenBudget: values.tokenBudget,
           })
         }
         onSuccess={(result) => void navigate(`/evaluations/${encodeURIComponent(result.id)}`)}
@@ -130,12 +132,19 @@ export default function Evaluations() {
         </Form.Item>
         <div className="form-columns">
           <Form.Item name="concurrency" label="并发数" rules={[{ required: true }]}>
-            <InputNumber min={1} max={256} precision={0} style={{ width: '100%' }} />
+            <InputNumber min={1} max={32} precision={0} style={{ width: '100%' }} />
           </Form.Item>
           <Form.Item name="samplingPercent" label="抽样比例（%）" rules={[{ required: true }]}>
             <InputNumber min={1} max={100} precision={0} style={{ width: '100%' }} />
           </Form.Item>
         </div>
+        <Form.Item
+          name="tokenBudget"
+          label="每个被测版本的 Token 预算"
+          rules={[{ required: true }]}
+        >
+          <InputNumber min={0} precision={0} style={{ width: '100%' }} />
+        </Form.Item>
         <Alert
           type="info"
           message="推理缓存由服务端按被测版本、配置与样本内容寻址。实际并发受项目配额约束。"

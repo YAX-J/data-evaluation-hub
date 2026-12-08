@@ -160,7 +160,9 @@ public class GovernanceSecurityConfiguration {
                                         .requestMatchers(
                                                 "/internal/v1/tasks/claim",
                                                 "/internal/v1/projects/*/tasks/*/observations",
-                                                "/internal/v1/projects/*/pipeline-tasks/**")
+                                                "/internal/v1/projects/*/pipeline-tasks/**",
+                                                "/internal/v1/projects/*/inference-tasks/*/samples",
+                                                "/internal/v1/projects/*/inference-tasks/*/credential")
                                         .permitAll()
                                         .requestMatchers("/api/v1/auth/me", "/api/v1/auth/login")
                                         .permitAll()

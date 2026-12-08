@@ -85,6 +85,16 @@ public interface TaskMapper extends BaseMapper<TaskEntity> {
     Optional<TaskEntity> candidate(@Param("types") List<TaskType> types);
 
     /**
+     * 为领取者选择匹配执行协议的一项候选任务。
+     *
+     * @param types 支持的类型。
+     * @param payloadKind 可选的固定载荷类型。
+     * @return 经队列排序和锁定的候选项。
+     */
+    Optional<TaskEntity> candidateForWorker(
+            @Param("types") List<TaskType> types, @Param("payloadKind") String payloadKind);
+
+    /**
      * 保存已锁定且租约校验通过的单条任务观测。
      *
      * @param projectId 项目隔离标识。

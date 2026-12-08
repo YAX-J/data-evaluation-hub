@@ -71,14 +71,25 @@
     </insert>
 
     <!-- 保持按项目行锁跳过竞争者及优先级排序的真实队列抢占。 -->
-    <select id="candidate" resultMap="TaskEntityMap">
+    <sql id="candidateQuery">
         SELECT t.* FROM async_tasks t JOIN projects p ON p.project_id=t.project_id
         WHERE <choose><when test="types != null and !types.isEmpty()">t.type IN
         <foreach collection="types" item="type" open="(" separator="," close=")">#{type}</foreach>
         </when><otherwise>FALSE</otherwise></choose> AND (t.status IN ('QUEUED','PENDING')
             OR (t.status='RUNNING' AND t.lease_until &lt; now()))
+        <choose>
+            <when test="payloadKind != null">AND t.payload -&gt;&gt; 'kind' = #{payloadKind}</when>
+            <otherwise>AND (t.payload -&gt;&gt; 'kind') IS DISTINCT FROM 'sut-inference-v1'</otherwise>
+        </choose>
         ORDER BY t.priority DESC,t.created_at,t.task_id
         LIMIT 1 FOR UPDATE OF p SKIP LOCKED
+    </sql>
+    <select id="candidate" resultMap="TaskEntityMap">
+        <bind name="payloadKind" value="null"/>
+        <include refid="candidateQuery"/>
+    </select>
+    <select id="candidateForWorker" resultMap="TaskEntityMap">
+        <include refid="candidateQuery"/>
     </select>
 
     <!-- 保存已锁定且租约校验通过的单条任务观测。 -->

@@ -48,7 +48,7 @@ class PipelineExecutionBoundaryTest {
     @BeforeEach
     void setup() {
         context = new GenericApplicationContext();
-        context.registerBean(IdentityOperator.class);
+        context.registerBean("identityFixture", IdentityOperator.class);
         context.registerBean(KeepFirstBatch.class);
         context.registerBean(ChangePartition.class);
         context.refresh();
@@ -93,7 +93,7 @@ class PipelineExecutionBoundaryTest {
                                 node(),
                                 binding(operator.descriptor()),
                                 List.of(sample("one"))));
-        var frozen = binding(context.getBean(IdentityOperator.class).descriptor());
+        var frozen = binding(context.getBean("identityFixture", IdentityOperator.class).descriptor());
         frozen.setDescription("已漂移的声明");
         assertThrows(
                 HubException.class,
@@ -116,7 +116,7 @@ class PipelineExecutionBoundaryTest {
                         graph,
                         Map.of(
                                 "node",
-                                binding(context.getBean(IdentityOperator.class).descriptor())));
+                                binding(context.getBean("identityFixture", IdentityOperator.class).descriptor())));
         var preview =
                 new LocalPipelineExecutor(
                         new PipelineDagValidator(new PipelineJson(new ObjectMapper())),

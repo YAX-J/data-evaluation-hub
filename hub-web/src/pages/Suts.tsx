@@ -108,7 +108,7 @@ export default function Suts() {
           version: string;
           adapterId: string;
           endpoint: string;
-          credentialRef: string;
+          credentialRef?: string;
           config: string;
         },
         Sut
@@ -134,8 +134,7 @@ export default function Suts() {
           label="服务地址"
           rules={[
             { required: true },
-            { type: 'url' },
-            { pattern: /^https?:\/\//, message: '使用 HTTP 或 HTTPS 地址' },
+            { pattern: /^(https?|grpcs?):\/\//i, message: '使用 HTTP(S) 或 gRPC(S) 地址' },
           ]}
         >
           <Input placeholder="https://" />
@@ -143,8 +142,8 @@ export default function Suts() {
         <Form.Item
           name="credentialRef"
           label="凭证引用"
-          rules={[{ required: true, whitespace: true }]}
-          extra="填写服务端凭证管理中的引用名称，切勿填入 API Key。"
+          extra="需要鉴权时填写项目凭证标识。"
+          normalize={(value: string | undefined) => value?.trim() || undefined}
         >
           <Input autoComplete="off" />
         </Form.Item>
