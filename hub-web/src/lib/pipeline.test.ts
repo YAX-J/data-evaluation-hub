@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseObject, validateDag } from './pipeline';
+import { isTerminalStatus, parseObject, validateDag } from './pipeline';
 import type { Pipeline } from '../services/contracts';
 
 const node = (id: string): Pipeline['nodes'][number] => ({
@@ -55,6 +55,17 @@ describe('operator configuration validation', () => {
     expect(parseObject('{"threshold":0.8}')).toEqual({ threshold: 0.8 });
     for (const input of ['[]', 'null', '42', '{', '"text"']) {
       expect(() => parseObject(input)).toThrow();
+    }
+  });
+});
+
+describe('polling terminal states', () => {
+  it('stops polling only for succeeded, failed or cancelled runs', () => {
+    for (const status of ['SUCCEEDED', 'FAILED', 'CANCELLED']) {
+      expect(isTerminalStatus(status)).toBe(true);
+    }
+    for (const status of ['QUEUED', 'RUNNING', 'PAUSED', 'PENDING', undefined, null]) {
+      expect(isTerminalStatus(status)).toBe(false);
     }
   });
 });

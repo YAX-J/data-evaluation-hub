@@ -5,6 +5,7 @@ import com.hub.core.bo.dataset.DatasetShard;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import java.util.List;
 import lombok.AllArgsConstructor;
@@ -35,4 +36,9 @@ public class PipelineAppendRequest {
     @NotNull
     @Size(min = 1, max = 1000)
     private List<DatasetSampleIndex> samples;
+
+    /** 经可信执行器签发的精确分片证明，无自动覆盖资格时为空。 */
+    @Pattern(regexp = "[a-f0-9]{64}")
+    @ToString.Exclude
+    private String privacyProof;
 }

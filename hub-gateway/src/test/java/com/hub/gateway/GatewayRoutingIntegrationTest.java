@@ -113,6 +113,7 @@ class GatewayRoutingIntegrationTest {
                         .header("X-Project-Id", "other")
                         .header("X-Roles", "ADMIN")
                         .header("X-Internal-Token", "forged")
+                        .header("X-Hub-Service", "forged")
                         .header("X-Hub-Service-Token", "forged")
                         .header("X-Request-Id", "forged")
                         .bodyValue("request-body")
@@ -224,6 +225,7 @@ class GatewayRoutingIntegrationTest {
                                         || headers.containsKey("X-Project-Id")
                                         || headers.containsKey("X-Roles")
                                         || headers.containsKey("X-Internal-Token")
+                                        || headers.containsKey("X-Hub-Service")
                                         || headers.containsKey("X-Hub-Service-Token"));
                         response.put("code", forbidden ? "FORBIDDEN" : "OK");
                         byte[] body = new ObjectMapper().writeValueAsBytes(response);

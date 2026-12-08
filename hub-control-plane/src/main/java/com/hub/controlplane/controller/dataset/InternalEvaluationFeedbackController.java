@@ -2,6 +2,7 @@ package com.hub.controlplane.controller.dataset;
 
 import com.hub.controlplane.converter.task.TaskConverter;
 import com.hub.controlplane.mapper.task.TaskMapper;
+import com.hub.controlplane.service.auth.InternalScope;
 import com.hub.controlplane.service.auth.InternalServiceGuard;
 import com.hub.controlplane.service.auth.SessionCsrfService;
 import com.hub.controlplane.service.dataset.EvaluationFeedbackService;
@@ -38,7 +39,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/internal/v1/projects/{projectId}/evaluation-reporting")
 public class InternalEvaluationFeedbackController {
 
-    /** 内部服务身份。 */
+    /** 内部服务身份与调用方范围。 */
     private final InternalServiceGuard guard;
 
     /** 真实会话写操作保护。 */
@@ -57,15 +58,18 @@ public class InternalEvaluationFeedbackController {
      * 读取报告中对应的已发布输入样本。
      *
      * @param projectId 项目。
+     * @param caller 调用方服务标识。
      * @param token 服务凭证。
      * @param request 固定评测来源与样本。
      * @return 真实源数据投影。
      */
     @PostMapping("/samples")
     public List<DatasetSampleVO> samples(
-            @PathVariable String projectId, @RequestHeader("X-Hub-Service-Token") String token,
+            @PathVariable String projectId,
+            @RequestHeader(value = "X-Hub-Service", required = false) String caller,
+            @RequestHeader(value = "X-Hub-Service-Token", required = false) String token,
             @Valid @RequestBody EvalSourceSamplesRequest request) {
-        guard.require(token);
+        guard.require(InternalScope.EVALUATION_REPORTING, caller, token);
         return feedback.sourceSamples(projectId, request);
     }
 
@@ -73,15 +77,18 @@ public class InternalEvaluationFeedbackController {
      * 批量获取确实完成的推理子任务。
      *
      * @param projectId 项目。
+     * @param caller 调用方服务标识。
      * @param token 服务凭证。
      * @param request 来自评测服务的任务范围。
      * @return 已成功的同项目任务。
      */
     @PostMapping("/completed-tasks")
     public List<String> completed(
-            @PathVariable String projectId, @RequestHeader("X-Hub-Service-Token") String token,
+            @PathVariable String projectId,
+            @RequestHeader(value = "X-Hub-Service", required = false) String caller,
+            @RequestHeader(value = "X-Hub-Service-Token", required = false) String token,
             @Valid @RequestBody ReportTaskScopeRequest request) {
-        guard.require(token);
+        guard.require(InternalScope.EVALUATION_REPORTING, caller, token);
         access.require(projectId, Permission.PROJECT_READ);
         return tasks.completedInferenceIds(projectId, request.getTaskIds());
     }
@@ -91,14 +98,17 @@ public class InternalEvaluationFeedbackController {
      *
      * @param projectId 已授权评测关联的项目。
      * @param taskId 固定推理子任务。
+     * @param caller 调用方服务标识。
      * @param token 评测服务内部凭证。
      * @return 不含执行载荷或租约的任务观测。
      */
     @GetMapping("/gate-evidence/{taskId}")
     public TaskRunVO gateEvidence(
-            @PathVariable String projectId, @PathVariable String taskId,
-            @RequestHeader("X-Hub-Service-Token") String token) {
-        guard.require(token);
+            @PathVariable String projectId,
+            @PathVariable String taskId,
+            @RequestHeader(value = "X-Hub-Service", required = false) String caller,
+            @RequestHeader(value = "X-Hub-Service-Token", required = false) String token) {
+        guard.require(InternalScope.EVALUATION_REPORTING, caller, token);
         return TaskConverter.row(tasks.find(projectId, taskId, false))
                 .filter(row -> row.getView().getType() == TaskType.EVALUATION
                         && "sut-inference-v1".equals(row.getPayload().get("kind")))
@@ -110,6 +120,7 @@ public class InternalEvaluationFeedbackController {
      * 回流已选难例并建立真实导入任务及血缘。
      *
      * @param projectId 项目。
+     * @param caller 调用方服务标识。
      * @param token 服务凭证。
      * @param key 幂等键。
      * @param request 评测来源与目标。
@@ -118,10 +129,13 @@ public class InternalEvaluationFeedbackController {
      */
     @PostMapping("/feedback")
     public DatasetVersionVO feedback(
-            @PathVariable String projectId, @RequestHeader("X-Hub-Service-Token") String token,
-            @RequestHeader("Idempotency-Key") String key, @Valid @RequestBody EvalFeedbackTransfer request,
+            @PathVariable String projectId,
+            @RequestHeader(value = "X-Hub-Service", required = false) String caller,
+            @RequestHeader(value = "X-Hub-Service-Token", required = false) String token,
+            @RequestHeader("Idempotency-Key") String key,
+            @Valid @RequestBody EvalFeedbackTransfer request,
             HttpServletRequest http) {
-        guard.require(token);
+        guard.require(InternalScope.EVALUATION_REPORTING, caller, token);
         csrf.verify(http);
         return feedback.feedback(projectId, key, request);
     }

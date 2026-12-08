@@ -14,7 +14,6 @@ import com.hub.controlplane.controller.dataset.DatasetGovernanceController;
 import com.hub.controlplane.controller.dataset.DatasetSharingController;
 import com.hub.controlplane.controller.dataset.InternalDatasetController;
 import com.hub.controlplane.converter.dataset.DatasetSampleConverter;
-import com.hub.controlplane.dataset.DatasetVersionService;
 import com.hub.controlplane.infrastructure.DatasetObjectStore;
 import com.hub.controlplane.infrastructure.ObjectStorageConfiguration;
 import com.hub.controlplane.mapper.dataset.DatasetMapper;
@@ -26,6 +25,7 @@ import com.hub.controlplane.service.dataset.DatasetImportService;
 import com.hub.controlplane.service.dataset.DatasetImportTransactions;
 import com.hub.controlplane.service.dataset.DatasetImportWorker;
 import com.hub.controlplane.service.dataset.DatasetSampleReader;
+import com.hub.controlplane.service.dataset.DatasetVersionService;
 import com.hub.controlplane.service.dataset.LeakageScanTransactions;
 import com.hub.controlplane.service.dataset.LeakageScanWorker;
 import com.hub.controlplane.service.dataset.LeakageSimilarity;
@@ -94,7 +94,10 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
             "hub.governance.bootstrap-email=dataset@example.test",
             "hub.governance.bootstrap-password=Test-only-Dataset-2026-password",
             "management.endpoint.health.group.readiness.include=readinessState,db,objectStorage",
-            "spring.autoconfigure.exclude=org.springframework.boot.autoconfigure.kafka.KafkaAutoConfiguration,org.springframework.boot.autoconfigure.data.redis.RedisAutoConfiguration,org.springframework.boot.autoconfigure.data.redis.RedisReactiveAutoConfiguration,org.springframework.boot.autoconfigure.security.servlet.UserDetailsServiceAutoConfiguration"
+            "spring.autoconfigure.exclude=org.springframework.boot.autoconfigure.kafka.KafkaAutoConfiguration,"
+                    + "org.springframework.boot.autoconfigure.data.redis.RedisAutoConfiguration,"
+                    + "org.springframework.boot.autoconfigure.data.redis.RedisReactiveAutoConfiguration,"
+                    + "org.springframework.boot.autoconfigure.security.servlet.UserDetailsServiceAutoConfiguration"
         })
 @ActiveProfiles("middleware")
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
@@ -164,7 +167,7 @@ class DatasetApiDatasetIT {
         registry.add("spring.flyway.default-schema", () -> SCHEMA);
         registry.add("spring.flyway.schemas", () -> SCHEMA);
         registry.add(
-                "hub.governance.internal-token",
+                "hub.governance.service-tokens.hub-eval-engine",
                 () -> "dataset-test-service-token-for-isolation-2026");
         registry.add("hub.object-storage.enabled", () -> true);
         registry.add("hub.object-storage.endpoint", () -> env("HUB_IT_S3_ENDPOINT"));
@@ -411,6 +414,10 @@ class DatasetApiDatasetIT {
                             root + "/versions/" + done.path("outputVersionId").asText() + "/review",
                             Map.of(
                                     "privacyPassed",
+                                    true,
+                                    "privacyEvidence",
+                                    "MANUAL_ATTESTATION",
+                                    "noSensitiveFieldsConfirmed",
                                     true,
                                     "leakagePassed",
                                     true,
@@ -772,6 +779,10 @@ class DatasetApiDatasetIT {
                         Map.of(
                                 "privacyPassed",
                                 true,
+                                "privacyEvidence",
+                                "MANUAL_ATTESTATION",
+                                "noSensitiveFieldsConfirmed",
+                                true,
                                 "leakagePassed",
                                 true,
                                 "reason",
@@ -839,6 +850,10 @@ class DatasetApiDatasetIT {
                                     root + "/versions/" + version + "/review",
                                     Map.of(
                                             "privacyPassed",
+                                            true,
+                                            "privacyEvidence",
+                                            "MANUAL_ATTESTATION",
+                                            "noSensitiveFieldsConfirmed",
                                             true,
                                             "leakagePassed",
                                             true,
@@ -926,6 +941,10 @@ class DatasetApiDatasetIT {
                             root + "/versions/" + version + "/review",
                             Map.of(
                                     "privacyPassed",
+                                    true,
+                                    "privacyEvidence",
+                                    "MANUAL_ATTESTATION",
+                                    "noSensitiveFieldsConfirmed",
                                     true,
                                     "leakagePassed",
                                     true,
@@ -1015,6 +1034,10 @@ class DatasetApiDatasetIT {
                         root + "/versions/" + eval + "/review",
                         Map.of(
                                 "privacyPassed",
+                                true,
+                                "privacyEvidence",
+                                "MANUAL_ATTESTATION",
+                                "noSensitiveFieldsConfirmed",
                                 true,
                                 "leakagePassed",
                                 true,
@@ -1274,6 +1297,7 @@ class DatasetApiDatasetIT {
                                         + permission));
 
         if (service) {
+            builder.header("X-Hub-Service", "hub-eval-engine");
             builder.header("X-Hub-Service-Token", "dataset-test-service-token-for-isolation-2026");
         }
 

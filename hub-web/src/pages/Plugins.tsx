@@ -1,18 +1,5 @@
 import { useEffect, useState } from 'react';
-import {
-  Alert,
-  App,
-  Button,
-  Form,
-  Input,
-  InputNumber,
-  Modal,
-  Radio,
-  Select,
-  Space,
-  Switch,
-  Tag,
-} from 'antd';
+import { Alert, App, Button, Form, Modal, Space, Tag } from 'antd';
 import { useQueryClient } from '@tanstack/react-query';
 import { z } from 'zod';
 import { api } from '../services/api';
@@ -28,6 +15,13 @@ import {
   StatusTag,
   useListState,
 } from '../components/common';
+import {
+  PluginConfigFields,
+  PluginConfigModeSwitch,
+  pluginConfigInitialValues,
+  readPluginConfig,
+  type PluginConfigMode,
+} from '../components/PluginConfigForm';
 
 /** 从实际执行目录登记项目插件版本。 */
 export default function Plugins() {
@@ -211,42 +205,16 @@ function PluginConfiguration({
   onClose: () => void;
 }) {
   const [form] = Form.useForm();
-  const [mode, setMode] = useState('form');
+  const [mode, setMode] = useState<PluginConfigMode>('form');
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<z.infer<typeof schemaValidationSchema>>();
   const [error, setError] = useState<unknown>();
-  const properties = plugin.configSchema.properties as
-    Record<string, Record<string, unknown>> | undefined;
-  const required = (plugin.configSchema.required || []) as string[];
-  const simple =
-    !!properties &&
-    Object.values(properties).every(
-      (p) =>
-        !!p &&
-        typeof p === 'object' &&
-        !Array.isArray(p) &&
-        ['string', 'number', 'integer', 'boolean'].includes(String(p.type)) &&
-        (!p.enum || (Array.isArray(p.enum) && p.enum.every((v) => typeof v === 'string'))),
-    ) &&
-    !['oneOf', 'anyOf', 'allOf', 'if', 'dependentSchemas', 'patternProperties'].some(
-      (key) => key in plugin.configSchema,
-    );
   async function validate(values: Record<string, unknown>) {
     setBusy(true);
     setError(undefined);
     setResult(undefined);
     try {
-      const params =
-        simple && mode === 'form'
-          ? Object.fromEntries(
-              Object.entries((values.parameters || {}) as Record<string, unknown>).filter(
-                ([, v]) => v !== undefined,
-              ),
-            )
-          : JSON.parse(String(values.jsonText || '{}'));
-      if (!params || Array.isArray(params) || typeof params !== 'object') {
-        throw new Error('配置必须为 JSON 对象');
-      }
+      const params = readPluginConfig(values, plugin.configSchema, mode);
       setResult(await api.validatePlugin(projectId, plugin.id, params));
     } catch (e) {
       setError(e instanceof SyntaxError ? new Error('JSON 格式不正确，请检查配置。') : e);
@@ -264,76 +232,24 @@ function PluginConfiguration({
       destroyOnHidden
     >
       <JsonView value={plugin.configSchema} />
-      {simple && (
-        <Radio.Group
-          value={mode}
-          onChange={(e) => {
-            setMode(e.target.value);
-            setResult(undefined);
-          }}
-          options={[
-            { value: 'form', label: '字段表单' },
-            { value: 'json', label: 'JSON' },
-          ]}
-        />
-      )}
       <Form
         form={form}
         layout="vertical"
-        onFinish={(v) => void validate(v)}
-        initialValues={{ jsonText: '{}' }}
+        onFinish={(values) => void validate(values as Record<string, unknown>)}
+        initialValues={pluginConfigInitialValues({})}
         disabled={busy}
         preserve={false}
       >
-        {simple && mode === 'form' ? (
-          Object.entries(properties!).map(([name, p]) => {
-            const renderParameterInput = () => {
-              if (Array.isArray(p.enum)) {
-                return (
-                  <Select
-                    allowClear
-                    options={p.enum.map((value) => ({
-                      value: String(value),
-                      label: String(value),
-                    }))}
-                  />
-                );
-              } else if (p.type === 'boolean') {
-                return <Switch />;
-              } else if (p.type === 'number' || p.type === 'integer') {
-                return (
-                  <InputNumber
-                    style={{ width: '100%' }}
-                    min={typeof p.minimum === 'number' ? p.minimum : undefined}
-                    max={typeof p.maximum === 'number' ? p.maximum : undefined}
-                    precision={p.type === 'integer' ? 0 : undefined}
-                  />
-                );
-              } else {
-                return (
-                  <Input maxLength={typeof p.maxLength === 'number' ? p.maxLength : undefined} />
-                );
-              }
-            };
-
-            return (
-              <Form.Item
-                key={name}
-                name={['parameters', name]}
-                label={name}
-                initialValue={p.type === 'boolean' ? false : undefined}
-                valuePropName={p.type === 'boolean' ? 'checked' : 'value'}
-                rules={[{ required: required.includes(name), message: '请填写必填字段' }]}
-              >
-                {renderParameterInput()}
-              </Form.Item>
-            );
-          })
-        ) : (
-          <Form.Item name="jsonText" label="JSON 配置" rules={[{ required: true }]}>
-            <Input.TextArea rows={8} maxLength={65536} />
-          </Form.Item>
-        )}
+        <PluginConfigModeSwitch
+          form={form}
+          schema={plugin.configSchema}
+          mode={mode}
+          onChange={(value) => {
+            setMode(value);
+            setResult(undefined);
+          }}
+        />
+        <PluginConfigFields schema={plugin.configSchema} mode={mode} />
         <Button
           htmlType="submit"
           type="primary"

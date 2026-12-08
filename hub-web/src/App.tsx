@@ -15,15 +15,7 @@ import {
   Tooltip,
 } from 'antd';
 import zhCN from 'antd/locale/zh_CN';
-import {
-  BrowserRouter,
-  NavLink,
-  Navigate,
-  Route,
-  Routes,
-  useLocation,
-  Link,
-} from 'react-router-dom';
+import { BrowserRouter, NavLink, Route, Routes, useLocation, Link } from 'react-router-dom';
 import {
   QueryClient,
   QueryClientProvider,
@@ -37,6 +29,7 @@ import {
   Bot,
   ChevronDown,
   Database,
+  FileText,
   FlaskConical,
   GitBranch,
   LayoutDashboard,
@@ -51,7 +44,7 @@ import {
   Workflow,
   X,
 } from 'lucide-react';
-import { WorkspaceProvider, errorMessage, useWorkspace } from './context';
+import { WorkspaceProvider, errorMessage, clearStoredProject, useWorkspace } from './context';
 import { API_BASE, clearPendingOperations } from './services/http';
 import { api } from './services/api';
 import { replaceSession } from './services/session';
@@ -74,6 +67,8 @@ const Suites = lazy(() => import('./pages/Suites'));
 const Evaluations = lazy(() => import('./pages/Evaluations'));
 
 const EvaluationDetail = lazy(() => import('./pages/EvaluationDetail'));
+
+const Reports = lazy(() => import('./pages/Reports'));
 
 const Leaderboard = lazy(() => import('./pages/Leaderboard'));
 
@@ -102,6 +97,7 @@ const groups = [
       { to: '/suts', label: '被测对象', icon: Bot },
       { to: '/suites', label: '评测套件', icon: Blocks },
       { to: '/evaluations', label: '评测任务', icon: FlaskConical },
+      { to: '/reports', label: '报告汇总', icon: FileText },
       { to: '/leaderboard', label: '效果榜单', icon: Trophy },
       { to: '/arena', label: '人工盲测', icon: Users },
       { to: '/gates', label: '质量门禁', icon: ShieldCheck },
@@ -212,6 +208,7 @@ function Shell() {
     mutationFn: api.logout,
     onSuccess: async () => {
       clearPendingOperations();
+      clearStoredProject();
       await replaceSession(client, null);
       workspace.setProjectId('');
       workspace.setSelected(undefined);
@@ -453,13 +450,13 @@ function Shell() {
                 <Route path="/suites" element={<Suites />} />
                 <Route path="/evaluations" element={<Evaluations />} />
                 <Route path="/evaluations/:taskId" element={<EvaluationDetail />} />
+                <Route path="/reports" element={<Reports />} />
                 <Route path="/leaderboard" element={<Leaderboard />} />
                 <Route path="/arena" element={<Arena />} />
                 <Route path="/gates" element={<Gates />} />
                 <Route path="/plugins" element={<Plugins />} />
                 <Route path="/credentials" element={<Credentials />} />
                 <Route path="/settings" element={<SettingsPage />} />
-                <Route path="/reports" element={<Navigate to="/evaluations" replace />} />
                 <Route path="*" element={<NotFound />} />
               </Routes>
             </Suspense>

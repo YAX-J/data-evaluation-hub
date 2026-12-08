@@ -7,6 +7,7 @@ import com.hub.core.dto.dataset.DatasetImportRequest;
 import com.hub.core.dto.dataset.DatasetRefRequest;
 import com.hub.core.dto.dataset.DatasetReviewRequest;
 import com.hub.core.dto.dataset.DatasetWriteRequest;
+import com.hub.core.dto.dataset.HistoricalPrivacyAttestationRequest;
 import com.hub.core.enums.DataSplit;
 import com.hub.core.vo.common.PageVO;
 import com.hub.core.vo.dataset.DatasetDiffVO;
@@ -230,6 +231,24 @@ public class DatasetController {
             @PathVariable String versionId,
             @Valid @RequestBody DatasetReviewRequest body) {
         return datasets.review(projectId, datasetId, versionId, body);
+    }
+
+    /**
+     * 为升级前发布且缺少证据的快照补录历史隐私确认。
+     *
+     * @param projectId 项目。
+     * @param datasetId 数据集。
+     * @param versionId 历史发布版本。
+     * @param body 明确的人工确认与依据。
+     * @return 带独立证据的版本视图。
+     */
+    @PostMapping("/{datasetId}/versions/{versionId}/privacy-attestation")
+    public DatasetVersionVO attestHistoricalPrivacy(
+            @PathVariable String projectId,
+            @PathVariable String datasetId,
+            @PathVariable String versionId,
+            @Valid @RequestBody HistoricalPrivacyAttestationRequest body) {
+        return datasets.attestHistoricalPrivacy(projectId, datasetId, versionId, body);
     }
 
     /**

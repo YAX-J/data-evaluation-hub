@@ -1,5 +1,6 @@
 package com.hub.controlplane.controller.pipeline;
 
+import com.hub.controlplane.service.auth.InternalScope;
 import com.hub.controlplane.service.auth.InternalServiceGuard;
 import com.hub.controlplane.service.auth.SessionCsrfService;
 import com.hub.controlplane.service.pipeline.PipelineTransferService;
@@ -35,7 +36,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/internal/v1/projects/{projectId}")
 public class InternalPipelineController {
 
-    /** 受控服务身份。 */
+    /** 受控服务身份与调用方范围。 */
     private final InternalServiceGuard guard;
 
     /** 用户提交的真实会话防伪。 */
@@ -47,6 +48,7 @@ public class InternalPipelineController {
     /**
      * 通过受保护协议执行submit。
      *
+     * @param caller 调用方服务标识。
      * @param token 服务凭证。
      * @param projectId 项目隔离标识。
      * @param body 经过约束校验的请求。
@@ -55,11 +57,12 @@ public class InternalPipelineController {
      */
     @PostMapping("/pipeline-submissions")
     public TaskRunVO submit(
+            @RequestHeader(value = "X-Hub-Service", required = false) String caller,
             @RequestHeader(value = "X-Hub-Service-Token", required = false) String token,
             @PathVariable String projectId,
             @Valid @RequestBody PipelineSubmitRequest body,
             HttpServletRequest request) {
-        guard.require(token);
+        guard.require(InternalScope.PIPELINE_PROTOCOL, caller, token);
         csrf.verify(request);
 
         return service.submit(projectId, body);
@@ -68,6 +71,7 @@ public class InternalPipelineController {
     /**
      * 通过受保护协议执行validate。
      *
+     * @param caller 调用方服务标识。
      * @param token 服务凭证。
      * @param projectId 项目隔离标识。
      * @param reference 本项目资源标识。
@@ -77,20 +81,22 @@ public class InternalPipelineController {
      */
     @PostMapping("/pipeline-plugin-validations/{reference}")
     public PluginVO validate(
+            @RequestHeader(value = "X-Hub-Service", required = false) String caller,
             @RequestHeader(value = "X-Hub-Service-Token", required = false) String token,
             @PathVariable String projectId,
             @PathVariable String reference,
             @Valid @RequestBody PipelinePluginValidationRequest body,
             HttpServletRequest request) {
-        guard.require(token);
+        guard.require(InternalScope.PIPELINE_PROTOCOL, caller, token);
         csrf.verify(request);
 
         return service.validate(projectId, reference, body.getParameters());
     }
 
     /**
-     * 通过受保护协议执行preview。
+     * 通过受保护协议执行preview；控制面服务层仍校验原始用户会话与项目权限。
      *
+     * @param caller 调用方服务标识。
      * @param token 服务凭证。
      * @param projectId 项目隔离标识。
      * @param datasetId 本项目资源标识。
@@ -99,17 +105,19 @@ public class InternalPipelineController {
      */
     @GetMapping("/pipeline-inputs/{datasetId}/{versionId}/preview")
     public List<DatasetSampleVO> preview(
+            @RequestHeader(value = "X-Hub-Service", required = false) String caller,
             @RequestHeader(value = "X-Hub-Service-Token", required = false) String token,
             @PathVariable String projectId,
             @PathVariable String datasetId,
             @PathVariable String versionId) {
-        guard.require(token);
+        guard.require(InternalScope.PIPELINE_PROTOCOL, caller, token);
         return service.preview(projectId, datasetId, versionId);
     }
 
     /**
      * 通过受保护协议执行input。
      *
+     * @param caller 调用方服务标识。
      * @param token 服务凭证。
      * @param projectId 项目隔离标识。
      * @param taskId 本项目资源标识。
@@ -118,17 +126,19 @@ public class InternalPipelineController {
      */
     @PostMapping("/pipeline-tasks/{taskId}/input")
     public PipelineInputVO input(
+            @RequestHeader(value = "X-Hub-Service", required = false) String caller,
             @RequestHeader(value = "X-Hub-Service-Token", required = false) String token,
             @PathVariable String projectId,
             @PathVariable String taskId,
             @Valid @RequestBody PipelineLeaseRequest body) {
-        guard.require(token);
+        guard.require(InternalScope.PIPELINE_PROTOCOL, caller, token);
         return service.input(projectId, taskId, body.getLeaseToken());
     }
 
     /**
      * 通过受保护协议执行plugin。
      *
+     * @param caller 调用方服务标识。
      * @param token 服务凭证。
      * @param projectId 项目隔离标识。
      * @param taskId 本项目资源标识。
@@ -138,18 +148,20 @@ public class InternalPipelineController {
      */
     @GetMapping("/pipeline-tasks/{taskId}/plugins/{reference}")
     public PluginVO plugin(
+            @RequestHeader(value = "X-Hub-Service", required = false) String caller,
             @RequestHeader(value = "X-Hub-Service-Token", required = false) String token,
             @PathVariable String projectId,
             @PathVariable String taskId,
             @PathVariable String reference,
             @RequestHeader("X-Hub-Lease") String leaseToken) {
-        guard.require(token);
+        guard.require(InternalScope.PIPELINE_PROTOCOL, caller, token);
         return service.plugin(projectId, taskId, reference, leaseToken);
     }
 
     /**
      * 通过受保护协议执行append。
      *
+     * @param caller 调用方服务标识。
      * @param token 服务凭证。
      * @param projectId 项目隔离标识。
      * @param taskId 本项目资源标识。
@@ -158,17 +170,19 @@ public class InternalPipelineController {
      */
     @PostMapping("/pipeline-tasks/{taskId}/shards")
     public TaskRunVO append(
+            @RequestHeader(value = "X-Hub-Service", required = false) String caller,
             @RequestHeader(value = "X-Hub-Service-Token", required = false) String token,
             @PathVariable String projectId,
             @PathVariable String taskId,
             @Valid @RequestBody PipelineAppendRequest body) {
-        guard.require(token);
+        guard.require(InternalScope.PIPELINE_PROTOCOL, caller, token);
         return service.append(projectId, taskId, body);
     }
 
     /**
      * 通过受保护协议执行complete。
      *
+     * @param caller 调用方服务标识。
      * @param token 服务凭证。
      * @param projectId 项目隔离标识。
      * @param taskId 本项目资源标识。
@@ -177,17 +191,19 @@ public class InternalPipelineController {
      */
     @PostMapping("/pipeline-tasks/{taskId}/complete")
     public TaskRunVO complete(
+            @RequestHeader(value = "X-Hub-Service", required = false) String caller,
             @RequestHeader(value = "X-Hub-Service-Token", required = false) String token,
             @PathVariable String projectId,
             @PathVariable String taskId,
             @Valid @RequestBody PipelineCompleteRequest body) {
-        guard.require(token);
+        guard.require(InternalScope.PIPELINE_PROTOCOL, caller, token);
         return service.complete(projectId, taskId, body);
     }
 
     /**
      * 通过受保护协议执行status。
      *
+     * @param caller 调用方服务标识。
      * @param token 服务凭证。
      * @param projectId 项目隔离标识。
      * @param taskId 本项目资源标识。
@@ -196,17 +212,19 @@ public class InternalPipelineController {
      */
     @GetMapping("/pipeline-tasks/{taskId}/status")
     public TaskRunVO status(
+            @RequestHeader(value = "X-Hub-Service", required = false) String caller,
             @RequestHeader(value = "X-Hub-Service-Token", required = false) String token,
             @PathVariable String projectId,
             @PathVariable String taskId,
             @RequestHeader("X-Hub-Lease") String leaseToken) {
-        guard.require(token);
+        guard.require(InternalScope.PIPELINE_PROTOCOL, caller, token);
         return service.status(projectId, taskId, leaseToken);
     }
 
     /**
-     * 查询完整固定输入，仍要求原始真实用户会话和项目权限。
+     * 查询完整固定输入，服务层仍要求原始真实用户会话和项目权限。
      *
+     * @param caller 调用方服务标识。
      * @param token 服务身份。
      * @param projectId 项目。
      * @param datasetId 数据集。
@@ -215,17 +233,19 @@ public class InternalPipelineController {
      */
     @GetMapping("/pipeline-inputs/{datasetId}/{versionId}")
     public PipelineInputVO descriptor(
-            @RequestHeader("X-Hub-Service-Token") String token,
+            @RequestHeader(value = "X-Hub-Service", required = false) String caller,
+            @RequestHeader(value = "X-Hub-Service-Token", required = false) String token,
             @PathVariable String projectId,
             @PathVariable String datasetId,
             @PathVariable String versionId) {
-        guard.require(token);
+        guard.require(InternalScope.PIPELINE_PROTOCOL, caller, token);
         return service.descriptor(projectId, datasetId, versionId);
     }
 
     /**
      * 核对已绑定的真实任务终态，不需要持久化旧浏览器会话或随机租约。
      *
+     * @param caller 调用方服务标识。
      * @param token 服务身份。
      * @param projectId 项目。
      * @param taskId 任务。
@@ -234,11 +254,12 @@ public class InternalPipelineController {
      */
     @GetMapping("/pipeline-tasks/{taskId}/state")
     public TaskRunVO state(
-            @RequestHeader("X-Hub-Service-Token") String token,
+            @RequestHeader(value = "X-Hub-Service", required = false) String caller,
+            @RequestHeader(value = "X-Hub-Service-Token", required = false) String token,
             @PathVariable String projectId,
             @PathVariable String taskId,
             @RequestParam String runId) {
-        guard.require(token);
+        guard.require(InternalScope.PIPELINE_PROTOCOL, caller, token);
         return service.state(projectId, taskId, runId);
     }
 }

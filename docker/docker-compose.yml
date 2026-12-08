@@ -62,5 +62,14 @@ services:
       - hub-control-plane
       - hub-pipeline
       - hub-eval-engine
+  hub-web:
+    # 控制台静态资源与 /api 反向代理；容器内通过服务名访问网关。
+    build:
+      context: ../hub-web
+      dockerfile: Dockerfile
+    image: data-evaluation-hub/hub-web:local
+    ports: ["127.0.0.1:8085:8080"]
+    depends_on:
+      - hub-gateway
 volumes:
   nacos-data:

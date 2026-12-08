@@ -50,6 +50,10 @@ public class PipelineSubmitRequest {
     @Size(min = 1, max = 32)
     private List<String> pluginReferences;
 
+    /** 冻结图所有最终输出节点的插件登记；旧任务没有此字段，因此不能生成自动证据。 */
+    @Size(min = 1, max = 32)
+    private List<@NotBlank String> outputPluginReferences;
+
     /** 提交时固定的输出存储预算。 */
     @Positive
     @Max(1073741824)

@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { schemas } from '../src/services/contracts';
 
-// 统一导出前后端契约；D1/D2 已有控制面实现，其余接口以功能开发文档为准。
+// 统一导出前后端契约；D1~D12 已有实现，仅 `GET /projects/{projectId}/overview` 待补齐。
 type Operation = {
   method: 'get' | 'post' | 'put' | 'delete';
   path: string;
@@ -154,6 +154,14 @@ const operations: Operation[] = [
     summary: '项目管理员人工复核隐私和防泄漏并记录依据',
     response: 'DatasetVersion',
     body: 'DatasetReview',
+    permission: 'PROJECT_MANAGE',
+  },
+  {
+    method: 'post',
+    path: '/projects/{projectId}/datasets/{datasetId}/versions/{versionId}/privacy-attestation',
+    summary: '为升级前已发布的版本追加管理员隐私确认',
+    response: 'DatasetVersion',
+    body: 'HistoricalPrivacyAttestation',
     permission: 'PROJECT_MANAGE',
   },
   {
@@ -814,10 +822,6 @@ const extras = {
     concurrency: z.number().int().min(1).max(32).default(8),
     tokenBudget: z.number().int().min(0).default(0),
   }),
-  Feedback: z.object({
-    sampleIds: z.array(z.string().min(1)).min(1).max(40),
-    datasetId: z.string().min(1),
-  }),
   EvaluateGate: z.object({
     taskId: z.string().min(1),
     sutId: z.string().min(1).optional(),
@@ -842,22 +846,6 @@ const extras = {
   }),
   ArenaNext: schemas.ArenaPair.nullable(),
   ArenaCreated: z.object({ created: z.number().int().min(0) }),
-  ArenaQueueItem: z.object({
-    id: z.string().uuid(),
-    state: z.enum(['OPEN', 'REVIEW', 'CLOSED']),
-    votes: z.number().int().min(0),
-    expiresAt: z.string(),
-  }),
-  ArenaResult: z.object({
-    id: z.string().uuid(),
-    firstSutId: z.string().min(1),
-    secondSutId: z.string().min(1),
-    outcome: z.enum(['FIRST', 'SECOND', 'TIE', 'BOTH_BAD']),
-    votes: z.number().int().min(0),
-    agreement: z.number().min(0).max(1),
-    judgeOutcome: z.string().nullable(),
-  }),
-  ArenaCalibration: z.object({ count: z.number().int().min(0), kappa: z.number().nullable() }),
   Rubric: z.object({
     id: z.string().regex(/^[A-Za-z0-9._-]{1,80}$/),
     version: z.string().regex(/^[A-Za-z0-9._-]{1,32}$/),
@@ -1075,7 +1063,7 @@ const spec = {
     title: '数据·评测中心控制面契约（前端先行）',
     version: '0.1.0',
     description:
-      'F2.1 账号、项目、成员、配额及审计，以及 F2.2 插件目录、项目登记、配置校验与只写凭证托管接口已实现，其余为待实现目标契约。所有项目资源读写必须在服务层验证项目归属与 RBAC。无数据返回空列表，未知统计返回显式 null。凭证响应只含固定掩码和稳定引用。',
+      '数据·评测中心公开契约，覆盖 F1~F6。除 `GET /projects/{projectId}/overview` 待补齐外，其余操作均有后端实现。所有项目资源读写必须在服务层验证项目归属与 RBAC。无数据返回空列表，未知统计返回显式 null。凭证响应只含固定掩码和稳定引用。',
   },
   servers: [{ url: '/api/v1' }],
   paths,

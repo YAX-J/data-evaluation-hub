@@ -61,6 +61,9 @@ public final class DatasetVersionVO {
     /** 绑定的导入任务，支持页面刷新后继续查看实际任务。 */
     private final String importTaskId;
 
+    /** 版本已绑定的隐私证据摘要；没有真实证据时为空。 */
+    private final PrivacyEvidenceVO privacyEvidence;
+
     /**
      * 创建只读版本视图；只检查字段并复制集合，发布与审核规则由控制面执行。
      *
@@ -76,6 +79,7 @@ public final class DatasetVersionVO {
      * @param leakageStatus 防泄漏审核状态。
      * @param importComplete 是否导入完成。
      * @param importTaskId 导入任务，历史版本可为空。
+     * @param privacyEvidence 隐私证据摘要，缺失时为表示无证据的空引用。
      */
     @JsonCreator
     @Builder(toBuilder = true)
@@ -91,7 +95,8 @@ public final class DatasetVersionVO {
             @JsonProperty("privacyStatus") String privacyStatus,
             @JsonProperty("leakageStatus") String leakageStatus,
             @JsonProperty("importComplete") boolean importComplete,
-            @JsonProperty("importTaskId") String importTaskId) {
+            @JsonProperty("importTaskId") String importTaskId,
+            @JsonProperty("privacyEvidence") PrivacyEvidenceVO privacyEvidence) {
         this.id = ContractChecks.text(id, "id");
         this.version = ContractChecks.text(version, "version");
         this.contentHash = contentHash == null ? null : ContractChecks.hash(contentHash);
@@ -111,5 +116,6 @@ public final class DatasetVersionVO {
         this.leakageStatus = ContractChecks.text(leakageStatus, "leakageStatus");
         this.importComplete = importComplete;
         this.importTaskId = importTaskId;
+        this.privacyEvidence = privacyEvidence;
     }
 }

@@ -31,6 +31,29 @@ function csrfToken(): string | undefined {
   return value ? decodeURIComponent(value) : undefined;
 }
 
+/**
+ * 解析 429 响应的 Retry-After 头，支持秒数与 HTTP 日期两种格式。
+ *
+ * @param value 响应头原文，缺失或非法时返回 undefined。
+ * @param now 当前毫秒时间，便于确定性测试。
+ * @returns 需要退避的秒数。
+ */
+export function parseRetryAfter(value: string | null, now = Date.now()): number | undefined {
+  if (!value) {
+    return undefined;
+  }
+  const text = value.trim();
+  if (/^\d+$/.test(text)) {
+    const seconds = Number(text);
+    return Number.isFinite(seconds) ? Math.max(0, Math.ceil(seconds)) : undefined;
+  }
+  const timestamp = Date.parse(text);
+  if (Number.isNaN(timestamp)) {
+    return undefined;
+  }
+  return Math.max(0, Math.ceil((timestamp - now) / 1000));
+}
+
 export async function request<T>(
   path: string,
   schema: z.ZodType<T>,
@@ -119,29 +142,45 @@ export async function request<T>(
   try {
     payload = format === 'blob' && response.ok ? await response.blob() : await response.json();
   } catch {
-    throw new ApiError(
-      response.ok
+    const retryAfter =
+      response.status === 429 ? parseRetryAfter(response.headers.get('Retry-After')) : undefined;
+    const fallbackMessage = () => {
+      if (response.status === 429) {
+        return retryAfter !== undefined
+          ? `请求过于频繁，请在 ${retryAfter} 秒后重试。`
+          : '请求过于频繁，请稍后重试。';
+      }
+      return response.ok
         ? '接口返回的不是 JSON，请检查 API 地址与网关配置。'
-        : `服务返回 HTTP ${response.status}，请检查后端服务。`,
-      response.status,
-      'INVALID_RESPONSE',
-    );
+        : `服务返回 HTTP ${response.status}，请检查后端服务。`;
+    };
+    throw new ApiError(fallbackMessage(), response.status, 'INVALID_RESPONSE');
   }
   if (!response.ok) {
     const parsed = errorSchema.safeParse(payload);
+    const retryAfter =
+      response.status === 429 ? parseRetryAfter(response.headers.get('Retry-After')) : undefined;
     const resolveFallbackMessage = () => {
       if (response.status === 401) {
         return '会话已过期，请重新登录。';
       } else if (response.status === 403) {
         return '没有访问此资源的权限。';
+      } else if (response.status === 429 && retryAfter !== undefined) {
+        return `请求过于频繁，请在 ${retryAfter} 秒后重试。`;
+      } else if (response.status === 429) {
+        return '请求过于频繁，请稍后重试。';
       } else {
         return `请求失败（HTTP ${response.status}）。`;
       }
     };
 
     const fallback = resolveFallbackMessage();
+    let message = parsed.success ? parsed.data.message : fallback;
+    if (response.status === 429 && retryAfter !== undefined && parsed.success) {
+      message = `${message}（请在 ${retryAfter} 秒后重试）`;
+    }
     throw new ApiError(
-      parsed.success ? parsed.data.message : fallback,
+      message,
       response.status,
       parsed.success ? parsed.data.code : 'HTTP_ERROR',
       parsed.success ? parsed.data.traceId : undefined,

@@ -33,7 +33,7 @@ F2.1 接口、角色矩阵、归档及配额语义见 [控制面契约](../docs/
 
 实现依据：[Spring Security 6.5 CSRF](https://docs.spring.io/spring-security/reference/6.5/servlet/exploits/csrf.html)、[Spring Session JDBC](https://docs.spring.io/spring-session/reference/configuration/jdbc.html)。CSRF 预期值保存在服务器会话中，前端 Cookie 仅发布可读取值，登录及退出后重新生成。
 
-控制面、加工和评测服务需配置至少 32 位 `HUB_INTERNAL_SERVICE_TOKEN`，仅用于服务间受保护调用。浏览器不得持有该值；网关删除外部伪造的同名头。V1 已部署迁移保持不变，V2 由 Flyway 在控制面启动时执行。
+控制面内部接口按调用方拆分凭证：`hub.governance.service-tokens.hub-pipeline` 与 `hub.governance.service-tokens.hub-eval-engine` 分别配置至少 32 位的逗号分隔密钥列表，环境变量为 `HUB_INTERNAL_PIPELINE_TOKENS / HUB_INTERNAL_EVAL_TOKENS`。调用方必须同时发送 `X-Hub-Service` 与 `X-Hub-Service-Token`；列表支持双密钥轮换窗口，但不再接受旧的共享 `HUB_INTERNAL_SERVICE_TOKEN`。浏览器不得持有这些值；网关删除外部伪造的同名头。V1 已部署迁移保持不变，V2 由 Flyway 在控制面启动时执行。
 
 默认根目录 `mvn test` 验证单元测试及本地 HTTP 协议。已有服务占用默认 JAR 或日志时，使用 `mvn -Pisolated-build clean verify`，产物写入根目录 `target/isolated-build/<模块名>`。显式提供专用 `HUB_IT_PG_URL / USERNAME / PASSWORD` 后，`mvn '-Pisolated-build,database-it' clean verify` 额外验证真实 PostgreSQL、会话、HTTP 权限和并发预占；测试只操作自行创建的随机 Schema。
 

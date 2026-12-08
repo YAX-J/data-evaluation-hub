@@ -18,6 +18,7 @@ data-evaluation-hub/
 ├── docs/                           # 架构与建设规划文档
 ├── hub-core/                       # 核心领域契约（DataContract/EvalSample/SUT/SPI接口）
 ├── hub-clients/                    # 内部 OpenFeign 客户端，不依赖服务实现
+├── hub-infra/                      # 无业务逻辑的公共基础设施（共享安全过滤器/配置/SQL 注入策略）
 ├── hub-gateway/                    # 独立 Spring Cloud Gateway 入口
 ├── hub-control-plane/              # Spring Boot 3 控制面（项目空间/RBAC/版本血缘/任务编排）
 ├── hub-pipeline/                   # 数据加工、去重、PII脱敏与合成数据算子引擎
@@ -28,6 +29,7 @@ data-evaluation-hub/
 
 **模块依赖方向约束**（严禁循环依赖）：
 - `hub-core` 不得依赖其他业务模块，**只写领域模型、数据契约和接口规范，不写业务逻辑**。模型使用 Lombok、Jackson 与 Jakarta Validation 注解；业务实现按职责放在其他模块。
+- `hub-infra` 只放无业务逻辑的公共基础设施（共享安全过滤器、授权配置与 SQL 注入策略），可依赖 `hub-core`、`hub-clients` 与通用框架；业务服务可按需依赖它，它不得依赖 `hub-control-plane`、`hub-pipeline`、`hub-eval-engine`、`hub-sdk` 等任何可部署业务服务模块。
 - `hub-control-plane`、`hub-pipeline`、`hub-eval-engine`、`hub-sdk` 均直接依赖 `hub-core`，复用其中的领域模型、DTO、VO、BO 与接口规范，不在各业务模块重复定义同名或同职责的数据对象。
 - `hub-pipeline` 与 `hub-eval-engine` 之间通过 `hub-core` 定义的事件/契约及控制面调度交互，禁止直接耦合彼此内部实现。
 - 网关、控制面、加工与评测引擎是四个独立部署的 Spring Boot 应用，业务服务之间禁止添加实现模块的 Maven 依赖。内部同步调用通过 `hub-clients`，长任务通过异步任务与事件契约交互。

@@ -1,6 +1,8 @@
 package com.hub.controlplane.controller.task;
 
 import com.hub.clients.eval.InferenceServiceSignature;
+import com.hub.controlplane.service.auth.InternalCaller;
+import com.hub.controlplane.service.auth.InternalScope;
 import com.hub.controlplane.service.auth.InternalServiceGuard;
 import com.hub.controlplane.service.auth.SessionCsrfService;
 import com.hub.controlplane.service.task.InferenceTasks;
@@ -81,6 +83,7 @@ public class InternalInferenceController {
     /**
      * 按真实用户会话发起受控任务。
      *
+     * @param caller 调用方服务标识。
      * @param token 内部服务身份。
      * @param projectId 项目。
      * @param key 幂等键。
@@ -90,12 +93,13 @@ public class InternalInferenceController {
      */
     @PostMapping("/internal/v1/projects/{projectId}/inference-submissions")
     public TaskRunVO submit(
-            @RequestHeader("X-Hub-Service-Token") String token,
+            @RequestHeader(value = "X-Hub-Service", required = false) String caller,
+            @RequestHeader(value = "X-Hub-Service-Token", required = false) String token,
             @PathVariable String projectId,
             @RequestHeader("Idempotency-Key") String key,
             @Valid @RequestBody InferenceSubmission submission,
             HttpServletRequest request) {
-        service.require(token);
+        service.require(InternalScope.INFERENCE, caller, token);
         csrf.verify(request);
         return tasks.submit(projectId, key, submission);
     }
@@ -103,6 +107,7 @@ public class InternalInferenceController {
     /**
      * 读取当前租约绑定的评测样本页。
      *
+     * @param caller 调用方服务标识。
      * @param token 内部服务令牌。
      * @param projectId 项目。
      * @param taskId 任务。
@@ -113,13 +118,14 @@ public class InternalInferenceController {
      */
     @GetMapping("/internal/v1/projects/{projectId}/inference-tasks/{taskId}/samples")
     public List<DatasetSampleVO> samples(
-            @RequestHeader("X-Hub-Service-Token") String token,
+            @RequestHeader(value = "X-Hub-Service", required = false) String caller,
+            @RequestHeader(value = "X-Hub-Service-Token", required = false) String token,
             @PathVariable String projectId,
             @PathVariable String taskId,
             @RequestHeader("X-Hub-Lease") String lease,
             @RequestParam @Min(0) long offset,
             @RequestParam @Min(1) @Max(512) int size) {
-        service.require(token);
+        service.require(InternalScope.INFERENCE, caller, token);
         return tasks.samples(projectId, taskId, lease, offset, size);
     }
 
@@ -128,6 +134,7 @@ public class InternalInferenceController {
      *
      * @param projectId 项目。
      * @param taskId 任务。
+     * @param caller 调用方服务标识，只允许评测引擎。
      * @param lease 当前租约。
      * @param time 请求时间。
      * @param nonce 一次性请求标识。
@@ -140,13 +147,14 @@ public class InternalInferenceController {
     public void consume(
             @PathVariable String projectId,
             @PathVariable String taskId,
+            @RequestHeader(value = "X-Hub-Service", required = false) String caller,
             @RequestHeader("X-Hub-Lease") String lease,
             @RequestHeader("X-Hub-Signature-Time") long time,
             @RequestHeader("X-Hub-Signature-Nonce") String nonce,
             @RequestHeader("X-Hub-Signature") String signature,
             HttpServletRequest request,
             HttpServletResponse response) throws IOException {
-        if (!request.isSecure() || signingKey.length() < 32
+        if (!InternalCaller.EVAL_ENGINE.matches(caller) || !request.isSecure() || signingKey.length() < 32
                 || !projectId.matches("[A-Za-z0-9_-]{1,128}") || !taskId.matches("[A-Za-z0-9_-]{1,128}")
                 || !lease.matches("[A-Za-z0-9_-]{24,128}")
                 || !nonce.matches("[0-9a-f]{32}") || !signature.matches("[0-9a-f]{64}")

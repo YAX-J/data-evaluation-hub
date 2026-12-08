@@ -31,7 +31,8 @@ import {
   StatusTag,
 } from '../components/common';
 import { ResourceSelect } from '../components/ResourceSelect';
-import { formatDate, formatNumber, isRunning } from '../lib/pipeline';
+import { ArenaQueuePanel } from '../components/ArenaPanels';
+import { formatDate, formatNumber, isRunning, isTerminalStatus } from '../lib/pipeline';
 
 function SampleScores({ taskId }: { taskId: string }) {
   const [page, setPage] = useState(1);
@@ -103,6 +104,55 @@ function ReportView({ taskId }: { taskId: string }) {
     }),
     [metric],
   );
+  // 雷达图只使用所有被测版本都有真实值的维度；缺失维度直接排除，不用 0 分冒充。
+  const radar = useMemo(() => {
+    const metrics = report.data?.metrics || [];
+    const sutNames = new Map<string, string>();
+    metrics.forEach((item) =>
+      item.values.forEach((value) => sutNames.set(value.sutId, value.sutName)),
+    );
+    const sutIds = [...sutNames.keys()];
+    const complete = metrics.filter((item) =>
+      sutIds.every((sutId) => item.values.some((value) => value.sutId === sutId)),
+    );
+    if (sutIds.length < 2 || complete.length < 2) {
+      return undefined;
+    }
+    const radarOption: EChartsOption = {
+      color: ['#4267d5', '#20a779', '#d97706', '#8b5cf6', '#0891b2', '#e05252', '#64748b'],
+      tooltip: { trigger: 'item' },
+      legend: { top: 0, type: 'scroll' },
+      radar: {
+        radius: '62%',
+        splitNumber: 4,
+        axisName: { color: '#63718a' },
+        indicator: complete.map((item) => {
+          const max = Math.max(...item.values.map((value) => value.value));
+          return {
+            name: item.unit ? `${item.name}（${item.unit}）` : item.name,
+            max: max > 0 ? max : 1,
+          };
+        }),
+      },
+      series: [
+        {
+          type: 'radar',
+          symbolSize: 4,
+          data: sutIds.map((sutId) => ({
+            name: sutNames.get(sutId),
+            value: complete.map(
+              (item) => item.values.find((value) => value.sutId === sutId)!.value,
+            ),
+          })),
+        },
+      ],
+    };
+    return {
+      option: radarOption,
+      dimensionCount: complete.length,
+      skipped: metrics.length - complete.length,
+    };
+  }, [report.data]);
   const download = useMutation({
     mutationFn: async (format: 'md' | 'xlsx' | 'pdf') => {
       const file = await api.reportExport(projectId, taskId, format);
@@ -196,6 +246,30 @@ function ReportView({ taskId }: { taskId: string }) {
                   },
                 ]}
               />
+              <div className="section-heading">
+                <div>
+                  <h3>多模型能力雷达</h3>
+                  <p>仅使用每个被测版本都存在的真实指标维度。</p>
+                </div>
+                {radar && <span className="muted">{radar.dimensionCount} 个完整维度</span>}
+              </div>
+              {radar ? (
+                <>
+                  <Chart option={radar.option} label="多模型多维度能力雷达" height={360} />
+                  {radar.skipped > 0 && (
+                    <Alert
+                      type="warning"
+                      showIcon
+                      message={`${radar.skipped} 个维度缺少全部被测对象的评分，未在雷达图中合成。`}
+                    />
+                  )}
+                </>
+              ) : (
+                <EmptyState
+                  title="暂无可比较的完整维度"
+                  description="雷达图需要至少两个被测版本，且同一维度均有真实评分。"
+                />
+              )}
             </>
           ) : (
             <EmptyState title="报告暂无指标" />
@@ -511,7 +585,11 @@ export default function EvaluationDetail() {
   const query = useProjectQuery(
     ['evaluation', taskId],
     (p, signal) => api.task(p, taskId, signal),
-    { poll: true, enabled: !switchRequired },
+    {
+      poll: true,
+      enabled: !switchRequired,
+      pollWhile: (task) => !task || !isTerminalStatus(task.status),
+    },
   );
   const action = useMutation({
     mutationFn: (type: 'cancel' | 'resume') => api.taskAction(projectId, taskId, type),
@@ -668,6 +746,24 @@ export default function EvaluationDetail() {
                       key: 'comparison',
                       label: '基线对比',
                       children: <Comparison taskId={taskId} sutIds={task.sutIds} />,
+                    },
+                    {
+                      key: 'arena',
+                      label: '人工盲测',
+                      children: (
+                        <>
+                          <div className="section-heading">
+                            <div>
+                              <h2>盲测生命周期</h2>
+                              <p>查看待仲裁对比、手动封箱并校准人机一致性。</p>
+                            </div>
+                            <Link to={`/arena?evaluationId=${encodeURIComponent(taskId)}`}>
+                              打开盲测评审
+                            </Link>
+                          </div>
+                          <ArenaQueuePanel evaluationId={taskId} />
+                        </>
+                      ),
                     },
                   ]}
                 />

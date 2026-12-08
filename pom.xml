@@ -10,6 +10,7 @@
   <modules>
     <module>hub-core</module>
     <module>hub-clients</module>
+    <module>hub-infra</module>
     <module>hub-gateway</module>
     <module>hub-control-plane</module>
     <module>hub-pipeline</module>
@@ -36,6 +37,9 @@
     <!-- 可为验收指定输出根目录，避免覆盖正在运行的服务 JAR。 -->
     <isolated-build.directory>${maven.multiModuleProjectDirectory}/target/isolated-build</isolated-build.directory>
     <lombok.version>1.18.36</lombok.version>
+    <spotless.version>2.44.2</spotless.version>
+    <checkstyle.version>3.6.0</checkstyle.version>
+    <jacoco.version>0.8.12</jacoco.version>
   </properties>
   <dependencyManagement>
     <!-- BOM 只统一版本，不会自动为 core 引入 Spring 等运行时依赖。 -->
@@ -93,6 +97,11 @@
         <artifactId>hub-core</artifactId>
         <version>${project.version}</version>
       </dependency>
+      <dependency>
+        <groupId>com.hub</groupId>
+        <artifactId>hub-infra</artifactId>
+        <version>${project.version}</version>
+      </dependency>
     </dependencies>
   </dependencyManagement>
   <dependencies>
@@ -141,6 +150,78 @@
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-surefire-plugin</artifactId>
         <version>3.2.5</version>
+      </plugin>
+      <!--
+        工程护栏：Spotless 只做无争议的空白/换行/未使用导包清理，不对存量代码做整体重排；
+        Checkstyle 覆盖 docs/code-style.md 中可零误报校验的子集；JaCoCo 仅生成报告，不设强制阈值。
+        三者均绑定在 verify 阶段，mvn test 不受影响。
+      -->
+      <plugin>
+        <groupId>com.diffplug.spotless</groupId>
+        <artifactId>spotless-maven-plugin</artifactId>
+        <version>${spotless.version}</version>
+        <configuration>
+          <java>
+            <includes>
+              <include>src/main/java/**/*.java</include>
+              <include>src/test/java/**/*.java</include>
+            </includes>
+            <removeUnusedImports/>
+            <trimTrailingWhitespace/>
+            <endWithNewline/>
+          </java>
+        </configuration>
+        <executions>
+          <execution>
+            <id>spotless-check</id>
+            <phase>verify</phase>
+            <goals>
+              <goal>check</goal>
+            </goals>
+          </execution>
+        </executions>
+      </plugin>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-checkstyle-plugin</artifactId>
+        <version>${checkstyle.version}</version>
+        <configuration>
+          <configLocation>${maven.multiModuleProjectDirectory}/config/checkstyle.xml</configLocation>
+          <inputEncoding>UTF-8</inputEncoding>
+          <consoleOutput>true</consoleOutput>
+          <failOnViolation>true</failOnViolation>
+          <violationSeverity>warning</violationSeverity>
+          <includeTestSourceDirectory>true</includeTestSourceDirectory>
+        </configuration>
+        <executions>
+          <execution>
+            <id>checkstyle-check</id>
+            <phase>verify</phase>
+            <goals>
+              <goal>check</goal>
+            </goals>
+          </execution>
+        </executions>
+      </plugin>
+      <plugin>
+        <groupId>org.jacoco</groupId>
+        <artifactId>jacoco-maven-plugin</artifactId>
+        <version>${jacoco.version}</version>
+        <executions>
+          <execution>
+            <id>jacoco-prepare-agent</id>
+            <goals>
+              <goal>prepare-agent</goal>
+            </goals>
+          </execution>
+          <execution>
+            <id>jacoco-report</id>
+            <phase>verify</phase>
+            <goals>
+              <goal>report</goal>
+            </goals>
+          </execution>
+        </executions>
       </plugin>
     </plugins>
   </build>

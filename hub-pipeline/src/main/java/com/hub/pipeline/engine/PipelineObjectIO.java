@@ -8,6 +8,7 @@ import com.hub.core.enums.ErrorCode;
 import com.hub.core.enums.Modality;
 import com.hub.core.exception.HubException;
 import com.hub.core.model.DataSample;
+import com.hub.infra.security.PipelinePrivacyProof;
 import com.hub.pipeline.contract.DataSampleService;
 import com.hub.pipeline.entity.pipeline.PipelineShardEntity;
 import com.hub.pipeline.infrastructure.ObjectStorageProperties;
@@ -86,6 +87,25 @@ public class PipelineObjectIO {
             PipelineShardEntity shard,
             String inputVersionId,
             Consumer<DataSample> consumer) {
+        read(bucket, shard, inputVersionId, consumer, false);
+    }
+
+    /**
+     * 读取精确对象分片并按需计算字节指纹，签名使用与样本读取相同的临时文件。
+     *
+     * @param bucket 受控私有桶。
+     * @param shard 精确对象版本。
+     * @param inputVersionId 固定血缘输入。
+     * @param consumer 标准样本消费回调。
+     * @param fingerprint 是否需要为终点覆盖生成内容摘要。
+     * @return 分片摘要，不需要时为空。
+     */
+    public String read(
+            String bucket,
+            PipelineShardEntity shard,
+            String inputVersionId,
+            Consumer<DataSample> consumer,
+            boolean fingerprint) {
         Path path = null;
 
         try {
@@ -156,6 +176,8 @@ public class PipelineObjectIO {
                     throw new HubException(ErrorCode.CONFLICT, "PIPELINE_SHARD_COUNT_MISMATCH");
                 }
             }
+
+            return fingerprint ? PipelinePrivacyProof.fingerprint(path) : null;
         } catch (HubException exception) {
             throw exception;
         } catch (Exception exception) {

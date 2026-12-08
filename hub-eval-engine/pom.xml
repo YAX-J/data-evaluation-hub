@@ -10,6 +10,8 @@
     <!-- 复用 core 的 SUT、评测和门禁契约，后续业务实现留在本模块。 -->
     <dependency><groupId>com.hub</groupId><artifactId>hub-core</artifactId></dependency>
     <dependency><groupId>com.hub</groupId><artifactId>hub-clients</artifactId></dependency>
+    <!-- 复用共享的项目授权过滤器，权限映射仍由本服务策略提供。 -->
+    <dependency><groupId>com.hub</groupId><artifactId>hub-infra</artifactId></dependency>
     <dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-web</artifactId></dependency>
     <dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-actuator</artifactId></dependency>
     <dependency><groupId>org.springframework.cloud</groupId><artifactId>spring-cloud-starter-loadbalancer</artifactId></dependency>

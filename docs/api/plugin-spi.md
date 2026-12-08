@@ -25,7 +25,7 @@ public interface SutAdapter {
 }
 ```
 
-接口对参数、结果、类型和哈希声明了校验注解。配置哈希必须为 SHA-256 小写十六进制；其确定性算法由适配器实现。F1.2 的测试桩返回固定测试值，不代表已实现生产配置哈希或真实网络适配器。
+接口对参数、结果、类型和哈希声明了校验注解。配置哈希必须为 SHA-256 小写十六进制；其确定性算法由适配器实现。F1.2 的测试桩返回固定测试值，仅用于契约验证；生产适配器在 D7 落地，见 [接口与契约说明](./README.md)。
 
 `SutConfig` 字段：
 
@@ -113,12 +113,12 @@ List<SutAdapter> adapters = ServiceLoader.load(SutAdapter.class).stream()
 
 接口约束位于方法参数、返回值及列表元素上。普通 Java 调用和 ServiceLoader **不会自动执行方法校验**：Spring 业务实现需使用 `@Validated`，非 Spring 调用方需在调用前后使用 Jakarta `ExecutableValidator`。输入输出的字段约束不代替项目授权、样本归属、分区隔离、版本一致性或沙箱执行要求。
 
-F1.2 将 Echo SUT、逐条过滤、批量透传、单点评分和成对平局五个 provider 放在 core 的测试源码和测试注册文件中。它们不进入生产 JAR。F2.2 已在执行服务实现真实 SPI/Spring 发现，并在控制面实现项目登记；可登记实现还须实现 PluginDescriptorProvider 提供版本化元信息和配置 Schema，详见 [注册中心约定](./plugin-registry-vault.md)。实际业务适配器/算子/评测器及门禁判定仍由后续功能实现。
+F1.2 将 Echo SUT、逐条过滤、批量透传、单点评分和成对平局五个 provider 放在 core 的测试源码和测试注册文件中。它们不进入生产 JAR。F2.2 已在执行服务实现真实 SPI/Spring 发现，并在控制面实现项目登记；可登记实现还须实现 PluginDescriptorProvider 提供版本化元信息和配置 Schema，详见 [注册中心约定](./plugin-registry-vault.md)。实际业务适配器、算子、评测器与门禁判定已在 D5~D12 落地：SUT 适配器位于 `hub-eval-engine` → `com.hub.eval.sut`，客观指标、裁判与沙箱位于 `com.hub.eval.evaluator.*`，清洗、去重、脱敏与合成算子在 `hub-pipeline` → `com.hub.pipeline.operator.*`，门禁判定在 `com.hub.eval.gate`。其中 `SemanticDeduplicationOperator`（F4.3 语义去重）与 `LeakageSimilarityProvider`（F3.3 向量相似度）属于外部可插拔 SPI，仓库内无内置实现。
 
 ## 7. 验证
 
-仓库根目录使用 Java 21 执行 `mvn dependency:tree -Dverbose` 与 `mvn clean test`。测试覆盖 ServiceLoader 发现及调用、方法参数/返回值/列表元素校验、共享对象 JSON 往返、三种门禁规则多态、未知类型拒绝、深层不可变、未知观测、分值边界及异常字段。
+仓库根目录使用 Java 21 执行 `mvn dependency:tree -Dverbose` 与 `mvn -B -Pisolated-build clean verify`。测试覆盖 ServiceLoader 发现及调用、方法参数/返回值/列表元素校验、共享对象 JSON 往返、三种门禁规则多态、未知类型拒绝、深层不可变、未知观测、分值边界及异常字段。
 
-本次验收全仓库 157 项测试通过，其中 F1.2 新增 85 项；core 91 项、控制面 15 项、流水线 51 项。
+当时快照（2026-12-02）：全仓库 157 项测试通过，其中 F1.2 新增 85 项；core 91 项、控制面 15 项、流水线 51 项。当前默认构建口径为 `mvn -B -Pisolated-build clean verify`，450 项通过、1 项跳过，见 [仓库 README](../../README.md)。
 
 core 的运行时依赖仍只有 Jackson 注解和 Jakarta Validation API，Lombok 为 provided；新增 Hibernate Validator 仅用于测试，不引入 Spring 或业务实现。

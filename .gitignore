@@ -4,6 +4,7 @@ hub-web/coverage/
 hub-web/.env.local
 hub-web/.env.*.local
 hub-web/test-results/
+hub-web/playwright-report/
 hub-web/.qa/
 *.log
 *.tsbuildinfo

@@ -169,6 +169,12 @@ export function DatasetSharing({
   return (
     <>
       <Alert type="info" message="仅共享审批指定的已发布版本，后续草稿和未来版本须另行申请。" />
+      <Alert
+        type="warning"
+        showIcon
+        message="共享与跨项目引用必须绑定隐私证据"
+        description="仅当版本已发布、隐私与防泄漏均通过，且存在自动脱敏算子执行证据或管理员人工确认记录时才可共享。缺少证据时后端会拒绝申请或审批，前端不会代填结论。"
+      />
       <div className="inline-actions">
         <Button disabled={!can('DATASET_WRITE')} onClick={() => setOpen(true)}>
           申请共享版本
@@ -266,6 +272,15 @@ export function DatasetSharing({
           })
         }
       >
+        <Alert
+          type="warning"
+          showIcon
+          message={
+            decision?.approved
+              ? '批准前请核实该版本具备隐私证据；缺少证据时后端会拒绝本次审批。'
+              : '拒绝申请不需要隐私证据，请记录拒绝依据。'
+          }
+        />
         <Form.Item
           name="reason"
           label="审批依据"

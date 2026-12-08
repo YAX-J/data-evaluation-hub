@@ -122,6 +122,9 @@ class GovernanceHttpIT {
     /** 测试专用服务密钥，不是部署凭证。 */
     private static final String SERVICE_TOKEN = "test-service-token-" + UUID.randomUUID();
 
+    /** 加工服务使用不同凭证，以实际服务边界验证领取及回报。 */
+    private static final String PIPELINE_SERVICE_TOKEN = "test-pipeline-token-" + UUID.randomUUID();
+
     /** JSON 映射器。 */
     private static final ObjectMapper JSON = new ObjectMapper();
 
@@ -188,7 +191,10 @@ class GovernanceHttpIT {
         registry.add("spring.datasource.password", () -> password);
         registry.add("spring.flyway.default-schema", () -> SCHEMA);
         registry.add("spring.flyway.schemas", () -> SCHEMA);
-        registry.add("hub.governance.internal-token", () -> SERVICE_TOKEN);
+        registry.add(
+                "hub.governance.service-tokens.hub-pipeline", () -> PIPELINE_SERVICE_TOKEN);
+        registry.add(
+                "hub.governance.service-tokens.hub-eval-engine", () -> SERVICE_TOKEN);
     }
 
     /**
@@ -210,7 +216,7 @@ class GovernanceHttpIT {
                                         .encodeToString(
                                                 "12345678901234567890123456789012"
                                                         .getBytes(StandardCharsets.UTF_8)))));
-        when(pipeline.plugins(SERVICE_TOKEN)).thenReturn(List.of(descriptor("Fixture")));
+        when(pipeline.plugins(PIPELINE_SERVICE_TOKEN)).thenReturn(List.of(descriptor("Fixture")));
         when(evaluation.plugins(SERVICE_TOKEN)).thenReturn(List.of());
         admin = browser();
         login(admin, "root-admin");
@@ -849,7 +855,7 @@ class GovernanceHttpIT {
      * @param path 完整 API 路径。
      * @param body JSON 请求体，空时不发送正文。
      * @param withCsrf 是否发送会话中的真实 CSRF。
-     * @param internal 是否提供测试服务密钥。
+     * @param internal 是否提供测试服务密钥与调用方标识。
      * @return 真实响应。
      * @throws Exception 请求失败。
      */
@@ -861,6 +867,24 @@ class GovernanceHttpIT {
             boolean withCsrf,
             boolean internal)
             throws Exception {
+        return send(client, method, path, body, withCsrf, internal ? "hub-eval-engine" : null);
+    }
+
+    /**
+     * 发出指定已配置服务身份的请求，验证不同服务的权限边界。
+     *
+     * @param client 浏览器会话。
+     * @param method HTTP 方法。
+     * @param path 完整 API 路径。
+     * @param body JSON 请求体。
+     * @param withCsrf 是否发送会话 CSRF。
+     * @param service 调用方标识，公开请求为空。
+     * @return 真实响应。
+     * @throws Exception 请求失败。
+     */
+    private HttpResponse<String> send(
+            HttpClient client, String method, String path, Object body, boolean withCsrf, String service)
+            throws Exception {
         var request =
                 HttpRequest.newBuilder(uri(path))
                         .timeout(Duration.ofSeconds(15))
@@ -869,8 +893,9 @@ class GovernanceHttpIT {
         if (withCsrf) {
             request.header("X-XSRF-TOKEN", csrf(client));
         }
-        if (internal) {
-            request.header("X-Hub-Service-Token", SERVICE_TOKEN);
+        if (service != null) {
+            request.header("X-Hub-Service", service);
+            request.header("X-Hub-Service-Token", "hub-pipeline".equals(service) ? PIPELINE_SERVICE_TOKEN : SERVICE_TOKEN);
         }
         if (body != null) {
             request.header("Content-Type", "application/json");
@@ -1077,7 +1102,7 @@ class GovernanceHttpIT {
                         Map.of("parameters", Map.of()),
                         true,
                         false));
-        when(pipeline.plugins(SERVICE_TOKEN)).thenReturn(List.of(descriptor("Changed")));
+        when(pipeline.plugins(PIPELINE_SERVICE_TOKEN)).thenReturn(List.of(descriptor("Changed")));
         expect(
                 409,
                 send(
@@ -1087,7 +1112,7 @@ class GovernanceHttpIT {
                         Map.of("parameters", Map.of("limit", 2)),
                         true,
                         false));
-        when(pipeline.plugins(SERVICE_TOKEN)).thenReturn(List.of(descriptor("Fixture")));
+        when(pipeline.plugins(PIPELINE_SERVICE_TOKEN)).thenReturn(List.of(descriptor("Fixture")));
         var disabled =
                 expect(
                         200,
@@ -1117,7 +1142,7 @@ class GovernanceHttpIT {
                         Map.of("status", "ACTIVE", "expectedRevision", 1),
                         true,
                         false));
-        when(pipeline.plugins(SERVICE_TOKEN))
+        when(pipeline.plugins(PIPELINE_SERVICE_TOKEN))
                 .thenThrow(new IllegalStateException("downstream unavailable"));
         expect(503, send(admin, "GET", base + "/plugin-catalog", null, false, false));
 
@@ -1591,7 +1616,12 @@ class GovernanceHttpIT {
                         .asText();
         var request =
                 Map.of("workerId", "worker-1", "types", List.of("EVALUATION", "GATE_EVALUATION"));
+        assertEquals(2L, taskMapper.runningCount(project), "两个新入队任务均应计入在途统计");
         expect(403, send(admin, "POST", "/internal/v1/tasks/claim", request, false, false));
+        var forbidden = expect(403, send(admin, "POST", "/internal/v1/tasks/claim", request, false, "hub-pipeline"));
+        assertTrue(!forbidden.has("payload") && !forbidden.has("leaseToken"));
+        expect(403, send(admin, "POST", "/internal/v1/tasks/claim",
+                Map.of("workerId", "worker-1", "types", List.of("PIPELINE")), false, "hub-eval-engine"));
         var lease =
                 expect(200, send(admin, "POST", "/internal/v1/tasks/claim", request, false, true));
         assertEquals(high, lease.path("task").path("id").asText());
@@ -1613,6 +1643,7 @@ class GovernanceHttpIT {
                                 3,
                                 "cost",
                                 0.1));
+        expect(403, send(admin, "POST", observations, update, false, "hub-pipeline"));
         expect(200, send(admin, "POST", observations, update, false, true));
 
         try (var connection = connection();

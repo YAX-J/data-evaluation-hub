@@ -1,12 +1,10 @@
 package com.hub.controlplane.controller.task;
 
+import com.hub.controlplane.service.auth.InternalScope;
 import com.hub.controlplane.service.auth.InternalServiceGuard;
 import com.hub.controlplane.service.task.TaskService;
 import com.hub.core.dto.task.TaskClaimRequest;
 import com.hub.core.dto.task.TaskUpdateRequest;
-import com.hub.core.enums.ErrorCode;
-import com.hub.core.enums.TaskType;
-import com.hub.core.exception.HubException;
 import com.hub.core.vo.task.TaskLeaseVO;
 import com.hub.core.vo.task.TaskRunVO;
 import io.swagger.v3.oas.annotations.Hidden;
@@ -26,7 +24,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RequiredArgsConstructor
 public class InternalTaskController {
 
-    /** 受控服务身份校验。 */
+    /** 受控服务身份与调用方范围校验。 */
     private final InternalServiceGuard guard;
 
     /** 持久化状态机。 */
@@ -35,28 +33,25 @@ public class InternalTaskController {
     /**
      * 领取远程执行服务拥有的任务；本地导入不通过远程领取。
      *
-     * @param token 服务密钥。
+     * @param caller 调用方服务标识。
+     * @param token 调用方服务密钥。
      * @param request Worker 能力。
      * @return 租约或 null。
      */
     @PostMapping("/internal/v1/tasks/claim")
     public TaskLeaseVO claim(
+            @RequestHeader(value = "X-Hub-Service", required = false) String caller,
             @RequestHeader(value = "X-Hub-Service-Token", required = false) String token,
             @Valid @RequestBody TaskClaimRequest request) {
-        guard.require(token);
-
-        if (request.getTypes().contains(TaskType.DATASET_IMPORT)
-                || request.getTypes().contains(TaskType.LEAKAGE_SCAN)) {
-            throw new HubException(ErrorCode.FORBIDDEN, "数据导入与泄漏扫描由控制面内置 Worker 执行");
-        }
-
-        return tasks.claim(request);
+        var worker = guard.require(InternalScope.TASK_WORKER, caller, token);
+        return tasks.claim(worker, request);
     }
 
     /**
      * 上报心跳、断点或结束结果，任务租约失效则拒绝。
      *
-     * @param token 服务密钥。
+     * @param caller 调用方服务标识。
+     * @param token 调用方服务密钥。
      * @param projectId 项目。
      * @param id 任务。
      * @param request 当前代次累计观测。
@@ -64,11 +59,12 @@ public class InternalTaskController {
      */
     @PostMapping("/internal/v1/projects/{projectId}/tasks/{id}/observations")
     public TaskRunVO update(
+            @RequestHeader(value = "X-Hub-Service", required = false) String caller,
             @RequestHeader(value = "X-Hub-Service-Token", required = false) String token,
             @PathVariable String projectId,
             @PathVariable String id,
             @Valid @RequestBody TaskUpdateRequest request) {
-        guard.require(token);
-        return tasks.update(projectId, id, request);
+        var worker = guard.require(InternalScope.TASK_WORKER, caller, token);
+        return tasks.update(worker, projectId, id, request);
     }
 }

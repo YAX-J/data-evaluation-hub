@@ -2,6 +2,7 @@ package com.hub.eval.config;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -15,6 +16,8 @@ import com.hub.clients.controlplane.ControlPlaneClient;
 import com.hub.core.dto.auth.AuthorizationRequest;
 import com.hub.core.enums.Permission;
 import com.hub.core.vo.auth.SessionVO;
+import com.hub.infra.security.AuthorizationProperties;
+import com.hub.infra.security.ProjectAuthorizationFilter;
 import feign.FeignException;
 import feign.Request;
 import feign.Response;
@@ -51,9 +54,11 @@ class ProjectAuthorizationFilterTest {
     /** 初始化受信服务配置。 */
     @BeforeEach
     void setup() {
+        properties.setServiceId("hub-eval-engine");
         properties.setInternalToken("test-service-token-with-at-least-32-characters");
         when(provider.getIfAvailable()).thenReturn(control);
-        filter = new ProjectAuthorizationFilter(properties, provider, new ObjectMapper());
+        filter = new ProjectAuthorizationFilter(properties, provider, new ObjectMapper(),
+                new EvalProjectPermissionResolver());
     }
 
     /**
@@ -124,6 +129,8 @@ class ProjectAuthorizationFilterTest {
         var chain = mock(FilterChain.class);
         filter.doFilter(request, response, chain);
         assertEquals("verified", request.getAttribute("hub.subject"));
+        assertEquals("p", request.getAttribute("hub.authorizedProject"));
+        assertEquals(Permission.EVAL_WRITE, request.getAttribute("hub.authorizedPermission"));
         var argument = ArgumentCaptor.forClass(AuthorizationRequest.class);
         verify(control)
                 .authorize(
@@ -137,6 +144,27 @@ class ProjectAuthorizationFilterTest {
         verify(chain).doFilter(request, response);
     }
 
+    /** 按项目后的首个业务段映射写权限，联机门禁回调跳过用户授权。 */
+    @Test
+    void mapsProjectDomainToRequiredPermission() {
+        var resolver = new EvalProjectPermissionResolver();
+        assertEquals(Permission.PROJECT_READ, resolver.resolve("GET", "/api/v1/projects/p/evaluations"));
+        assertEquals(Permission.EVAL_WRITE, resolver.resolve("POST", "/api/v1/projects/p/evaluations"));
+        assertEquals(Permission.GATE_WRITE, resolver.resolve("POST", "/api/v1/projects/p/gates/policy/runs"));
+        assertEquals(Permission.GATE_WRITE, resolver.resolve("POST", "/api/v1/projects/p/gate-results/result"));
+        assertEquals(Permission.SUT_WRITE, resolver.resolve("PUT", "/api/v1/projects/p/suts/target"));
+        assertEquals(
+                Permission.DATASET_WRITE,
+                resolver.resolve("POST", "/api/v1/projects/p/evaluations/run/feedback"));
+        assertEquals(Permission.ARENA_REVIEW, resolver.resolve("GET", "/api/v1/projects/p/arena/next"));
+        assertEquals(Permission.ARENA_REVIEW, resolver.resolve("POST", "/api/v1/projects/p/arena/pair/votes"));
+        assertEquals(Permission.EVAL_WRITE, resolver.resolve("POST", "/api/v1/projects/p/arena/pair/cancel"));
+        assertNull(resolver.resolve("POST", "/api/v1/projects/p/gates/policy/webhooks/gitlab/binding"));
+        assertEquals(
+                Permission.PROJECT_READ,
+                resolver.resolve("GET", "/api/v1/projects/p/gates/policy/webhooks/gitlab/binding"));
+    }
+
     /**
      * 缺少受控服务密钥不能降级为仅信任 Cookie。
      *
@@ -145,6 +173,21 @@ class ProjectAuthorizationFilterTest {
     @Test
     void refusesUnconfiguredServiceIdentity() throws Exception {
         properties.setInternalToken(null);
+        var response = new MockHttpServletResponse();
+        var chain = mock(FilterChain.class);
+        filter.doFilter(request("GET", "/api/v1/projects/p/evaluations"), response, chain);
+        assertEquals(503, response.getStatus());
+        verifyNoInteractions(control, chain);
+    }
+
+    /**
+     * 缺少调用方标识时同样失败关闭，不能只凭密钥调用控制面。
+     *
+     * @throws Exception 过滤器失败。
+     */
+    @Test
+    void refusesUnconfiguredCallerIdentity() throws Exception {
+        properties.setServiceId(" ");
         var response = new MockHttpServletResponse();
         var chain = mock(FilterChain.class);
         filter.doFilter(request("GET", "/api/v1/projects/p/evaluations"), response, chain);

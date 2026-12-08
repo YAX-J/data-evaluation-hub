@@ -309,7 +309,7 @@ public class DatasetFiles {
                             new ObjectMapper()
                                     .readValue(record.get("tags").toString(), List.class));
                     values.add(
-                            converter.convert(
+                            converter.convertStored(
                                     raw,
                                     new DatasetImportRequest("preview", DataSplit.EVAL, null, null),
                                     Modality.valueOf(record.get("modality").toString()),

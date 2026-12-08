@@ -20,16 +20,23 @@ import { useProjectQuery, useWorkspace, errorMessage } from '../context';
 import {
   CreateModal,
   DataTable,
-  JsonField,
   JsonView,
   PageHeader,
   PermissionButton,
   QueryState,
   StatusTag,
 } from '../components/common';
+import {
+  isSimpleConfigSchema,
+  PluginConfigFields,
+  PluginConfigModeSwitch,
+  pluginConfigInitialValues,
+  readPluginConfig,
+  type PluginConfigMode,
+} from '../components/PluginConfigForm';
 import { ResourceSelect } from '../components/ResourceSelect';
-import { formatDate, parseObject, validateDag } from '../lib/pipeline';
-import type { Pipeline } from '../services/contracts';
+import { formatDate, isTerminalStatus, validateDag } from '../lib/pipeline';
+import type { Pipeline, Plugin } from '../services/contracts';
 
 type OperatorNode = Node<{ label: string; pluginId: string; config: Record<string, unknown> }>;
 
@@ -48,10 +55,28 @@ export default function PipelineEditor() {
   const runs = useProjectQuery(
     ['pipeline-runs', pipelineId, runPage],
     (p, signal) => api.pipelineRuns(p, pipelineId!, runPage, signal),
-    { enabled: !!pipelineId, poll: !!pipelineId },
+    {
+      enabled: !!pipelineId,
+      poll: !!pipelineId,
+      pollWhile: (page) => !page || page.items.some((run) => !isTerminalStatus(run.status)),
+    },
   );
   const [nodes, setNodes, onNodesChange] = useNodesState<OperatorNode>([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
+  // 节点只保存项目插件登记 ID，配置表单需要按 ID 读取真实 configSchema。
+  const operators = useProjectQuery(['pipeline-operator-configs'], async (p, signal) => {
+    const items: Plugin[] = [];
+    for (let page = 1; ; page += 1) {
+      const result = await api.plugins(p, page, '', signal, 100);
+      items.push(...result.items);
+      if (!result.items.length || page * result.pageSize >= result.total || page >= 50) {
+        break;
+      }
+    }
+    return items.filter(
+      (plugin) => plugin.kind === 'OPERATOR' && plugin.executionService === 'PIPELINE',
+    );
+  });
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [revision, setRevision] = useState<number>();
@@ -62,11 +87,18 @@ export default function PipelineEditor() {
   const [addOpen, setAddOpen] = useState(false);
   const [runOpen, setRunOpen] = useState(false);
   const [selected, setSelected] = useState<string>();
-  const [nodeConfig, setNodeConfig] = useState('{}');
   const [nodeLabel, setNodeLabel] = useState('');
+  const [configMode, setConfigMode] = useState<PluginConfigMode>('json');
+  const [addMode, setAddMode] = useState<PluginConfigMode>('json');
+  const [nodeForm] = Form.useForm();
   const initialized = useRef<string | undefined>(undefined);
-  const [addForm] = Form.useForm<{ pluginId: string; label: string; config: string }>();
+  const [addForm] = Form.useForm();
   const selectedNode = nodes.find((node) => node.id === selected);
+  const selectedPlugin = operators.data?.find(
+    (plugin) => plugin.id === selectedNode?.data.pluginId,
+  );
+  const addPluginId = Form.useWatch('pluginId', addForm);
+  const addPlugin = operators.data?.find((plugin) => plugin.id === addPluginId);
   useEffect(() => {
     if (!query.data || initialized.current === query.data.id) {
       return;
@@ -106,6 +138,9 @@ export default function PipelineEditor() {
     mutationFn: () => {
       if (!name.trim()) {
         throw new Error('请输入流水线名称。');
+      }
+      if (name.trim().length > 200) {
+        throw new Error('流水线名称最多 200 个字符。');
       }
       const serialized = serialize();
       const issue = validateDag(serialized, edges);
@@ -164,7 +199,7 @@ export default function PipelineEditor() {
             setName(event.target.value);
             setDirty(true);
           }}
-          maxLength={80}
+          maxLength={200}
           aria-label="流水线名称"
           placeholder="输入流水线名称"
           disabled={!editable}
@@ -230,9 +265,13 @@ export default function PipelineEditor() {
             }}
             onConnect={connect}
             onNodeDoubleClick={(_, node) => {
+              const schema = operators.data?.find(
+                (plugin) => plugin.id === node.data.pluginId,
+              )?.configSchema;
               setSelected(node.id);
-              setNodeConfig(JSON.stringify(node.data.config, null, 2));
               setNodeLabel(node.data.label);
+              setConfigMode(isSimpleConfigSchema(schema) ? 'form' : 'json');
+              nodeForm.setFieldsValue(pluginConfigInitialValues(node.data.config));
             }}
             nodesDraggable={editable}
             nodesConnectable={editable}
@@ -412,10 +451,10 @@ export default function PipelineEditor() {
         <Form
           form={addForm}
           layout="vertical"
-          initialValues={{ config: '{}' }}
+          initialValues={pluginConfigInitialValues({})}
           onFinish={(values) => {
             try {
-              const config = parseObject(values.config);
+              const config = readPluginConfig(values, addPlugin?.configSchema, addMode);
               setNodes((current) => [
                 ...current,
                 {
@@ -427,18 +466,33 @@ export default function PipelineEditor() {
               setDirty(true);
               setAddOpen(false);
               addForm.resetFields();
+              setAddMode('json');
             } catch (error) {
               void message.error(errorMessage(error));
             }
           }}
         >
           <Form.Item name="pluginId" label="算子插件" rules={[{ required: true }]}>
-            <ResourceSelect kind="plugins" pluginKind="OPERATOR" />
+            <ResourceSelect
+              kind="plugins"
+              pluginKind="OPERATOR"
+              onChange={(value) => {
+                const plugin = operators.data?.find((item) => item.id === value);
+                setAddMode(isSimpleConfigSchema(plugin?.configSchema) ? 'form' : 'json');
+                addForm.setFieldsValue(pluginConfigInitialValues({}));
+              }}
+            />
           </Form.Item>
           <Form.Item name="label" label="节点名称" rules={[{ required: true, whitespace: true }]}>
             <Input />
           </Form.Item>
-          <JsonField />
+          <PluginConfigModeSwitch
+            form={addForm}
+            schema={addPlugin?.configSchema}
+            mode={addMode}
+            onChange={setAddMode}
+          />
+          <PluginConfigFields schema={addPlugin?.configSchema} mode={addMode} />
         </Form>
       </Modal>
       <Drawer
@@ -447,7 +501,12 @@ export default function PipelineEditor() {
         onClose={() => setSelected(undefined)}
         width={400}
       >
-        <Form layout="vertical">
+        <Form
+          form={nodeForm}
+          layout="vertical"
+          initialValues={pluginConfigInitialValues({})}
+          disabled={!editable}
+        >
           <Form.Item label="节点名称">
             <Input
               value={nodeLabel}
@@ -455,26 +514,42 @@ export default function PipelineEditor() {
               disabled={!editable}
             />
           </Form.Item>
-          <Form.Item label="参数 JSON">
-            <Input.TextArea
-              rows={12}
-              className="code-input"
-              value={nodeConfig}
-              onChange={(event) => setNodeConfig(event.target.value)}
-              disabled={!editable}
-            />
-          </Form.Item>
+          <PluginConfigModeSwitch
+            form={nodeForm}
+            schema={selectedPlugin?.configSchema}
+            mode={configMode}
+            onChange={setConfigMode}
+            disabled={!editable}
+          />
+          <PluginConfigFields
+            schema={selectedPlugin?.configSchema}
+            mode={configMode}
+            disabled={!editable}
+          />
         </Form>
+        {operators.isError && (
+          <Alert
+            type="warning"
+            showIcon
+            message="未能读取插件配置契约，将回退为高级 JSON；保存时由服务端校验。"
+            className="error-panel"
+          />
+        )}
         <div className="inline-actions">
           <Button
             type="primary"
             disabled={!editable}
-            onClick={() => {
+            onClick={async () => {
               try {
                 if (!nodeLabel.trim()) {
                   throw new Error('请输入节点名称');
                 }
-                const config = parseObject(nodeConfig);
+                const values = await nodeForm.validateFields();
+                const config = readPluginConfig(
+                  values as Record<string, unknown>,
+                  selectedPlugin?.configSchema,
+                  configMode,
+                );
                 setNodes((current) =>
                   current.map((node) =>
                     node.id === selected
@@ -485,6 +560,9 @@ export default function PipelineEditor() {
                 setDirty(true);
                 setSelected(undefined);
               } catch (error) {
+                if (error && typeof error === 'object' && 'errorFields' in error) {
+                  return;
+                }
                 void message.error(errorMessage(error));
               }
             }}

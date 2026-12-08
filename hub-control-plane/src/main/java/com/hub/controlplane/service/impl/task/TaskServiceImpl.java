@@ -8,6 +8,7 @@ import com.hub.controlplane.mapper.auth.UserAccountMapper;
 import com.hub.controlplane.mapper.project.ProjectMapper;
 import com.hub.controlplane.mapper.task.TaskMapper;
 import com.hub.controlplane.service.auth.AccountService;
+import com.hub.controlplane.service.auth.InternalCaller;
 import com.hub.controlplane.service.project.ProjectAccessService;
 import com.hub.controlplane.service.project.QuotaService;
 import com.hub.controlplane.service.task.TaskRules;
@@ -31,6 +32,7 @@ import java.security.MessageDigest;
 import java.time.Clock;
 import java.time.OffsetDateTime;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
@@ -221,7 +223,34 @@ public class TaskServiceImpl implements TaskService {
             throw invalid();
         }
 
-        var candidate = TaskConverter.row(tasks.candidateForWorker(request.getTypes(), request.getPayloadKind()));
+        return claimCandidate(request.getWorkerId(), request.getTypes(), request.getPayloadKind(), null);
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    @Transactional
+    public TaskLeaseVO claim(InternalCaller caller, TaskClaimRequest request) {
+        var kind = request.getPayloadKind();
+        var types = request.getTypes().stream().distinct().filter(type -> owns(caller, type, kind)).toList();
+        if (types.isEmpty() || !types.containsAll(request.getTypes())) {
+            throw foreignTask();
+        }
+
+        return claimCandidate(request.getWorkerId(), types, kind, caller);
+    }
+
+    /**
+     * 锁定受控候选并发放租约，远程领取同时核对持久化任务归属。
+     *
+     * @param workerId Worker 实例标识。
+     * @param types 调用方可读取的任务类型。
+     * @param kind 精确载荷协议。
+     * @param caller 已认证的远程服务，本地 Worker 为空。
+     * @return 新租约，没有可运行任务时为空。
+     */
+    private TaskLeaseVO claimCandidate(
+            String workerId, List<TaskType> types, String kind, InternalCaller caller) {
+        var candidate = TaskConverter.row(tasks.candidateForWorker(types, kind, caller != null));
 
         if (candidate.isEmpty()) {
             return null;
@@ -229,6 +258,7 @@ public class TaskServiceImpl implements TaskService {
 
         var value =
                 required(candidate.get().getProjectId(), candidate.get().getView().getId(), true);
+        requireOwner(caller, value);
 
         try {
             requireCreator(value);
@@ -248,7 +278,7 @@ public class TaskServiceImpl implements TaskService {
 
         var token = UUID.randomUUID().toString() + UUID.randomUUID();
         value.setAttempt(value.getAttempt() + 1);
-        value.setWorkerId(request.getWorkerId());
+        value.setWorkerId(workerId);
         value.setLeaseHash(TaskRules.digest(token));
         value.setLeaseUntil(OffsetDateTime.now(clock).plusSeconds(configuration.getLeaseSeconds()));
         change(value, TaskStatus.RUNNING);
@@ -268,9 +298,31 @@ public class TaskServiceImpl implements TaskService {
             String project,
             String id,
             TaskUpdateRequest request) {
+        return updateObservation(null, project, id, request);
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    @Transactional
+    public TaskRunVO update(InternalCaller caller, String project, String id, TaskUpdateRequest request) {
+        return updateObservation(caller, project, id, request);
+    }
+
+    /**
+     * 在同一行锁下检查任务归属与租约并持久化观测。
+     *
+     * @param caller 已认证的远程服务，本地 Worker 为空。
+     * @param project 项目。
+     * @param id 任务。
+     * @param request 当前租约的累计观测。
+     * @return 持久化任务状态。
+     */
+    private TaskRunVO updateObservation(
+            InternalCaller caller, String project, String id, TaskUpdateRequest request) {
         ProjectConverter.row(projects.find(project, true))
                 .orElseThrow(() -> new HubException(ErrorCode.NOT_FOUND, "项目不存在"));
         var value = required(project, id, true);
+        requireOwner(caller, value);
         verifyToken(value, request.getLeaseToken());
 
         if (TaskRules.terminal(value.getView().getStatus())) {
@@ -345,6 +397,44 @@ public class TaskServiceImpl implements TaskService {
         change(value, status);
 
         return required(project, id, false).getView();
+    }
+
+    /**
+     * 以任务不可变的类型和载荷协议确定执行方。
+     *
+     * @param caller 认证服务。
+     * @param type 持久化或请求的任务类型。
+     * @param kind 持久化或请求的载荷协议。
+     * @return 当前服务是否拥有该任务协议。
+     */
+    private boolean owns(InternalCaller caller, TaskType type, Object kind) {
+        return switch (caller) {
+            case PIPELINE -> type == TaskType.PIPELINE && kind == null;
+            case EVAL_ENGINE -> (type == TaskType.EVALUATION
+                            && (kind == null || "sut-inference-v1".equals(kind)))
+                    || (type == TaskType.GATE_EVALUATION && kind == null);
+        };
+    }
+
+    /**
+     * 拒绝不属于当前服务的持久化任务，兼容从旧版本恢复的租约。
+     *
+     * @param caller 认证服务，本地可信调用为空。
+     * @param task 已锁定任务。
+     */
+    private void requireOwner(InternalCaller caller, TaskRow task) {
+        if (caller != null && !owns(caller, task.getView().getType(), task.getPayload().get("kind"))) {
+            throw foreignTask();
+        }
+    }
+
+    /**
+     * 生成不回显任务载荷的执行方错误。
+     *
+     * @return 远程服务任务范围拒绝。
+     */
+    private HubException foreignTask() {
+        return new HubException(ErrorCode.FORBIDDEN, "内部服务无权执行该任务协议");
     }
 
     /** {@inheritDoc} */

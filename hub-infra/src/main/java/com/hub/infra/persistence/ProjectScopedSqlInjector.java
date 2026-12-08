@@ -1,4 +1,4 @@
-package com.hub.controlplane.config;
+package com.hub.infra.persistence;
 
 import com.baomidou.mybatisplus.core.injector.AbstractMethod;
 import com.baomidou.mybatisplus.core.injector.DefaultSqlInjector;

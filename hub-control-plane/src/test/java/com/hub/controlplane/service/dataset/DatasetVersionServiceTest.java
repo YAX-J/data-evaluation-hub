@@ -1,4 +1,4 @@
-package com.hub.controlplane.dataset;
+package com.hub.controlplane.service.dataset;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;

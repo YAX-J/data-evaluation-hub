@@ -5,7 +5,7 @@ import com.hub.core.dto.auth.AuthorizationRequest;
 import com.hub.core.enums.ErrorCode;
 import com.hub.core.enums.Permission;
 import com.hub.core.exception.HubException;
-import com.hub.pipeline.config.AuthorizationProperties;
+import com.hub.infra.security.AuthorizationProperties;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.annotation.Profile;

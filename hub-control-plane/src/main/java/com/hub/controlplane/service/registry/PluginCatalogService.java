@@ -4,7 +4,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
 import com.hub.clients.eval.EvaluationClient;
 import com.hub.clients.pipeline.PipelineClient;
-import com.hub.controlplane.config.GovernanceProperties;
+import com.hub.controlplane.service.auth.InternalCaller;
+import com.hub.controlplane.service.auth.InternalServiceGuard;
 import com.hub.core.contract.registry.PluginDescriptor;
 import com.hub.core.enums.ErrorCode;
 import com.hub.core.enums.PluginCapability;
@@ -12,6 +13,7 @@ import com.hub.core.enums.PluginExecutionService;
 import com.hub.core.enums.PluginKind;
 import com.hub.core.exception.HubException;
 import com.hub.core.vo.registry.PluginCatalogEntryVO;
+import feign.FeignException;
 import java.io.IOException;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -21,6 +23,7 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.Function;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Service;
@@ -37,8 +40,8 @@ public class PluginCatalogService {
     /** 评测服务。 */
     private final EvaluationClient evaluation;
 
-    /** 内部身份配置。 */
-    private final GovernanceProperties properties;
+    /** 按调用方解析出站内部身份。 */
+    private final InternalServiceGuard guard;
 
     /** 离线元 Schema 校验。 */
     private final PluginSchemaValidator schemas;
@@ -54,25 +57,42 @@ public class PluginCatalogService {
      */
     public List<PluginCatalogEntryVO> list() {
         try {
-            if (properties.getInternalToken() == null
-                    || properties.getInternalToken().length() < 32) {
-                throw new IllegalArgumentException();
-            }
-
             List<PluginCatalogEntryVO> result = new ArrayList<>();
             add(
                     result,
                     PluginExecutionService.PIPELINE,
-                    pipeline.plugins(properties.getInternalToken()));
+                    fetch(InternalCaller.PIPELINE, pipeline::plugins));
             add(
                     result,
                     PluginExecutionService.EVAL_ENGINE,
-                    evaluation.plugins(properties.getInternalToken()));
+                    fetch(InternalCaller.EVAL_ENGINE, evaluation::plugins));
 
             return List.copyOf(result);
         } catch (RuntimeException exception) {
             throw new HubException(ErrorCode.SERVICE_UNAVAILABLE, "执行服务插件目录暂不可用");
         }
+    }
+
+    /**
+     * 优先使用当前候选，仅在收到明确的凭证拒绝时尝试下一个密钥。
+     *
+     * @param target 执行服务。
+     * @param call 读取其插件目录的客户端方法。
+     * @return 执行服务认证后返回的目录。
+     */
+    private List<PluginDescriptor> fetch(
+            InternalCaller target, Function<String, List<PluginDescriptor>> call) {
+        for (var candidate : guard.candidates(target)) {
+            try {
+                return call.apply(candidate);
+            } catch (FeignException exception) {
+                if (exception.status() != 403) {
+                    throw exception;
+                }
+            }
+        }
+
+        throw new HubException(ErrorCode.SERVICE_UNAVAILABLE, "执行服务插件目录暂不可用");
     }
 
     /**

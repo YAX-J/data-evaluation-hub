@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.hub.controlplane.converter.dataset.DatasetSampleConverter;
+import com.hub.controlplane.service.dataset.DatasetVersionService;
 import com.hub.controlplane.service.dataset.LeakageSimilarity;
 import com.hub.controlplane.service.impl.dataset.LeakageScanServiceImpl;
 import com.hub.core.bo.dataset.DatasetVersionRow;
@@ -169,7 +170,8 @@ class LeakageSimilarityTest {
                         "PASSED",
                         "PASSED",
                         true,
-                        "import");
+                        "import",
+                        null);
         return new DatasetVersionRow(
                 view, "project", "dataset", Modality.TEXT, "import", "s3://bucket/key");
     }

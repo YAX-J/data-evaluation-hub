@@ -2,7 +2,9 @@ package com.hub.controlplane.mapper.task;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.hub.controlplane.entity.task.TaskEntity;
+import com.hub.controlplane.entity.task.TaskTrendProjection;
 import com.hub.core.enums.TaskType;
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
 import org.apache.ibatis.annotations.Param;
@@ -98,10 +100,13 @@ public interface TaskMapper extends BaseMapper<TaskEntity> {
      *
      * @param types 支持的类型。
      * @param payloadKind 可选的固定载荷类型。
+     * @param exactKind 远程协议是否要求精确匹配载荷类型（包含空类型）。
      * @return 经队列排序和锁定的候选项。
      */
     Optional<TaskEntity> candidateForWorker(
-            @Param("types") List<TaskType> types, @Param("payloadKind") String payloadKind);
+            @Param("types") List<TaskType> types,
+            @Param("payloadKind") String payloadKind,
+            @Param("exactKind") boolean exactKind);
 
     /**
      * 保存已锁定且租约校验通过的单条任务观测。
@@ -145,4 +150,35 @@ public interface TaskMapper extends BaseMapper<TaskEntity> {
      * @return 数据库查询结果，不执行业务转换或异常判断。
      */
     long count(@Param("projectId") String projectId);
+
+    /**
+     * 统计当前项目处于 PENDING、RUNNING 或 PAUSED 的任务数。
+     *
+     * @param projectId 项目隔离标识。
+     * @return 在途任务数，没有数据时为 0。
+     */
+    long runningCount(@Param("projectId") String projectId);
+
+    /**
+     * 统计当前项目状态为 SUCCEEDED 的任务数。
+     *
+     * @param projectId 项目隔离标识。
+     * @return 成功任务数，没有数据时为 0。
+     */
+    long succeededCount(@Param("projectId") String projectId);
+
+    /**
+     * 按 UTC 自然日聚合时间窗口内提交任务的完成与失败数。
+     *
+     * <p>开始时间包含、结束时间不包含，二者由服务层按 UTC 零点计算。
+     *
+     * @param projectId 项目隔离标识。
+     * @param from 窗口开始时间（含）。
+     * @param to 窗口结束时间（不含）。
+     * @return 有任务的日期聚合结果，没有数据时为空列表。
+     */
+    List<TaskTrendProjection> trend(
+            @Param("projectId") String projectId,
+            @Param("from") OffsetDateTime from,
+            @Param("to") OffsetDateTime to);
 }

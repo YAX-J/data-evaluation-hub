@@ -1,5 +1,6 @@
 package com.hub.controlplane.service.task;
 
+import com.hub.controlplane.service.auth.InternalCaller;
 import com.hub.core.bo.task.TaskRow;
 import com.hub.core.dto.task.TaskClaimRequest;
 import com.hub.core.dto.task.TaskSubmitRequest;
@@ -74,6 +75,15 @@ public interface TaskService {
     TaskLeaseVO claim(@NotNull @Valid TaskClaimRequest request);
 
     /**
+     * 按已经验证的服务身份限制远程 Worker 的队列范围。
+     *
+     * @param caller 已认证的执行服务。
+     * @param request Worker 能力声明。
+     * @return 受限队列中的任务租约，没有候选时为空。
+     */
+    TaskLeaseVO claim(@NotNull InternalCaller caller, @NotNull @Valid TaskClaimRequest request);
+
+    /**
      * 验证租约后持久化心跳、断点及累计用量。
      *
      * @param project 项目。
@@ -82,6 +92,21 @@ public interface TaskService {
      * @return 更新状态。
      */
     TaskRunVO update(
+            @NotBlank String project,
+            @NotBlank String id,
+            @NotNull @Valid TaskUpdateRequest request);
+
+    /**
+     * 核对持久化任务归属与租约后，保存远程 Worker 的任务观测。
+     *
+     * @param caller 已认证的执行服务。
+     * @param project 项目。
+     * @param id 任务。
+     * @param request 受租约保护的观测。
+     * @return 更新后的状态。
+     */
+    TaskRunVO update(
+            @NotNull InternalCaller caller,
             @NotBlank String project,
             @NotBlank String id,
             @NotNull @Valid TaskUpdateRequest request);

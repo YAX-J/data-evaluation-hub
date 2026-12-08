@@ -1,0 +1,43 @@
+<?xml version="1.0"?>
+<!DOCTYPE module PUBLIC
+        "-//Checkstyle//DTD Checkstyle Configuration 1.3//EN"
+        "https://checkstyle.org/dtds/configuration_1_3.dtd">
+<!--
+  增量式风格护栏：只启用可以零误报自动校验的规则，覆盖 docs/code-style.md 中可机器判定的子集。
+  更复杂的排版规则（注解独占一行、方法体换行等）由 docs/code-style.md 人工评审与 Spotless 负责，
+  避免对存量代码做无法审查的大规模重排。
+-->
+<module name="Checker">
+    <property name="charset" value="UTF-8"/>
+    <property name="severity" value="warning"/>
+
+    <!-- 禁止 Tab 缩进，统一 4 空格。 -->
+    <module name="FileTabCharacter">
+        <property name="eachLine" value="true"/>
+    </module>
+
+    <!-- 文件必须以换行结束，避免 diff 噪声。 -->
+    <module name="NewlineAtEndOfFile"/>
+
+    <!-- 行宽给到 160 列：规范建议 120，但存量 Text Block 与较长注解允许更宽，先拦截异常长行。
+         含超长字符串字面量（如正则、SQL 夹具）的行豁免，拆分这类字面量会破坏可读性。 -->
+    <module name="LineLength">
+        <property name="max" value="160"/>
+        <property name="ignorePattern" value="^(package|import) .*$|.*&quot;[^&quot;]{100,}&quot;.*"/>
+    </module>
+
+    <!-- 禁止行尾空白与纯空白行。 -->
+    <module name="RegexpSingleline">
+        <property name="format" value="\s+$"/>
+        <property name="message" value="行尾不允许空白字符。"/>
+    </module>
+
+    <module name="TreeWalker">
+        <!-- 禁止通配符导包、重复导包与未使用的普通导包。 -->
+        <module name="AvoidStarImport"/>
+        <module name="RedundantImport"/>
+        <module name="UnusedImports">
+            <property name="processJavadoc" value="true"/>
+        </module>
+    </module>
+</module>

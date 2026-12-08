@@ -13,6 +13,8 @@ import com.hub.controlplane.mapper.task.TaskMapper;
 import com.hub.controlplane.service.dataset.DatasetFiles;
 import com.hub.controlplane.service.dataset.DatasetImportTransactions;
 import com.hub.controlplane.service.dataset.DatasetSampleReader;
+import com.hub.controlplane.service.dataset.PrivacyEvidenceAggregate;
+import com.hub.controlplane.service.dataset.PrivacyEvidenceDerivation;
 import com.hub.controlplane.service.project.ProjectAccessService;
 import com.hub.controlplane.service.registry.PluginSchemaValidator;
 import com.hub.controlplane.service.registry.PluginService;
@@ -34,6 +36,7 @@ import com.hub.core.enums.PluginKind;
 import com.hub.core.enums.TaskStatus;
 import com.hub.core.enums.TaskType;
 import com.hub.core.exception.HubException;
+import com.hub.infra.security.PipelinePrivacyProof;
 import com.hub.core.vo.dataset.DatasetSampleVO;
 import com.hub.core.vo.pipeline.PipelineInputVO;
 import com.hub.core.vo.registry.PluginVO;
@@ -42,8 +45,10 @@ import com.hub.core.vo.task.TaskRunVO;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -112,26 +117,26 @@ public class PipelineTransferService {
         access.require(projectId, Permission.DATASET_WRITE);
         var input = inputVersion(projectId, request.getDatasetId(), request.getDatasetVersionId());
         split(input.getView().getSplits(), input.getView().getSampleCount());
+        var registeredVersions = new LinkedHashMap<String, String>();
         for (var reference : request.getPluginReferences()) {
             var plugin = plugins.reference(projectId, reference);
             requireOperator(plugin);
+
+            if (PipelinePrivacyProof.OPERATOR_ID.equals(plugin.getPluginId())) {
+                registeredVersions.put(reference, plugin.getVersion());
+            }
         }
-        var payload =
-                Map.<String, Object>of(
-                        "pipelineRunId",
-                        request.getRunId(),
-                        "pipelineId",
-                        request.getPipelineId(),
-                        "datasetId",
-                        request.getDatasetId(),
-                        "inputVersionId",
-                        request.getDatasetVersionId(),
-                        "versionId",
-                        request.getRunId(),
-                        "definitionHash",
-                        request.getDefinitionHash(),
-                        "pluginReferences",
-                        request.getPluginReferences());
+        var payload = new LinkedHashMap<String, Object>();
+        payload.put("pipelineRunId", request.getRunId());
+        payload.put("pipelineId", request.getPipelineId());
+        payload.put("datasetId", request.getDatasetId());
+        payload.put("inputVersionId", request.getDatasetVersionId());
+        payload.put("versionId", request.getRunId());
+        payload.put("definitionHash", request.getDefinitionHash());
+        payload.put("pluginReferences", request.getPluginReferences());
+
+        var draft = datasets.version(projectId, request.getDatasetId(), request.getRunId(), false);
+        bindPrivacyCoverage(projectId, request, registeredVersions, draft.orElse(null), payload);
         var task =
                 tasks.submit(
                         projectId,
@@ -143,8 +148,7 @@ public class PipelineTransferService {
                                 request.getStorageBytes(),
                                 request.getTokenBudget()));
 
-        if (datasets.version(projectId, request.getDatasetId(), request.getRunId(), false)
-                .isEmpty()) {
+        if (draft.isEmpty() && datasets.version(projectId, request.getDatasetId(), request.getRunId(), false).isEmpty()) {
             datasets.insertDraft(
                     projectId,
                     DatasetVersionEntity.builder()
@@ -411,12 +415,91 @@ public class PipelineTransferService {
                         shard,
                         indexes,
                         99,
-                        shard.getStorageBytes());
+                        shard.getStorageBytes(),
+                        privacyEvidence(projectId, taskId, request, path, actual));
             } finally {
                 Files.deleteIfExists(path);
             }
         } catch (IOException exception) {
             throw new HubException(ErrorCode.SERVICE_UNAVAILABLE, "流水线分片校验暂不可用");
+        }
+    }
+
+    /**
+     * 核验精确对象分片与当前代次的脱敏证明。标签只在证明有效后用于汇总计数。
+     *
+     * @param projectId 项目。
+     * @param taskId 当前真实任务。
+     * @param request 当前租约、精确对象身份及证明。
+     * @param path 已从精确对象版本下载的分片。
+     * @param samples 已由控制面下载并解码的分片样本。
+     * @return 分片证据，任务不具备资格时为空。
+     * @throws IOException 指纹计算无法读取分片。
+     */
+    private PrivacyEvidenceAggregate privacyEvidence(
+            String projectId,
+            String taskId,
+            PipelineAppendRequest request,
+            Path path,
+            List<DatasetSampleVO> samples) throws IOException {
+        var task = TaskConverter.row(taskRows.find(projectId, taskId, false)).orElseThrow();
+        var payload = task.getPayload();
+        if (task.getView().getType() != TaskType.PIPELINE
+                || !Boolean.TRUE.equals(payload.get("privacyCoverageV1"))
+                || !(payload.get("privacyOperatorVersion") instanceof String operatorVersion)
+                || !(payload.get("versionId") instanceof String versionId)
+                || !(payload.get("definitionHash") instanceof String definitionHash)) {
+            return null;
+        }
+
+        var proof = request.getPrivacyProof();
+        if (proof != null) {
+            var expected = PipelinePrivacyProof.sign(
+                    request.getLeaseToken(), task.getAttempt(), projectId, taskId, versionId,
+                    definitionHash, request.getShard(), PipelinePrivacyProof.fingerprint(path));
+            if (MessageDigest.isEqual(expected.getBytes(StandardCharsets.UTF_8), proof.getBytes(StandardCharsets.UTF_8))) {
+                return PrivacyEvidenceDerivation.aggregate(samples, PipelinePrivacyProof.OPERATOR_ID, operatorVersion, taskId);
+            }
+        }
+
+        return new PrivacyEvidenceAggregate(false, 0L, PipelinePrivacyProof.OPERATOR_ID, operatorVersion, taskId);
+    }
+
+    /**
+     * 冻结所有终点的脱敏资格；提交重试始终使用已落库协议，避免滚动升级改变原幂等输入。
+     *
+     * @param projectId 项目。
+     * @param request 可信加工服务从冻结图提取的终点。
+     * @param versions 引用与内置脱敏版本的对应。
+     * @param draft 已存在的运行草稿，首次为空。
+     * @param payload 即将提交的不可变任务载荷。
+     */
+    private void bindPrivacyCoverage(
+            String projectId, PipelineSubmitRequest request, Map<String, String> versions,
+            DatasetVersionEntity draft, Map<String, Object> payload) {
+        if (draft != null && draft.getImportTaskId() != null) {
+            var prior = TaskConverter.row(taskRows.find(projectId, draft.getImportTaskId(), false))
+                    .map(TaskRow::getPayload).orElse(Map.of());
+            for (var key : List.of("privacyOperatorId", "privacyOperatorVersion", "privacyCoverageV1")) {
+                if (prior.containsKey(key)) {
+                    payload.put(key, prior.get(key));
+                }
+            }
+            return;
+        }
+
+        var outputs = request.getOutputPluginReferences();
+        if (outputs == null || outputs.isEmpty()) {
+            return;
+        }
+        if (!request.getPluginReferences().containsAll(outputs)) {
+            throw new HubException(ErrorCode.INVALID_PAYLOAD, "流水线输出节点插件未冻结");
+        }
+        var version = versions.get(outputs.getFirst());
+        if (version != null && outputs.stream().allMatch(reference -> version.equals(versions.get(reference)))) {
+            payload.put("privacyOperatorId", PipelinePrivacyProof.OPERATOR_ID);
+            payload.put("privacyOperatorVersion", version);
+            payload.put("privacyCoverageV1", true);
         }
     }
 

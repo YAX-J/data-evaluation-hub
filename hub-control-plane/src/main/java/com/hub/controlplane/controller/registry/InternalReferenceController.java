@@ -1,5 +1,6 @@
 package com.hub.controlplane.controller.registry;
 
+import com.hub.controlplane.service.auth.InternalScope;
 import com.hub.controlplane.service.auth.InternalServiceGuard;
 import com.hub.controlplane.service.credential.CredentialService;
 import com.hub.controlplane.service.registry.PluginService;
@@ -22,7 +23,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/internal/v1/projects/{projectId}")
 public class InternalReferenceController {
 
-    /** 服务身份校验。 */
+    /** 服务身份与调用方范围校验。 */
     private final InternalServiceGuard guard;
 
     /** 项目插件权限与运行时校验。 */
@@ -34,6 +35,7 @@ public class InternalReferenceController {
     /**
      * 验证任务插件引用。
      *
+     * @param caller 调用方服务标识。
      * @param token 服务密钥。
      * @param projectId 项目。
      * @param id 引用。
@@ -41,16 +43,18 @@ public class InternalReferenceController {
      */
     @GetMapping("/plugins/{id}/reference")
     public PluginVO plugin(
+            @RequestHeader(value = "X-Hub-Service", required = false) String caller,
             @RequestHeader(value = "X-Hub-Service-Token", required = false) String token,
             @PathVariable String projectId,
             @PathVariable String id) {
-        guard.require(token);
+        guard.require(InternalScope.REFERENCE, caller, token);
         return plugins.reference(projectId, id);
     }
 
     /**
      * 验证凭证引用，不返回秘密。
      *
+     * @param caller 调用方服务标识。
      * @param token 服务密钥。
      * @param projectId 项目。
      * @param id 引用。
@@ -58,10 +62,11 @@ public class InternalReferenceController {
      */
     @GetMapping("/credentials/{id}/reference")
     public CredentialVO credential(
+            @RequestHeader(value = "X-Hub-Service", required = false) String caller,
             @RequestHeader(value = "X-Hub-Service-Token", required = false) String token,
             @PathVariable String projectId,
             @PathVariable String id) {
-        guard.require(token);
+        guard.require(InternalScope.REFERENCE, caller, token);
         return credentials.validateReference(projectId, id);
     }
 }

@@ -3,7 +3,7 @@ package com.hub.controlplane.config;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import com.hub.controlplane.dataset.DatasetVersionService;
+import com.hub.controlplane.service.dataset.DatasetVersionService;
 import com.hub.core.enums.ErrorCode;
 import com.hub.core.exception.HubException;
 import com.hub.core.model.DatasetVersion;

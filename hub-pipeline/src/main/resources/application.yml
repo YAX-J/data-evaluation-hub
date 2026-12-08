@@ -36,10 +36,15 @@ logging:
   pattern:
     level: "%5p [${spring.application.name},%X{traceId:-},%X{spanId:-}]"
 hub:
+  internal:
+    # Feign 拦截器以此标识声明调用方，控制面只接受 hub-pipeline / hub-eval-engine。
+    service-id: hub-pipeline
   clients:
     enabled: true
   authorization:
-    internal-token: ${HUB_INTERNAL_SERVICE_TOKEN:}
+    service-id: hub-pipeline
+    internal-token: ${HUB_INTERNAL_PIPELINE_TOKEN:}
+    internal-tokens: ${HUB_INTERNAL_PIPELINE_CATALOG_TOKENS:}
 springdoc:
   swagger-ui:
     enabled: false

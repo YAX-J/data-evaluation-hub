@@ -15,6 +15,8 @@ import com.hub.clients.controlplane.ControlPlaneClient;
 import com.hub.core.dto.auth.AuthorizationRequest;
 import com.hub.core.enums.Permission;
 import com.hub.core.vo.auth.SessionVO;
+import com.hub.infra.security.AuthorizationProperties;
+import com.hub.infra.security.ProjectAuthorizationFilter;
 import feign.FeignException;
 import feign.Request;
 import feign.Response;
@@ -51,9 +53,11 @@ class ProjectAuthorizationFilterTest {
     /** 初始化受信服务配置。 */
     @BeforeEach
     void setup() {
+        properties.setServiceId("hub-pipeline");
         properties.setInternalToken("test-service-token-with-at-least-32-characters");
         when(provider.getIfAvailable()).thenReturn(control);
-        filter = new ProjectAuthorizationFilter(properties, provider, new ObjectMapper());
+        filter = new ProjectAuthorizationFilter(properties, provider, new ObjectMapper(),
+                new PipelineProjectPermissionResolver());
     }
 
     /**
@@ -124,6 +128,8 @@ class ProjectAuthorizationFilterTest {
         var chain = mock(FilterChain.class);
         filter.doFilter(request, response, chain);
         assertEquals("verified", request.getAttribute("hub.subject"));
+        assertEquals("p", request.getAttribute("hub.authorizedProject"));
+        assertEquals(Permission.PIPELINE_WRITE, request.getAttribute("hub.authorizedPermission"));
         var argument = ArgumentCaptor.forClass(AuthorizationRequest.class);
         verify(control)
                 .authorize(
@@ -138,6 +144,31 @@ class ProjectAuthorizationFilterTest {
     }
 
     /**
+     * 只读请求使用项目读取权限，不传递写标记。
+     *
+     * @throws Exception 过滤器失败。
+     */
+    @Test
+    void usesProjectReadForReadOnlyRequests() throws Exception {
+        var request = request("GET", "/api/v1/projects/p/pipelines");
+        when(control.authorize(anyString(), anyString(), anyString(), any()))
+                .thenReturn(new SessionVO("verified", "成员", "member@example.test", List.of()));
+        var response = new MockHttpServletResponse();
+        var chain = mock(FilterChain.class);
+        filter.doFilter(request, response, chain);
+        var argument = ArgumentCaptor.forClass(AuthorizationRequest.class);
+        verify(control)
+                .authorize(
+                        eq(properties.getInternalToken()),
+                        eq("HUB_SESSION=opaque"),
+                        eq("csrf"),
+                        argument.capture());
+        assertEquals(Permission.PROJECT_READ, argument.getValue().getPermission());
+        assertFalse(argument.getValue().isWrite());
+        verify(chain).doFilter(request, response);
+    }
+
+    /**
      * 缺少受控服务密钥不能降级为仅信任 Cookie。
      *
      * @throws Exception 过滤器失败。
@@ -145,6 +176,21 @@ class ProjectAuthorizationFilterTest {
     @Test
     void refusesUnconfiguredServiceIdentity() throws Exception {
         properties.setInternalToken(null);
+        var response = new MockHttpServletResponse();
+        var chain = mock(FilterChain.class);
+        filter.doFilter(request("GET", "/api/v1/projects/p/pipelines"), response, chain);
+        assertEquals(503, response.getStatus());
+        verifyNoInteractions(control, chain);
+    }
+
+    /**
+     * 缺少调用方标识时同样失败关闭，不能只凭密钥调用控制面。
+     *
+     * @throws Exception 过滤器失败。
+     */
+    @Test
+    void refusesUnconfiguredCallerIdentity() throws Exception {
+        properties.setServiceId(" ");
         var response = new MockHttpServletResponse();
         var chain = mock(FilterChain.class);
         filter.doFilter(request("GET", "/api/v1/projects/p/pipelines"), response, chain);

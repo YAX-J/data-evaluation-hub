@@ -3,7 +3,7 @@
   "info": {
     "title": "数据·评测中心控制面契约（前端先行）",
     "version": "0.1.0",
-    "description": "F2.1 账号、项目、成员、配额及审计，以及 F2.2 插件目录、项目登记、配置校验与只写凭证托管接口已实现，其余为待实现目标契约。所有项目资源读写必须在服务层验证项目归属与 RBAC。无数据返回空列表，未知统计返回显式 null。凭证响应只含固定掩码和稳定引用。"
+    "description": "数据·评测中心公开契约，覆盖 F1~F6。除 `GET /projects/{projectId}/overview` 待补齐外，其余操作均有后端实现。所有项目资源读写必须在服务层验证项目归属与 RBAC。无数据返回空列表，未知统计返回显式 null。凭证响应只含固定掩码和稳定引用。"
   },
   "servers": [
     {
@@ -3376,6 +3376,176 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/DatasetReview"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/projects/{projectId}/datasets/{datasetId}/versions/{versionId}/privacy-attestation": {
+      "post": {
+        "summary": "为升级前已发布的版本追加管理员隐私确认",
+        "operationId": "post__projects_projectId_datasets_datasetId_versions_versionId_privacy_attestation",
+        "tags": [
+          "datasets"
+        ],
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfHeader": []
+          }
+        ],
+        "x-required-permission": "PROJECT_MANAGE",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "projectId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "服务端必须校验项目归属与 RBAC，禁止信任前端隐藏状态"
+          },
+          {
+            "in": "path",
+            "name": "datasetId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "必须属于当前项目的资源 ID"
+          },
+          {
+            "in": "path",
+            "name": "versionId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "必须属于当前项目的资源 ID"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功。直接返回 JSON，不套额外 data/code 包装。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatasetVersion"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "会话无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "权限不足",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "版本冲突或请求重复",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "上传文件超过 100 MiB 限制",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "领域约束校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "配额或速率限制",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "依赖不可用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HistoricalPrivacyAttestation"
               }
             }
           }
@@ -18861,6 +19031,110 @@
                 "type": "null"
               }
             ]
+          },
+          "privacyEvidence": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "OPERATOR_REDACTION",
+                      "MANUAL_ATTESTATION"
+                    ]
+                  },
+                  "operatorId": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "operatorVersion": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "redactedCount": {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "sourceTaskId": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "contentHash": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "pattern": "^[a-f0-9]{64}$"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "attestedBy": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "attestedAt": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "format": "date-time",
+                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "reason": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "kind",
+                  "operatorId",
+                  "operatorVersion",
+                  "redactedCount",
+                  "sourceTaskId",
+                  "attestedBy",
+                  "attestedAt",
+                  "reason"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -18884,6 +19158,16 @@
           "privacyPassed": {
             "type": "boolean"
           },
+          "privacyEvidence": {
+            "type": "string",
+            "enum": [
+              "OPERATOR_REDACTION",
+              "MANUAL_ATTESTATION"
+            ]
+          },
+          "noSensitiveFieldsConfirmed": {
+            "type": "boolean"
+          },
           "leakagePassed": {
             "type": "boolean"
           },
@@ -18895,7 +19179,26 @@
         },
         "required": [
           "privacyPassed",
+          "privacyEvidence",
           "leakagePassed",
+          "reason"
+        ]
+      },
+      "HistoricalPrivacyAttestation": {
+        "type": "object",
+        "properties": {
+          "noSensitiveFieldsConfirmed": {
+            "type": "boolean",
+            "const": true
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000
+          }
+        },
+        "required": [
+          "noSensitiveFieldsConfirmed",
           "reason"
         ]
       },
@@ -20861,6 +21164,134 @@
           "secondSutId"
         ]
       },
+      "ArenaQueueItem": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "OPEN",
+              "REVIEW",
+              "CLOSED"
+            ]
+          },
+          "votes": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+          }
+        },
+        "required": [
+          "id",
+          "state",
+          "votes",
+          "expiresAt"
+        ]
+      },
+      "ArenaResult": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "firstSutId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "secondSutId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "FIRST",
+              "SECOND",
+              "TIE",
+              "BOTH_BAD"
+            ]
+          },
+          "votes": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "agreement": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "judgeOutcome": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "firstSutId",
+          "secondSutId",
+          "outcome",
+          "votes",
+          "agreement",
+          "judgeOutcome"
+        ]
+      },
+      "ArenaCalibration": {
+        "type": "object",
+        "properties": {
+          "count": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "kappa": {
+            "type": [
+              "number",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "count",
+          "kappa"
+        ]
+      },
+      "Feedback": {
+        "type": "object",
+        "properties": {
+          "sampleIds": {
+            "minItems": 1,
+            "maxItems": 40,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "datasetId": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "sampleIds",
+          "datasetId"
+        ]
+      },
       "Overview": {
         "type": "object",
         "properties": {
@@ -20870,6 +21301,11 @@
             "maximum": 9007199254740991
           },
           "sampleCount": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "versionCount": {
             "type": "integer",
             "minimum": 0,
             "maximum": 9007199254740991
@@ -20908,102 +21344,6 @@
                 "name": {
                   "type": "string"
                 },
-                "status": {
-                  "type": "string",
-                  "enum": [
-                    "DRAFT",
-                    "PENDING",
-                    "QUEUED",
-                    "RUNNING",
-                    "PAUSED",
-                    "SUCCEEDED",
-                    "FAILED",
-                    "CANCELLED",
-                    "PUBLISHED",
-                    "PASSED",
-                    "BLOCKED",
-                    "ACTIVE",
-                    "DISABLED",
-                    "APPROVED",
-                    "REJECTED"
-                  ]
-                },
-                "progress": {
-                  "type": "number",
-                  "minimum": 0,
-                  "maximum": 100
-                },
-                "createdAt": {
-                  "type": "string",
-                  "format": "date-time",
-                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
-                },
-                "error": {
-                  "type": [
-                    "string",
-                    "null"
-                  ]
-                },
-                "outputVersionId": {
-                  "anyOf": [
-                    {
-                      "type": "string",
-                      "minLength": 1
-                    },
-                    {
-                      "type": "null"
-                    }
-                  ]
-                },
-                "suiteId": {
-                  "type": "string",
-                  "minLength": 1
-                },
-                "sutIds": {
-                  "type": "array",
-                  "items": {
-                    "type": "string",
-                    "minLength": 1
-                  }
-                },
-                "completedSamples": {
-                  "type": "integer",
-                  "minimum": 0,
-                  "maximum": 9007199254740991
-                },
-                "totalSamples": {
-                  "type": "integer",
-                  "minimum": 0,
-                  "maximum": 9007199254740991
-                }
-              },
-              "required": [
-                "id",
-                "name",
-                "status",
-                "progress",
-                "createdAt",
-                "error",
-                "outputVersionId",
-                "suiteId",
-                "sutIds",
-                "completedSamples",
-                "totalSamples"
-              ]
-            }
-          },
-          "activities": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "id": {
-                  "type": "string",
-                  "minLength": 1
-                },
-                "title": {
-                  "type": "string"
-                },
                 "type": {
                   "type": "string"
                 },
@@ -21027,6 +21367,42 @@
                     "REJECTED"
                   ]
                 },
+                "progress": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "createdAt": {
+                  "type": "string",
+                  "format": "date-time",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "type",
+                "status",
+                "progress",
+                "createdAt"
+              ]
+            }
+          },
+          "activities": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "title": {
+                  "type": "string"
+                },
+                "type": {
+                  "type": "string"
+                },
                 "createdAt": {
                   "type": "string",
                   "format": "date-time",
@@ -21037,7 +21413,6 @@
                 "id",
                 "title",
                 "type",
-                "status",
                 "createdAt"
               ]
             }
@@ -21072,6 +21447,7 @@
         "required": [
           "datasetCount",
           "sampleCount",
+          "versionCount",
           "runningTaskCount",
           "completedTaskCount",
           "gatePassRate",
@@ -21865,28 +22241,6 @@
           "datasetVersionId"
         ]
       },
-      "Feedback": {
-        "type": "object",
-        "properties": {
-          "sampleIds": {
-            "minItems": 1,
-            "maxItems": 40,
-            "type": "array",
-            "items": {
-              "type": "string",
-              "minLength": 1
-            }
-          },
-          "datasetId": {
-            "type": "string",
-            "minLength": 1
-          }
-        },
-        "required": [
-          "sampleIds",
-          "datasetId"
-        ]
-      },
       "EvaluateGate": {
         "type": "object",
         "properties": {
@@ -22139,110 +22493,6 @@
         },
         "required": [
           "created"
-        ]
-      },
-      "ArenaQueueItem": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string",
-            "format": "uuid",
-            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-          },
-          "state": {
-            "type": "string",
-            "enum": [
-              "OPEN",
-              "REVIEW",
-              "CLOSED"
-            ]
-          },
-          "votes": {
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 9007199254740991
-          },
-          "expiresAt": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "state",
-          "votes",
-          "expiresAt"
-        ]
-      },
-      "ArenaResult": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string",
-            "format": "uuid",
-            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-          },
-          "firstSutId": {
-            "type": "string",
-            "minLength": 1
-          },
-          "secondSutId": {
-            "type": "string",
-            "minLength": 1
-          },
-          "outcome": {
-            "type": "string",
-            "enum": [
-              "FIRST",
-              "SECOND",
-              "TIE",
-              "BOTH_BAD"
-            ]
-          },
-          "votes": {
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 9007199254740991
-          },
-          "agreement": {
-            "type": "number",
-            "minimum": 0,
-            "maximum": 1
-          },
-          "judgeOutcome": {
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        },
-        "required": [
-          "id",
-          "firstSutId",
-          "secondSutId",
-          "outcome",
-          "votes",
-          "agreement",
-          "judgeOutcome"
-        ]
-      },
-      "ArenaCalibration": {
-        "type": "object",
-        "properties": {
-          "count": {
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 9007199254740991
-          },
-          "kappa": {
-            "type": [
-              "number",
-              "null"
-            ]
-          }
-        },
-        "required": [
-          "count",
-          "kappa"
         ]
       },
       "Rubric": {

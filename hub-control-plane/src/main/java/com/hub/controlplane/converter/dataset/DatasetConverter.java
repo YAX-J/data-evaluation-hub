@@ -13,10 +13,12 @@ import com.hub.core.bo.dataset.DatasetShard;
 import com.hub.core.bo.dataset.DatasetVersionRow;
 import com.hub.core.enums.DataSplit;
 import com.hub.core.enums.Modality;
+import com.hub.core.enums.PrivacyEvidenceKind;
 import com.hub.core.vo.dataset.DatasetDiffVO;
 import com.hub.core.vo.dataset.DatasetRefVO;
 import com.hub.core.vo.dataset.DatasetVO;
 import com.hub.core.vo.dataset.DatasetVersionVO;
+import com.hub.core.vo.dataset.PrivacyEvidenceVO;
 import java.io.IOException;
 import java.util.List;
 import java.util.Map;
@@ -77,7 +79,8 @@ public final class DatasetConverter {
                             entity.getPrivacyStatus(),
                             entity.getLeakageStatus(),
                             entity.isImportComplete(),
-                            entity.getImportTaskId());
+                            entity.getImportTaskId(),
+                            evidence(entity));
 
             return new DatasetVersionRow(
                     view,
@@ -89,6 +92,51 @@ public final class DatasetConverter {
         } catch (IOException exception) {
             throw new IllegalStateException("版本父引用无法恢复", exception);
         }
+    }
+
+    /**
+     * 将持久化证据列恢复为只读摘要；未知种类视为没有证据，不冒充自动检测结果。
+     *
+     * @param entity 本服务数据库实体。
+     * @return 证据摘要或表示无证据的空引用。
+     */
+    private static PrivacyEvidenceVO evidence(DatasetVersionEntity entity) {
+        if (entity.getPrivacyEvidenceKind() == null) {
+            return entity.getHistoricalAttestedBy() == null
+                    ? null
+                    : PrivacyEvidenceVO.builder()
+                            .kind(PrivacyEvidenceKind.MANUAL_ATTESTATION)
+                            .attestedBy(entity.getHistoricalAttestedBy())
+                            .attestedAt(entity.getHistoricalAttestedAt())
+                            .reason(entity.getHistoricalAttestationReason())
+                            .build();
+        }
+
+        PrivacyEvidenceKind kind;
+
+        try {
+            kind = PrivacyEvidenceKind.valueOf(entity.getPrivacyEvidenceKind());
+        } catch (IllegalArgumentException exception) {
+            return null;
+        }
+
+        if (kind == PrivacyEvidenceKind.OPERATOR_REDACTION
+                && !"PUBLISHED".equals(entity.getStatus())
+                && entity.getPrivacyVerifiedContentHash() == null) {
+            return null;
+        }
+
+        return PrivacyEvidenceVO.builder()
+                .kind(kind)
+                .operatorId(entity.getPrivacyEvidenceOperator())
+                .operatorVersion(entity.getPrivacyEvidenceOperatorVersion())
+                .redactedCount(entity.getPrivacyRedactedCount())
+                .sourceTaskId(entity.getPrivacyEvidenceTaskId())
+                .contentHash(kind == PrivacyEvidenceKind.OPERATOR_REDACTION ? entity.getPrivacyVerifiedContentHash() : null)
+                .attestedBy(entity.getPrivacyAttestedBy())
+                .attestedAt(entity.getPrivacyAttestedAt())
+                .reason(entity.getPrivacyEvidenceReason())
+                .build();
     }
 
     /**

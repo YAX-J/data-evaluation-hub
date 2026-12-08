@@ -21,9 +21,10 @@ import com.hub.core.model.DataSample;
 import com.hub.core.spi.pipeline.PipelineExecutionAdapter;
 import com.hub.core.vo.pipeline.PipelineInputVO;
 import com.hub.core.vo.registry.PluginVO;
+import com.hub.infra.security.PipelinePrivacyProof;
 import com.hub.core.vo.task.TaskLeaseVO;
 import com.hub.core.vo.task.TaskRunVO;
-import com.hub.pipeline.config.AuthorizationProperties;
+import com.hub.infra.security.AuthorizationProperties;
 import com.hub.pipeline.config.PipelineExecutionProperties;
 import com.hub.pipeline.entity.pipeline.PipelineRunEntity;
 import com.hub.pipeline.entity.pipeline.PipelineSampleMarkerEntity;
@@ -47,7 +48,6 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.annotation.Profile;
@@ -264,18 +264,11 @@ public class LocalPipelineExecutionAdapter implements PipelineExecutionAdapter {
                             source,
                             parents.isEmpty() ? input.getBucket() : objects.bucket());
                 }
-                var upstream =
-                        snapshot.getDefinition().getEdges().stream()
-                                .map(edge -> edge.getSource())
-                                .collect(Collectors.toSet());
-                var sinks =
-                        nodes.stream()
-                                .filter(node -> !upstream.contains(node.getId()))
-                                .map(PipelineNode::getId)
-                                .sorted()
-                                .toList();
+                var sinks = PipelineOutputTopology.sinks(snapshot.getDefinition());
+                boolean privacyCovered = operators.providesPrivacyCoverage(snapshot, sinks);
                 var source =
                         sinks.stream()
+                                .map(PipelineNode::getId)
                                 .flatMap(
                                         nodeId ->
                                                 runs
@@ -286,7 +279,7 @@ public class LocalPipelineExecutionAdapter implements PipelineExecutionAdapter {
                                                         .stream())
                                 .toList();
                 process("__output", null, null, source, objects.bucket());
-                output();
+                output(privacyCovered);
             } catch (Exception exception) {
                 fail(exception);
             } finally {
@@ -568,14 +561,19 @@ public class LocalPipelineExecutionAdapter implements PipelineExecutionAdapter {
                     .toList();
         }
 
-        /** 在输出前核对整个真实产物预算，再逐分片回写当前租约并生成完整草稿指纹。 */
-        private void output() {
+        /**
+         * 核对整个产物预算，逐分片回写当前租约并生成完整草稿指纹。
+         *
+         * @param privacyCovered 最终汇合的每个终点是否由真实内置脱敏算子收尾。
+         */
+        private void output(boolean privacyCovered) {
             var shards = runs.shards(row.getProjectId(), row.getId(), "__output");
 
             if (shards.isEmpty()) {
                 throw new HubException(ErrorCode.INVALID_PAYLOAD, "PIPELINE_EMPTY_OUTPUT");
             }
 
+            String definitionHash = json.hash(snapshot);
             var manifest =
                     Map.<String, Object>of(
                             "projectId",
@@ -587,7 +585,7 @@ public class LocalPipelineExecutionAdapter implements PipelineExecutionAdapter {
                             "runId",
                             row.getId(),
                             "definitionHash",
-                            json.hash(snapshot),
+                            definitionHash,
                             "rows",
                             checkpoint.getNodes().get("__output").getOutputCount(),
                             "shards",
@@ -620,7 +618,7 @@ public class LocalPipelineExecutionAdapter implements PipelineExecutionAdapter {
                 var copied = objects.copy(shard, input.getBucket(), key);
                 var indexes = new ArrayList<DatasetSampleIndex>();
                 long base = ordinal;
-                objects.read(
+                var fingerprint = objects.read(
                         objects.bucket(),
                         shard,
                         input.getVersion().getId(),
@@ -632,7 +630,11 @@ public class LocalPipelineExecutionAdapter implements PipelineExecutionAdapter {
                                                 sample.getSplit(),
                                                 null,
                                                 shard.getIndex(),
-                                                indexes.size())));
+                                                indexes.size())),
+                        privacyCovered);
+                var proof = fingerprint == null ? null : PipelinePrivacyProof.sign(
+                        lease.getLeaseToken(), lease.getAttempt(), row.getProjectId(),
+                        lease.getTask().getId(), row.getId(), definitionHash, copied, fingerprint);
                 synchronized (remoteLock) {
                     active();
                     observation.set(
@@ -641,7 +643,7 @@ public class LocalPipelineExecutionAdapter implements PipelineExecutionAdapter {
                                     row.getProjectId(),
                                     lease.getTask().getId(),
                                     new PipelineAppendRequest(
-                                            lease.getLeaseToken(), copied, indexes)));
+                                            lease.getLeaseToken(), copied, indexes, proof)));
                 }
                 ordinal += shard.getSampleCount();
             }

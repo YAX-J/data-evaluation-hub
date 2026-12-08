@@ -9,6 +9,7 @@ import com.hub.controlplane.entity.dataset.DatasetSampleIndexEntity;
 import com.hub.controlplane.entity.dataset.DatasetShardEntity;
 import com.hub.controlplane.entity.dataset.DatasetVersionEntity;
 import com.hub.controlplane.entity.dataset.LineageEntity;
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
 import org.apache.ibatis.annotations.Options;
@@ -73,6 +74,32 @@ public interface DatasetMapper extends BaseMapper<DatasetEntity> {
      * @return 数据库查询结果，不执行业务转换或异常判断。
      */
     long count(@Param("projectId") String projectId, @Param("query") String query);
+
+    /**
+     * 统计当前项目内的数据集总数。
+     *
+     * @param projectId 项目隔离标识。
+     * @return 数据集数量，没有数据时为 0。
+     */
+    long projectDatasetCount(@Param("projectId") String projectId);
+
+    /**
+     * 汇总当前项目已发布版本的样本数。
+     *
+     * <p>口径为全部 PUBLISHED 版本的 sample_count 之和，同一数据集存在多个已发布版本时会重复累计。
+     *
+     * @param projectId 项目隔离标识。
+     * @return 已发布版本样本数合计，没有数据时为 0。
+     */
+    long publishedSampleTotal(@Param("projectId") String projectId);
+
+    /**
+     * 统计当前项目的版本总数，包含草稿版本。
+     *
+     * @param projectId 项目隔离标识。
+     * @return 版本数量，没有数据时为 0。
+     */
+    long projectVersionCount(@Param("projectId") String projectId);
 
     /**
      * 写入绑定真实导入任务的草稿版本。
@@ -265,15 +292,17 @@ public interface DatasetMapper extends BaseMapper<DatasetEntity> {
      *
      * @param projectId 项目隔离标识。
      * @param versionId 本项目版本标识。
-     * @param hash 已冻结输入或提交键的摘要。
+     * @param hash 全部真实样本的最终内容指纹。
      * @param uri 真实对象存储清单定位。
+     * @param verifiedPrivacy 是否通过新版自动脱敏证明协议。
      * @return 受影响行数。
      */
     int imported(
             @Param("projectId") String projectId,
             @Param("versionId") String versionId,
             @Param("hash") String hash,
-            @Param("uri") String uri);
+            @Param("uri") String uri,
+            @Param("verifiedPrivacy") boolean verifiedPrivacy);
 
     /**
      * 发布已完成审核的不可变版本快照。
@@ -309,19 +338,69 @@ public interface DatasetMapper extends BaseMapper<DatasetEntity> {
             @Param("entity") DatasetReviewEntity entity);
 
     /**
-     * 更新草稿复核状态并保留已绑定扫描结论。
+     * 原子累加当前草稿的脱敏执行证据。
+     *
+     * <p>只要任一分片没有完整覆盖真实算子标记，证据种类保持为空，避免把部分覆盖误当成自动证据。
+     *
+     * @param projectId 项目隔离标识。
+     * @param versionId 本项目版本标识。
+     * @param operatorId 冻结的脱敏算子标识。
+     * @param operatorVersion 冻结的脱敏算子版本。
+     * @param taskId 产生当前分片的真实任务标识。
+     * @param covered 当前分片是否每一行都带真实脱敏算子标记。
+     * @param redactedCount 当前分片累计替换或安全标记数量。
+     * @return 受影响行数。
+     */
+    int appendPrivacyEvidence(
+            @Param("projectId") String projectId,
+            @Param("versionId") String versionId,
+            @Param("operatorId") String operatorId,
+            @Param("operatorVersion") String operatorVersion,
+            @Param("taskId") String taskId,
+            @Param("covered") boolean covered,
+            @Param("redactedCount") long redactedCount);
+
+    /**
+     * 更新草稿复核状态并按需绑定隐私证据。
+     *
+     * <p>证据种类为空时保持既有证据列不变，不会因为复核不通过而伪造或清除真实执行痕迹。
      *
      * @param projectId 项目隔离标识。
      * @param versionId 本项目版本标识。
      * @param privacy 人工隐私复核状态。
      * @param leakage 人工防泄漏复核状态。
+     * @param evidenceKind 本次绑定的证据种类，空表示只更新状态。
+     * @param attestedBy 人工确认主体，仅人工确认证据使用。
+     * @param attestedAt 人工确认时间，仅人工确认证据使用。
+     * @param reason 本次复核依据，写入证据理由。
      * @return 受影响行数。
      */
     int reviewStatuses(
             @Param("projectId") String projectId,
             @Param("versionId") String versionId,
             @Param("privacy") String privacy,
-            @Param("leakage") String leakage);
+            @Param("leakage") String leakage,
+            @Param("evidenceKind") String evidenceKind,
+            @Param("attestedBy") String attestedBy,
+            @Param("attestedAt") OffsetDateTime attestedAt,
+            @Param("reason") String reason);
+
+    /**
+     * 仅向符合迁移条件的历史发布版本追加人工确认。
+     *
+     * @param projectId 项目。
+     * @param datasetId 数据集。
+     * @param versionId 版本。
+     * @param subject 确认管理员。
+     * @param reason 确认依据。
+     * @return 实际新增记录数。
+     */
+    int insertHistoricalAttestation(
+            @Param("projectId") String projectId,
+            @Param("datasetId") String datasetId,
+            @Param("versionId") String versionId,
+            @Param("subject") String subject,
+            @Param("reason") String reason);
 
     /**
      * 在数据库中聚合两个同项目版本的完整样本差异。

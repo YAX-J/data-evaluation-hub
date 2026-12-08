@@ -202,6 +202,12 @@ export const api = {
       c.versionSchema,
       json(c.datasetReviewSchema.parse(body)),
     ),
+  attestHistoricalPrivacy: (p: string, d: string, v: string, body: unknown) =>
+    request(
+      projectPath(p, `/datasets/${segment(d)}/versions/${segment(v)}/privacy-attestation`),
+      c.versionSchema,
+      json(c.historicalPrivacyAttestationSchema.parse(body)),
+    ),
   datasetRefs: (p: string, d: string, signal?: AbortSignal) =>
     request(projectPath(p, `/datasets/${segment(d)}/refs`), z.array(c.datasetRefSchema), {
       signal,
@@ -336,9 +342,9 @@ export const api = {
     ),
   createSuite: (p: string, values: z.infer<typeof c.createSuiteSchema>) =>
     request(projectPath(p, '/suites'), c.suiteSchema, json(c.createSuiteSchema.parse(values))),
-  tasks: (p: string, page: number, query: string, signal?: AbortSignal) =>
+  tasks: (p: string, page: number, query: string, signal?: AbortSignal, pageSize = 20) =>
     request(
-      projectPath(p, `/evaluations${search({ page, pageSize: 20, query })}`),
+      projectPath(p, `/evaluations${search({ page, pageSize, query })}`),
       c.page(c.evalTaskSchema),
       { signal },
     ),
@@ -385,11 +391,15 @@ export const api = {
       { signal },
     ),
   feedback: (p: string, id: string, sampleIds: string[], datasetId: string) =>
-    request(
-      projectPath(p, `/evaluations/${segment(id)}/feedback`),
-      c.versionSchema,
-      json({ sampleIds: [...new Set(sampleIds)].sort(), datasetId }),
-    ),
+    request(projectPath(p, `/evaluations/${segment(id)}/feedback`), c.versionSchema, {
+      ...json(
+        c.feedbackWriteSchema.parse({
+          sampleIds: [...new Set(sampleIds)].sort(),
+          datasetId,
+        }),
+      ),
+      headers: { 'Idempotency-Key': crypto.randomUUID() },
+    }),
   compare: (
     p: string,
     id: string,
@@ -442,13 +452,30 @@ export const api = {
       { signal },
     ),
   runGate: (p: string, policyId: string, taskId: string, sutId?: string) =>
-    request(
-      projectPath(p, `/gates/${segment(policyId)}/evaluate`),
-      c.gateResultSchema,
-      json({ taskId, sutId }),
-    ),
+    request(projectPath(p, `/gates/${segment(policyId)}/evaluate`), c.gateResultSchema, {
+      ...json({ taskId, sutId }),
+      headers: { 'Idempotency-Key': crypto.randomUUID() },
+    }),
   arena: (p: string, signal?: AbortSignal) =>
     request(projectPath(p, '/arena/next'), c.arenaSchema.nullable(), { signal }),
+  arenaQueue: (p: string, evaluationId: string, signal?: AbortSignal) =>
+    request(projectPath(p, `/arena${search({ evaluationId })}`), z.array(c.arenaQueueItemSchema), {
+      signal,
+    }),
+  arenaClose: (p: string, pairId: string, outcome: z.infer<typeof c.arenaOutcomeSchema>) =>
+    request(
+      projectPath(p, `/arena/${segment(pairId)}/close${search({ outcome })}`),
+      c.arenaResultSchema,
+      { method: 'POST' },
+    ),
+  arenaResult: (p: string, pairId: string, signal?: AbortSignal) =>
+    request(projectPath(p, `/arena/${segment(pairId)}/result`), c.arenaResultSchema, { signal }),
+  arenaCalibration: (p: string, evaluationId: string, signal?: AbortSignal) =>
+    request(
+      projectPath(p, `/arena/calibration${search({ evaluationId })}`),
+      c.arenaCalibrationSchema,
+      { signal },
+    ),
   createArena: (p: string, body: z.infer<typeof c.arenaCreateSchema>) =>
     request(
       projectPath(p, '/arena'),
@@ -460,9 +487,9 @@ export const api = {
       ...json(c.voteSchema.parse(values)),
       headers: { 'Idempotency-Key': pairId },
     }),
-  plugins: (p: string, page: number, query: string, signal?: AbortSignal) =>
+  plugins: (p: string, page: number, query: string, signal?: AbortSignal, pageSize = 20) =>
     request(
-      projectPath(p, `/plugins${search({ page, pageSize: 20, query })}`),
+      projectPath(p, `/plugins${search({ page, pageSize, query })}`),
       c.page(c.pluginSchema),
       { signal },
     ),

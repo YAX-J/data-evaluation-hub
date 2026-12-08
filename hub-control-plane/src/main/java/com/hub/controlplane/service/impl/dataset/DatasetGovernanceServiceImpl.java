@@ -2,7 +2,6 @@ package com.hub.controlplane.service.impl.dataset;
 
 import com.hub.controlplane.converter.dataset.DatasetConverter;
 import com.hub.controlplane.converter.dataset.DatasetGovernanceConverter;
-import com.hub.controlplane.dataset.DatasetVersionService;
 import com.hub.controlplane.entity.dataset.DatasetReferenceEntity;
 import com.hub.controlplane.entity.dataset.SharingRequestEntity;
 import com.hub.controlplane.mapper.dataset.DatasetGovernanceMapper;
@@ -11,6 +10,7 @@ import com.hub.controlplane.mapper.project.ProjectMapper;
 import com.hub.controlplane.service.auth.AccountService;
 import com.hub.controlplane.service.dataset.DatasetGovernanceService;
 import com.hub.controlplane.service.dataset.DatasetSampleReader;
+import com.hub.controlplane.service.dataset.DatasetVersionService;
 import com.hub.controlplane.service.dataset.LeakageScanService;
 import com.hub.controlplane.service.project.ProjectAccessService;
 import com.hub.controlplane.service.task.TaskRules;
@@ -301,6 +301,15 @@ public class DatasetGovernanceServiceImpl implements DatasetGovernanceService {
                                 request.getSourceDatasetId(),
                                 request.getSourceVersionId()))
                 .orElseThrow(() -> new HubException(ErrorCode.FORBIDDEN, "源版本未共享或审批已撤回"));
+        var sourceVersion =
+                requiredVersion(
+                        request.getSourceProjectId(),
+                        request.getSourceDatasetId(),
+                        request.getSourceVersionId());
+
+        if (sourceVersion.getView().getPrivacyEvidence() == null) {
+            throw conflict("源版本缺少隐私证据，请由源项目管理员补录历史隐私确认或发布新版本");
+        }
         var existing =
                 DatasetGovernanceConverter.reference(
                         governance.findReferenceBySource(
@@ -417,12 +426,15 @@ public class DatasetGovernanceServiceImpl implements DatasetGovernanceService {
         var reference =
                 DatasetGovernanceConverter.reference(governance.findReference(project, id))
                         .orElseThrow(() -> new HubException(ErrorCode.NOT_FOUND, "只读引用不存在"));
-        return DatasetGovernanceConverter.shared(
+        var shared = DatasetGovernanceConverter.shared(
                         governance.shared(
                                 reference.getSourceProjectId(),
                                 reference.getSourceDatasetId(),
                                 reference.getSourceVersionId()))
                 .orElseThrow(() -> new HubException(ErrorCode.FORBIDDEN, "源版本共享已撤回或不可用"));
+        requireShareable(requiredVersion(reference.getSourceProjectId(), reference.getSourceDatasetId(),
+                reference.getSourceVersionId()));
+        return shared;
     }
 
     /**
@@ -454,7 +466,9 @@ public class DatasetGovernanceServiceImpl implements DatasetGovernanceService {
     }
 
     /**
-     * 强制固定版本已发布且隐私、防泄漏均通过。
+     * 强制固定版本已发布、隐私与防泄漏均通过，并已绑定可核验的脱敏执行证据。
+     *
+     * <p>V6 数据库触发器只校验状态标志；服务层新增证据检查，形成共享链路的纵深防御。
      *
      * @param snapshot 实际版本。
      */
@@ -466,6 +480,9 @@ public class DatasetGovernanceServiceImpl implements DatasetGovernanceService {
                 || !view.getPrivacyStatus().equals("PASSED")
                 || !view.getLeakageStatus().equals("PASSED")) {
             throw conflict("只有发布且隐私与防泄漏通过的版本能够共享或绑定");
+        }
+        if (view.getPrivacyEvidence() == null) {
+            throw conflict("版本缺少隐私证据，请由项目管理员补录历史隐私确认或发布新版本");
         }
     }
 

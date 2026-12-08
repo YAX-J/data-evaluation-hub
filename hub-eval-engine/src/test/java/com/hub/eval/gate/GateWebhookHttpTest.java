@@ -14,12 +14,13 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.hub.clients.controlplane.ControlPlaneClient;
 import com.hub.core.enums.GateStatus;
 import com.hub.core.vo.gate.GateAuditVO;
-import com.hub.eval.config.AuthorizationProperties;
-import com.hub.eval.config.ProjectAuthorizationFilter;
+import com.hub.eval.config.EvalProjectPermissionResolver;
 import com.hub.eval.controller.gate.GateController;
 import com.hub.eval.controller.gate.GateWebhookController;
 import com.hub.eval.controller.sut.SutExceptionHandler;
 import com.hub.eval.mapper.gate.GateStore;
+import com.hub.infra.security.AuthorizationProperties;
+import com.hub.infra.security.ProjectAuthorizationFilter;
 import jakarta.validation.Validation;
 import java.util.List;
 import java.util.Map;
@@ -53,7 +54,7 @@ class GateWebhookHttpTest {
         var client = mock(ControlPlaneClient.class);
         var beans = new StaticListableBeanFactory(Map.of("control", client));
         var filter = new ProjectAuthorizationFilter(new AuthorizationProperties(),
-                beans.getBeanProvider(ControlPlaneClient.class), reader);
+                beans.getBeanProvider(ControlPlaneClient.class), reader, new EvalProjectPermissionResolver());
 
         try (var factory = Validation.buildDefaultValidatorFactory()) {
             var accept = new GateWebhookService(config, new GateWebhookVerifier(), gates, store,

@@ -19,8 +19,10 @@ import com.hub.core.bo.dataset.DatasetVersionRow;
 import com.hub.core.dto.dataset.DatasetRefRequest;
 import com.hub.core.dto.dataset.DatasetReviewRequest;
 import com.hub.core.dto.dataset.DatasetWriteRequest;
+import com.hub.core.dto.dataset.HistoricalPrivacyAttestationRequest;
 import com.hub.core.enums.ErrorCode;
 import com.hub.core.enums.Permission;
+import com.hub.core.enums.PrivacyEvidenceKind;
 import com.hub.core.enums.TaskStatus;
 import com.hub.core.exception.HubException;
 import com.hub.core.vo.common.PageVO;
@@ -29,6 +31,8 @@ import com.hub.core.vo.dataset.DatasetRefVO;
 import com.hub.core.vo.dataset.DatasetSampleVO;
 import com.hub.core.vo.dataset.DatasetVO;
 import com.hub.core.vo.dataset.DatasetVersionVO;
+import com.hub.core.vo.dataset.PrivacyEvidenceVO;
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
@@ -186,30 +190,113 @@ public class DatasetServiceImpl implements DatasetService {
         if (!snapshot.getView().getStatus().equals("DRAFT")) {
             throw conflict("已发布版本的审核记录不可修改");
         }
+
+        var privacyPassed = Boolean.TRUE.equals(request.getPrivacyPassed());
+        var evidenceKind = requireEvidence(request, snapshot, privacyPassed);
+        var subject = accounts.current().getId();
+        String attestedBy = null;
+        OffsetDateTime attestedAt = null;
+
+        if (privacyPassed && evidenceKind == PrivacyEvidenceKind.MANUAL_ATTESTATION) {
+            attestedBy = subject;
+            attestedAt = OffsetDateTime.now();
+        }
         datasets.insertReview(
                 project,
                 DatasetReviewEntity.builder()
                         .id(UUID.randomUUID().toString())
                         .projectId(project)
                         .versionId(version)
-                        .reviewedBy(accounts.current().getId())
-                        .privacyPassed(request.getPrivacyPassed())
+                        .reviewedBy(subject)
+                        .privacyPassed(privacyPassed)
                         .leakagePassed(request.getLeakagePassed())
                         .reason(request.getReason())
                         .build());
         datasets.reviewStatuses(
                 project,
                 version,
-                request.getPrivacyPassed() ? "PASSED" : "FAILED",
-                request.getLeakagePassed() ? "PASSED" : "FAILED");
+                privacyPassed ? "PASSED" : "FAILED",
+                request.getLeakagePassed() ? "PASSED" : "FAILED",
+                evidenceKind == null ? null : evidenceKind.name(),
+                attestedBy,
+                attestedAt,
+                privacyPassed ? request.getReason() : null);
         projects.audit(
                 project,
                 UUID.randomUUID().toString(),
-                accounts.current().getId(),
+                subject,
                 "DATASET_MANUALLY_REVIEWED",
                 version);
 
+        if (privacyPassed && evidenceKind != null) {
+            // 审计动作携带证据种类，资源列保留版本标识以避免超过既有列长度。
+            projects.audit(
+                    project,
+                    UUID.randomUUID().toString(),
+                    subject,
+                    "DATASET_PRIVACY_EVIDENCE_BOUND_" + evidenceKind.name(),
+                    version);
+        }
+
         return requiredVersion(project, dataset, version, false).getView();
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    @Transactional
+    public DatasetVersionVO attestHistoricalPrivacy(
+            String project, String dataset, String version, HistoricalPrivacyAttestationRequest request) {
+        access.require(project, Permission.PROJECT_MANAGE, true);
+        var view = requiredVersion(project, dataset, version, true).getView();
+
+        if (!"PUBLISHED".equals(view.getStatus()) || !"PASSED".equals(view.getPrivacyStatus())) {
+            throw conflict("仅已通过隐私复核的历史发布版本可补录");
+        }
+
+        var subject = accounts.current().getId();
+        if (view.getPrivacyEvidence() != null
+                || datasets.insertHistoricalAttestation(project, dataset, version, subject, request.getReason().strip()) != 1) {
+            throw conflict("版本已具备隐私证据，无法重复补录");
+        }
+
+        projects.audit(project, UUID.randomUUID().toString(), subject, "DATASET_HISTORICAL_PRIVACY_ATTESTED", version);
+        return requiredVersion(project, dataset, version, false).getView();
+    }
+
+    /**
+     * 校验隐私复核请求与版本已落库证据的匹配关系。
+     *
+     * @param request 审核请求。
+     * @param snapshot 当前版本。
+     * @param privacyPassed 是否声明隐私通过。
+     * @return 本次实际绑定的证据种类；复核不通过时为空。
+     */
+    private PrivacyEvidenceKind requireEvidence(
+            DatasetReviewRequest request,
+            DatasetVersionRow snapshot,
+            boolean privacyPassed) {
+        var evidenceKind = request.getPrivacyEvidence();
+
+        if (!privacyPassed) {
+            return null;
+        }
+        if (evidenceKind == null) {
+            throw invalid("通过隐私复核必须显式选择证据类型");
+        }
+        if (evidenceKind == PrivacyEvidenceKind.OPERATOR_REDACTION) {
+            PrivacyEvidenceVO evidence = snapshot.getView().getPrivacyEvidence();
+
+            if (evidence == null || evidence.getKind() != PrivacyEvidenceKind.OPERATOR_REDACTION) {
+                throw invalid("该版本没有真实脱敏执行证据，不能仅凭人工结论通过隐私复核");
+            }
+
+            return evidenceKind;
+        }
+        if (!Boolean.TRUE.equals(request.getNoSensitiveFieldsConfirmed())) {
+            throw invalid("人工确认无敏感字段必须显式勾选确认标记并提供理由");
+        }
+
+        return evidenceKind;
     }
 
     /** {@inheritDoc} */
@@ -232,6 +319,9 @@ public class DatasetServiceImpl implements DatasetService {
         if (!view.getPrivacyStatus().equals("PASSED")
                 || !view.getLeakageStatus().equals("PASSED")) {
             throw conflict("隐私复核与防泄漏校验均通过后才能发布");
+        }
+        if (view.getPrivacyEvidence() == null) {
+            throw conflict("隐私复核状态为通过但缺少脱敏执行证据或人工确认记录，不能发布");
         }
         if (view.getSampleCount()
                         != view.getSplits().values().stream().mapToLong(Long::longValue).sum()
@@ -417,5 +507,15 @@ public class DatasetServiceImpl implements DatasetService {
      */
     private HubException conflict(String message) {
         return new HubException(ErrorCode.CONFLICT, message);
+    }
+
+    /**
+     * 创建可读的请求参数错误，映射为 422。
+     *
+     * @param message 安全说明。
+     * @return 领域错误。
+     */
+    private HubException invalid(String message) {
+        return new HubException(ErrorCode.INVALID_ARGUMENT, message);
     }
 }

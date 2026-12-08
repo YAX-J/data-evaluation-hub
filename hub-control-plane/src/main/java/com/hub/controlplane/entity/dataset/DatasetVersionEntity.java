@@ -55,6 +55,50 @@ public class DatasetVersionEntity {
     /** 当前版本的防泄漏结论，自动扫描绑定后不可用人工结果覆盖。 */
     private String leakageStatus;
 
+    /** 隐私证据种类；通过隐私复核时必须存在且受数据库白名单约束。 */
+    @TableField("privacy_evidence_kind")
+    private String privacyEvidenceKind;
+
+    /** 产生自动证据的真实脱敏算子标识。 */
+    @TableField("privacy_evidence_operator")
+    private String privacyEvidenceOperator;
+
+    /** 产生自动证据的脱敏算子版本。 */
+    @TableField("privacy_evidence_operator_version")
+    private String privacyEvidenceOperatorVersion;
+
+    /** 自动证据累计替换或安全标记数量；未知时为空。 */
+    @TableField("privacy_redacted_count")
+    private Long privacyRedactedCount;
+
+    /** 产生自动证据的真实流水线任务标识。 */
+    @TableField("privacy_evidence_task_id")
+    private String privacyEvidenceTaskId;
+
+    /** 人工确认无敏感字段的真实主体标识。 */
+    @TableField("privacy_attested_by")
+    private String privacyAttestedBy;
+
+    /** 人工确认时间。 */
+    @TableField("privacy_attested_at")
+    private OffsetDateTime privacyAttestedAt;
+
+    /** 本次复核或人工确认的依据；不保存原始敏感数据。 */
+    @TableField("privacy_evidence_reason")
+    private String privacyEvidenceReason;
+
+    /** 所有自动脱敏分片核验成功后绑定的最终版本指纹。 */
+    private String privacyVerifiedContentHash;
+
+    /** 旧发布快照的独立确认管理员。 */
+    private String historicalAttestedBy;
+
+    /** 独立确认时间。 */
+    private OffsetDateTime historicalAttestedAt;
+
+    /** 独立确认依据。 */
+    private String historicalAttestationReason;
+
     /** 数据库记录创建时间，保留 PostgreSQL 时区偏移。 */
     private OffsetDateTime createdAt;
 

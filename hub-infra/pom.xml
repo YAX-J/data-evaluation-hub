@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+  <parent>
+    <groupId>com.hub</groupId><artifactId>data-evaluation-hub</artifactId><version>0.1.0-SNAPSHOT</version>
+  </parent>
+  <artifactId>hub-infra</artifactId>
+  <dependencies>
+    <!-- 只复用公共契约与内部客户端，不依赖任何可部署业务服务实现。 -->
+    <dependency><groupId>com.hub</groupId><artifactId>hub-core</artifactId></dependency>
+    <dependency><groupId>com.hub</groupId><artifactId>hub-clients</artifactId></dependency>
+    <!-- 共享 HTTP 过滤器与强类型配置绑定所需的框架能力，不引入可部署 Web 应用。 -->
+    <dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot-autoconfigure</artifactId></dependency>
+    <dependency><groupId>org.springframework</groupId><artifactId>spring-web</artifactId></dependency>
+    <dependency><groupId>jakarta.servlet</groupId><artifactId>jakarta.servlet-api</artifactId><scope>provided</scope></dependency>
+    <!-- 安全错误响应沿用仓库统一版本的 Jackson 编码。 -->
+    <dependency><groupId>com.fasterxml.jackson.core</groupId><artifactId>jackson-databind</artifactId></dependency>
+    <!-- 只承载禁用默认 CRUD 的 SQL 注入策略，由各持久化服务按需复用。 -->
+    <dependency><groupId>com.baomidou</groupId><artifactId>mybatis-plus-spring-boot3-starter</artifactId></dependency>
+    <dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-test</artifactId><scope>test</scope></dependency>
+  </dependencies>
+</project>

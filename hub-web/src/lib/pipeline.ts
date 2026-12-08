@@ -69,6 +69,10 @@ export function validateDag(
 export const isRunning = (status?: string) =>
   !!status && ['PENDING', 'QUEUED', 'RUNNING'].includes(status);
 
+/** 任务或流水线运行到达终态后不再轮询。 */
+export const isTerminalStatus = (status?: string | null) =>
+  !!status && ['SUCCEEDED', 'FAILED', 'CANCELLED'].includes(status);
+
 export const formatNumber = (value: number | undefined | null) =>
   value == null ? '—' : new Intl.NumberFormat('zh-CN').format(value);
 

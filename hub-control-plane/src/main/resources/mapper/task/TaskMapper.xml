@@ -84,6 +84,7 @@
         </when><otherwise>FALSE</otherwise></choose> AND (t.status IN ('QUEUED','PENDING')
             OR (t.status='RUNNING' AND t.lease_until &lt; now()))
         <choose>
+            <when test="exactKind">AND (t.payload -&gt;&gt; 'kind') IS NOT DISTINCT FROM #{payloadKind,jdbcType=VARCHAR}</when>
             <when test="payloadKind != null">AND t.payload -&gt;&gt; 'kind' = #{payloadKind}</when>
             <otherwise>AND (t.payload -&gt;&gt; 'kind') IS DISTINCT FROM 'sut-inference-v1'</otherwise>
         </choose>
@@ -92,6 +93,7 @@
     </sql>
     <select id="candidate" resultMap="TaskEntityMap">
         <bind name="payloadKind" value="null"/>
+        <bind name="exactKind" value="false"/>
         <include refid="candidateQuery"/>
     </select>
     <select id="candidateForWorker" resultMap="TaskEntityMap">
@@ -125,6 +127,35 @@
     <!-- 统计当前项目真实任务数。 -->
     <select id="count" resultType="long">
         SELECT count(*) FROM async_tasks WHERE project_id=#{projectId}
+    </select>
+
+    <!-- 统计当前项目处于排队、待执行、运行或暂停状态的在途任务数。 -->
+    <select id="runningCount" resultType="long">
+        SELECT count(*)
+        FROM async_tasks
+        WHERE project_id=#{projectId}
+          AND status IN ('QUEUED','PENDING','RUNNING','PAUSED')
+    </select>
+
+    <!-- 统计当前项目已经成功的任务数。 -->
+    <select id="succeededCount" resultType="long">
+        SELECT count(*)
+        FROM async_tasks
+        WHERE project_id=#{projectId}
+          AND status='SUCCEEDED'
+    </select>
+
+    <!-- 按 UTC 自然日聚合窗口内提交任务的完成与失败数；project_id 条件不可省略。 -->
+    <select id="trend" resultType="com.hub.controlplane.entity.task.TaskTrendProjection">
+        SELECT date_trunc('day', created_at AT TIME ZONE 'UTC')::date AS day,
+            count(*) FILTER (WHERE status='SUCCEEDED') AS completed,
+            count(*) FILTER (WHERE status='FAILED') AS failed
+        FROM async_tasks
+        WHERE project_id=#{projectId}
+          AND created_at &gt;= #{from}
+          AND created_at &lt; #{to}
+        GROUP BY 1
+        ORDER BY 1
     </select>
 
 </mapper>

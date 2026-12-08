@@ -31,6 +31,7 @@ public class RequestTraceFilter implements GlobalFilter, Ordered {
                                     headers.remove("X-Project-Id");
                                     headers.remove("X-Roles");
                                     headers.remove("X-Internal-Token");
+                                    headers.remove("X-Hub-Service");
                                     headers.remove("X-Hub-Service-Token");
                                     headers.set("X-Request-Id", requestId);
                                 })

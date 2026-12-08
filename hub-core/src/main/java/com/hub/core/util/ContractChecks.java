@@ -2,7 +2,10 @@ package com.hub.core.util;
 
 import com.hub.core.enums.ErrorCode;
 import com.hub.core.exception.HubException;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /** 模型字段约束工具，统一检查空值、数值范围及集合元素，不执行业务流程。 */
 public final class ContractChecks {
@@ -54,6 +57,22 @@ public final class ContractChecks {
         values.forEach(value -> text(value, field + " entry"));
 
         return List.copyOf(values);
+    }
+
+    /**
+     * 检查必填映射并创建保留原始迭代顺序的不可修改防御性副本。
+     *
+     * @param <K> 映射键的类型。
+     * @param <V> 映射值的类型。
+     * @param values 待检查并复制的映射。
+     * @param field 用于错误消息的字段名称。
+     * @return 保留原始迭代顺序的不可修改映射。
+     * @throws com.hub.core.exception.HubException 字段或结构不满足约束时抛出。
+     */
+    public static <K, V> Map<K, V> map(Map<K, V> values, String field) {
+        required(values, field);
+
+        return Collections.unmodifiableMap(new LinkedHashMap<>(values));
     }
 
     /**

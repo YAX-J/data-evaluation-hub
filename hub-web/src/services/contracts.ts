@@ -77,6 +77,25 @@ export const datasetSchema = z.object({
   updatedAt: timestamp,
 });
 
+export const privacyEvidenceKindSchema = z.enum(['OPERATOR_REDACTION', 'MANUAL_ATTESTATION']);
+
+/** 版本已绑定的隐私证据摘要；没有证据时后端返回 null。 */
+export const privacyEvidenceSchema = z.object({
+  kind: privacyEvidenceKindSchema,
+  operatorId: z.string().nullable(),
+  operatorVersion: z.string().nullable(),
+  redactedCount: count.nullable(),
+  sourceTaskId: id.nullable(),
+  contentHash: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .nullable()
+    .optional(),
+  attestedBy: id.nullable(),
+  attestedAt: timestamp.nullable(),
+  reason: z.string().nullable(),
+});
+
 export const versionSchema = z.object({
   id,
   version: z.string(),
@@ -90,11 +109,19 @@ export const versionSchema = z.object({
   leakageStatus: z.enum(['PENDING', 'PASSED', 'FAILED']),
   importComplete: z.boolean(),
   importTaskId: id.nullable(),
+  privacyEvidence: privacyEvidenceSchema.nullable().optional(),
 });
 
 export const datasetReviewSchema = z.object({
   privacyPassed: z.boolean(),
+  privacyEvidence: privacyEvidenceKindSchema,
+  noSensitiveFieldsConfirmed: z.boolean().optional(),
   leakagePassed: z.boolean(),
+  reason: z.string().trim().min(1).max(1000),
+});
+
+export const historicalPrivacyAttestationSchema = z.object({
+  noSensitiveFieldsConfirmed: z.literal(true),
   reason: z.string().trim().min(1).max(1000),
 });
 
@@ -556,21 +583,69 @@ export const arenaSchema = z.object({
   expiresAt: timestamp,
 });
 
+/** 盲测工作项在仲裁队列中的生命周期状态。 */
+export const arenaQueueStateSchema = z.enum(['OPEN', 'REVIEW', 'CLOSED']);
+
+/** 匿名仲裁队列只暴露工作项元数据，不返回候选模型身份。 */
+export const arenaQueueItemSchema = z.object({
+  id: z.uuid(),
+  state: arenaQueueStateSchema,
+  votes: count,
+  expiresAt: timestamp,
+});
+
+/** 人工仲裁可选择的最终结论；与后端固定候选顺序一致。 */
+export const arenaOutcomeSchema = z.enum(['FIRST', 'SECOND', 'TIE', 'BOTH_BAD']);
+
+/** 封箱后才允许读取的可识别结果。 */
+export const arenaResultSchema = z.object({
+  id: z.uuid(),
+  firstSutId: id,
+  secondSutId: id,
+  outcome: arenaOutcomeSchema,
+  votes: count,
+  agreement: z.number().min(0).max(1),
+  judgeOutcome: z.string().nullable(),
+});
+
+/** 人机一致性校准结果；样本不足时后端返回 kappa = null。 */
+export const arenaCalibrationSchema = z.object({
+  count,
+  kappa: z.number().nullable(),
+});
+
+/** 难例回流请求必须使用当前项目的真实样本与目标数据集。 */
+export const feedbackWriteSchema = z.object({
+  sampleIds: z.array(id).min(1).max(40),
+  datasetId: id,
+});
+
+/** 概览任务摘要只暴露控制面自有任务字段，评测专属字段不在此处伪造。 */
+export const overviewTaskSchema = z.object({
+  id,
+  name: z.string(),
+  type: z.string(),
+  status: statusSchema,
+  progress: count,
+  createdAt: timestamp,
+});
+
+/** 概览动态来自项目审计事件，审计事件本身没有执行状态。 */
 export const activitySchema = z.object({
   id,
   title: z.string(),
   type: z.string(),
-  status: statusSchema,
   createdAt: timestamp,
 });
 
 export const overviewSchema = z.object({
   datasetCount: count,
   sampleCount: count,
+  versionCount: count,
   runningTaskCount: count,
   completedTaskCount: count,
   gatePassRate: z.number().min(0).max(1).nullable(),
-  recentTasks: z.array(evalTaskSchema),
+  recentTasks: z.array(overviewTaskSchema),
   activities: z.array(activitySchema),
   trend: z.array(z.object({ date: z.string(), completed: count, failed: count })),
 });
@@ -736,6 +811,12 @@ export type Report = z.infer<typeof reportSchema>;
 
 export type Gate = z.infer<typeof gateSchema>;
 
+export type ArenaQueueItem = z.infer<typeof arenaQueueItemSchema>;
+
+export type ArenaResult = z.infer<typeof arenaResultSchema>;
+
+export type ArenaCalibration = z.infer<typeof arenaCalibrationSchema>;
+
 export type Plugin = z.infer<typeof pluginSchema>;
 
 export type Status = z.infer<typeof statusSchema>;
@@ -765,6 +846,7 @@ export const schemas = {
   Dataset: datasetSchema,
   DatasetVersion: versionSchema,
   DatasetReview: datasetReviewSchema,
+  HistoricalPrivacyAttestation: historicalPrivacyAttestationSchema,
   DatasetRef: datasetRefSchema,
   DatasetRefWrite: datasetRefWriteSchema,
   DatasetDiff: datasetDiffSchema,
@@ -791,6 +873,10 @@ export const schemas = {
   GateResult: gateResultSchema,
   ArenaPair: arenaSchema,
   ArenaCreate: arenaCreateSchema,
+  ArenaQueueItem: arenaQueueItemSchema,
+  ArenaResult: arenaResultSchema,
+  ArenaCalibration: arenaCalibrationSchema,
+  Feedback: feedbackWriteSchema,
   Overview: overviewSchema,
   Health: healthSchema,
   Member: memberSchema,

@@ -2,7 +2,6 @@ package com.hub.controlplane.service.dataset;
 
 import com.hub.controlplane.converter.dataset.DatasetConverter;
 import com.hub.controlplane.converter.task.TaskConverter;
-import com.hub.controlplane.dataset.DatasetVersionService;
 import com.hub.controlplane.entity.dataset.DatasetSampleIndexEntity;
 import com.hub.controlplane.entity.dataset.DatasetShardEntity;
 import com.hub.controlplane.entity.dataset.DatasetVersionEntity;
@@ -175,11 +174,14 @@ public class DatasetImportTransactions {
     /**
      * 在版本目录与任务断点之间执行一次原子分片提交，旧租约无法插入任何元数据。
      *
+     * <p>流水线分片在同一事务内累加脱敏执行证据；代价是一次同行的额外 UPDATE，分片数量有界。
+     *
      * @param lease 当前领取。
      * @param shard 已写入的真实 S3 分片。
      * @param samples 有界目录。
      * @param progress 按总行数计算的实际进度。
      * @param normalizedBytes 跨恢复累计的规范化字节数。
+     * @param privacy 当前分片聚合出的脱敏执行证据；普通导入为表示不处理的空引用。
      * @return 最新任务观测。
      */
     @Transactional
@@ -188,7 +190,8 @@ public class DatasetImportTransactions {
             DatasetShard shard,
             List<DatasetSampleIndex> samples,
             int progress,
-            long normalizedBytes) {
+            long normalizedBytes,
+            PrivacyEvidenceAggregate privacy) {
         var task =
                 tasks.requireLease(
                         lease.getProjectId(), lease.getTask().getId(), lease.getLeaseToken());
@@ -271,6 +274,17 @@ public class DatasetImportTransactions {
                 samples.stream().filter(sample -> sample.getSplit() == DataSplit.TRAIN).count(),
                 samples.stream().filter(sample -> sample.getSplit() == DataSplit.EVAL).count(),
                 samples.stream().filter(sample -> sample.getSplit() == DataSplit.GOLD).count());
+
+        if (privacy != null) {
+            datasets.appendPrivacyEvidence(
+                    project,
+                    version,
+                    privacy.getOperatorId(),
+                    privacy.getOperatorVersion(),
+                    privacy.getTaskId(),
+                    privacy.isCovered(),
+                    privacy.getRedactedCount());
+        }
         var rows = snapshot.getView().getSampleCount() + samples.size();
         var bytes = task.getView().getStorageBytes() + shard.getStorageBytes();
         var checkpoint =
@@ -328,7 +342,9 @@ public class DatasetImportTransactions {
         }
 
         var hash = fingerprint.calculate(task.getProjectId(), version);
-        datasets.imported(task.getProjectId(), version, hash, store.uri(manifestKey));
+        boolean verifiedPrivacy = task.getView().getType() == TaskType.PIPELINE
+                && Boolean.TRUE.equals(task.getPayload().get("privacyCoverageV1"));
+        datasets.imported(task.getProjectId(), version, hash, store.uri(manifestKey), verifiedPrivacy);
         datasets.touch(task.getProjectId(), dataset);
         projects.audit(
                 task.getProjectId(),

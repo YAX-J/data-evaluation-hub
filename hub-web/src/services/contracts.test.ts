@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
+  arenaCalibrationSchema,
+  arenaOutcomeSchema,
+  arenaQueueItemSchema,
+  arenaResultSchema,
   arenaSchema,
   createEvalSchema,
   gateRuleSchema,
@@ -9,6 +13,7 @@ import {
   quotaWriteSchema,
   credentialSchema,
   credentialWriteSchema,
+  feedbackWriteSchema,
   resourceStatusSchema,
   permissionSchema,
   leakageReportSchema,
@@ -180,5 +185,44 @@ describe('domain contract boundaries', () => {
         writable: true,
       }),
     ).not.toHaveProperty('writable');
+  });
+  it('models blind-review lifecycle states and closed results without model identity leaks', () => {
+    const queue = {
+      id: 'f52c3bb1-06b3-4ee5-9370-16f95e0f4cf8',
+      state: 'REVIEW',
+      votes: 3,
+      expiresAt: new Date().toISOString(),
+    };
+    expect(arenaQueueItemSchema.safeParse(queue).success).toBe(true);
+    expect(arenaQueueItemSchema.safeParse({ ...queue, state: 'OPENING' }).success).toBe(false);
+    const result = {
+      id: queue.id,
+      firstSutId: 'sut-a',
+      secondSutId: 'sut-b',
+      outcome: 'FIRST',
+      votes: 3,
+      agreement: 0.667,
+      judgeOutcome: null,
+      leftSutId: 'must-not-be-used',
+    };
+    expect(arenaResultSchema.parse(result)).not.toHaveProperty('leftSutId');
+    expect(arenaResultSchema.safeParse({ ...result, outcome: 'DRAW' }).success).toBe(false);
+    expect(arenaOutcomeSchema.options).toEqual(['FIRST', 'SECOND', 'TIE', 'BOTH_BAD']);
+  });
+  it('accepts null Kappa when calibration samples are insufficient', () => {
+    expect(arenaCalibrationSchema.safeParse({ count: 0, kappa: null }).success).toBe(true);
+    expect(arenaCalibrationSchema.safeParse({ count: 12, kappa: 0.82 }).success).toBe(true);
+    expect(arenaCalibrationSchema.safeParse({ count: -1, kappa: null }).success).toBe(false);
+  });
+  it('requires nonempty, bounded feedback sample lists', () => {
+    expect(feedbackWriteSchema.safeParse({ sampleIds: ['a'], datasetId: 'd' }).success).toBe(true);
+    expect(feedbackWriteSchema.safeParse({ sampleIds: [], datasetId: 'd' }).success).toBe(false);
+    expect(feedbackWriteSchema.safeParse({ sampleIds: ['a'], datasetId: '' }).success).toBe(false);
+    expect(
+      feedbackWriteSchema.safeParse({
+        sampleIds: Array.from({ length: 41 }, (_, index) => `s${index}`),
+        datasetId: 'd',
+      }).success,
+    ).toBe(false);
   });
 });

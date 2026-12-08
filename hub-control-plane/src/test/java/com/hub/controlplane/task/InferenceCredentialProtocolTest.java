@@ -48,19 +48,64 @@ class InferenceCredentialProtocolTest {
         var http = new MockHttpServletRequest();
         var response = new MockHttpServletResponse();
         var signature = InferenceServiceSignature.sign(key, "project", "task", lease, time, nonce);
-        assertThatThrownBy(() -> controller.consume("project", "task", lease, time, nonce, signature, http, response))
+        assertThatThrownBy(
+                        () ->
+                                controller.consume(
+                                        "project",
+                                        "task",
+                                        "hub-pipeline",
+                                        lease,
+                                        time,
+                                        nonce,
+                                        signature,
+                                        http,
+                                        response))
                 .isInstanceOf(HubException.class);
 
         http.setSecure(true);
-        assertThatThrownBy(() -> controller.consume("other", "task", lease, time, nonce, signature, http, response))
+        assertThatThrownBy(
+                        () ->
+                                controller.consume(
+                                        "other",
+                                        "task",
+                                        "hub-eval-engine",
+                                        lease,
+                                        time,
+                                        nonce,
+                                        signature,
+                                        http,
+                                        response))
                 .isInstanceOf(HubException.class);
-        assertThatThrownBy(() -> controller.consume("project", "task", lease, time - 90, nonce, signature, http, response))
+        assertThatThrownBy(
+                        () ->
+                                controller.consume(
+                                        "project",
+                                        "task",
+                                        "hub-eval-engine",
+                                        lease,
+                                        time - 90,
+                                        nonce,
+                                        signature,
+                                        http,
+                                        response))
                 .isInstanceOf(HubException.class);
-        controller.consume("project", "task", lease, time, nonce, signature, http, response);
+        controller.consume(
+                "project", "task", "hub-eval-engine", lease, time, nonce, signature, http, response);
         assertThat(response.getContentAsString()).isEqualTo("isolated-test-fixture");
         assertThat(response.getHeader("Cache-Control")).isEqualTo("no-store");
         assertThat(secret).containsOnly((byte) 0);
-        assertThatThrownBy(() -> controller.consume("project", "task", lease, time, nonce, signature, http, response))
+        assertThatThrownBy(
+                        () ->
+                                controller.consume(
+                                        "project",
+                                        "task",
+                                        "hub-eval-engine",
+                                        lease,
+                                        time,
+                                        nonce,
+                                        signature,
+                                        http,
+                                        response))
                 .isInstanceOf(HubException.class);
         verify(tasks, times(1)).consume("project", "task", lease);
     }

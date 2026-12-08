@@ -4,6 +4,7 @@ import com.hub.clients.eval.InferenceServiceSignature;
 import com.hub.core.exception.SutInvocationException;
 import com.hub.core.vo.task.TaskLeaseVO;
 import com.hub.eval.sut.SutExecutionProperties;
+import com.hub.infra.security.AuthorizationProperties;
 import jakarta.annotation.PreDestroy;
 import java.io.IOException;
 import java.net.Proxy;
@@ -28,6 +29,9 @@ public class InferenceCredentialClient {
     /** 专用部署配置。 */
     private final SutExecutionProperties properties;
 
+    /** 当前评测服务的内部调用方标识。 */
+    private final AuthorizationProperties authorization;
+
     /** 不使用日志拦截器、重定向、环境代理或自动重试。 */
     private final OkHttpClient client = new OkHttpClient.Builder()
             .connectTimeout(Duration.ofSeconds(3))
@@ -47,9 +51,10 @@ public class InferenceCredentialClient {
     public byte[] consume(TaskLeaseVO lease) {
         var origin = properties.getCredentialService();
         String key = properties.getSigningKey();
+        String serviceId = authorization.getServiceId();
         if (origin == null || !"https".equalsIgnoreCase(origin.getScheme()) || origin.getHost() == null
                 || origin.getUserInfo() != null || origin.getQuery() != null || origin.getFragment() != null
-                || key == null || key.length() < 32) {
+                || key == null || key.length() < 32 || serviceId == null || serviceId.isBlank()) {
             throw unavailable();
         }
         String project = lease.getProjectId();
@@ -61,6 +66,7 @@ public class InferenceCredentialClient {
         String nonce = UUID.randomUUID().toString().replace("-", "");
         var path = InferenceServiceSignature.PATH.replace("{projectId}", project).replace("{taskId}", task);
         var request = new Request.Builder().url(origin.resolve(path).toString())
+                .header("X-Hub-Service", serviceId)
                 .header("X-Hub-Lease", lease.getLeaseToken())
                 .header("X-Hub-Signature-Time", Long.toString(now))
                 .header("X-Hub-Signature-Nonce", nonce)

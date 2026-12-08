@@ -5,14 +5,17 @@ import com.hub.core.bo.pipeline.PipelineContext;
 import com.hub.core.dto.pipeline.PipelineNode;
 import com.hub.core.enums.ErrorCode;
 import com.hub.core.exception.HubException;
+import com.hub.core.bo.pipeline.PipelineSnapshot;
 import com.hub.core.model.DataSample;
 import com.hub.core.spi.pipeline.BatchOperator;
 import com.hub.core.spi.pipeline.RowOperator;
 import com.hub.core.spi.registry.PluginDescriptorProvider;
 import com.hub.core.vo.registry.PluginVO;
+import com.hub.infra.security.PipelinePrivacyProof;
 import com.hub.pipeline.contract.DataSampleService;
 import com.hub.pipeline.operator.OperatorState;
 import com.hub.pipeline.operator.StatefulOperator;
+import com.hub.pipeline.operator.privacy.PrivacyRedactionOperator;
 import com.hub.pipeline.operator.synthetic.MeteredRowOperator;
 import com.hub.pipeline.operator.synthetic.ModelCallMeter;
 import com.hub.pipeline.service.registry.RuntimePluginCatalog;
@@ -32,6 +35,21 @@ public class PipelineOperatorRunner {
 
     /** 不可变样本规范化与指纹校验。 */
     private final DataSampleService samples;
+
+    /**
+     * 核对参与汇合的每个终点都由实际内置脱敏实现收尾。
+     *
+     * @param snapshot 冻结图及插件绑定。
+     * @param sinks 实际参与汇合的最终节点。
+     * @return 所有最终节点均有脱敏覆盖时为真。
+     */
+    public boolean providesPrivacyCoverage(PipelineSnapshot snapshot, List<PipelineNode> sinks) {
+        return !sinks.isEmpty() && sinks.stream().allMatch(node -> {
+            var binding = snapshot.getPlugins().get(node.getId());
+            return PipelinePrivacyProof.OPERATOR_ID.equals(binding.getPluginId())
+                    && runtime.resolve(binding.getPluginId(), binding.getVersion()) instanceof PrivacyRedactionOperator;
+        });
+    }
 
     /**
      * 对一个有界批次执行冻结节点，返回真实输出；扩展输出也必须受数量上界保护。

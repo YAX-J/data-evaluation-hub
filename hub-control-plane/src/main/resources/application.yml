@@ -173,7 +173,10 @@ hub:
     bootstrap-name: ${HUB_BOOTSTRAP_NAME:}
     bootstrap-email: ${HUB_BOOTSTRAP_EMAIL:}
     bootstrap-password: ${HUB_BOOTSTRAP_PASSWORD:}
-    internal-token: ${HUB_INTERNAL_SERVICE_TOKEN:}
+    # 旧共享 internal-token 已废弃且不再被接受；按调用方配置，逗号分隔支持轮换窗口。
+    service-tokens:
+      hub-pipeline: ${HUB_INTERNAL_PIPELINE_TOKENS:}
+      hub-eval-engine: ${HUB_INTERNAL_EVAL_TOKENS:}
     secure-cookies: ${HUB_SECURE_COOKIES:true}
   vault:
     # 托管密钥独立于数据库，显式启用前保持关闭。

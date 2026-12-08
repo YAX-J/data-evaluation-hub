@@ -58,28 +58,28 @@ export default function Overview() {
       value: data?.datasetCount,
       icon: Database,
       unit: '个',
-      detail: '项目内注册的数据集',
+      detail: data?.versionCount ? `共 ${data.versionCount} 个数据版本` : '项目内注册的数据集',
     },
     {
       name: '样本总量',
       value: data?.sampleCount,
       icon: Layers3,
       unit: '条',
-      detail: '项目数据版本的样本汇总',
+      detail: '已发布版本的样本汇总',
     },
     {
-      name: '运行中评测',
+      name: '运行中任务',
       value: data?.runningTaskCount,
       icon: FlaskConical,
       unit: '个',
-      detail: '正在执行的评测任务',
+      detail: '排队、运行或暂停中的任务',
     },
     {
       name: '门禁通过率',
       value: data?.gatePassRate == null ? undefined : `${(data.gatePassRate * 100).toFixed(1)}%`,
       icon: ShieldCheck,
       unit: '',
-      detail: '当前项目的门禁判定结果',
+      detail: '门禁数据在评测服务，接入后展示',
     },
   ];
   return (
@@ -188,7 +188,7 @@ export default function Overview() {
                           <div>
                             <p>{item.title}</p>
                             <div>
-                              <StatusTag status={item.status} />
+                              <span className="subtle-label">{item.type}</span>
                               <time>{formatDate(item.createdAt)}</time>
                             </div>
                           </div>

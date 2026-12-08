@@ -1,5 +1,16 @@
 import { useState } from 'react';
-import { Alert, Button, Form, Input, InputNumber, Select, Switch, Tabs, Tag } from 'antd';
+import {
+  Alert,
+  Button,
+  Descriptions,
+  Form,
+  Input,
+  InputNumber,
+  Select,
+  Switch,
+  Tabs,
+  Tag,
+} from 'antd';
 import { Plus, Trash2 } from 'lucide-react';
 import { api } from '../services/api';
 import { useProjectQuery, useWorkspace } from '../context';
@@ -15,6 +26,29 @@ import {
 import { ResourceSelect } from '../components/ResourceSelect';
 import { formatDate } from '../lib/pipeline';
 import type { Gate } from '../services/contracts';
+
+// 与 docs/api/README.md 的部署配置样例保持一致；控制台只读展示，不提供伪造的绑定写入。
+const ciConfigSample = `hub:
+  gate:
+    ci:
+      report-base-url: https://hub.example.test
+      bindings:
+        release-gitlab:
+          provider: gitlab
+          project-id: <hub-project-id>
+          policy-id: <hub-gate-policy-id>
+          secret: \${HUB_RELEASE_GITLAB_WEBHOOK_KEY}
+          gitlab-url: https://gitlab.example.test
+          gitlab-project-id: "314"
+          gitlab-token: \${HUB_RELEASE_GITLAB_COMMENT_TOKEN}
+        release-jenkins:
+          provider: jenkins
+          project-id: <hub-project-id>
+          policy-id: <hub-gate-policy-id>
+          secret: \${HUB_RELEASE_JENKINS_WEBHOOK_KEY}
+          jenkins-job-url: https://ci.example.test/job/release
+          jenkins-user: hub-bot
+          jenkins-token: \${HUB_RELEASE_JENKINS_COMMENT_TOKEN}`;
 
 function GateTaskFields({ suiteId, baseline = false }: { suiteId?: string; baseline?: boolean }) {
   const form = Form.useFormInstance();
@@ -184,17 +218,39 @@ export default function Gates() {
                     expandable={{
                       expandedRowRender: (row) => (
                         <div>
-                          <p>
-                            候选版本 {row.sutId || '—'} · 基线 {row.baselineTaskId || '—'}
-                            {' · '}提交 {row.commitSha || '—'} · MR {row.mrId || '—'}
-                          </p>
-                          {row.pipelineUrl && (
-                            <p>
-                              <a href={row.pipelineUrl} target="_blank" rel="noreferrer">
-                                查看流水线
-                              </a>
-                            </p>
-                          )}
+                          <Descriptions
+                            size="small"
+                            column={{ xs: 1, sm: 2 }}
+                            items={[
+                              { key: 'sut', label: '候选版本', children: row.sutId || '未提供' },
+                              {
+                                key: 'baseline',
+                                label: '基线任务',
+                                children: row.baselineTaskId || '未提供',
+                              },
+                              {
+                                key: 'commit',
+                                label: '提交 SHA',
+                                children: row.commitSha ? <code>{row.commitSha}</code> : '未提供',
+                              },
+                              {
+                                key: 'mr',
+                                label: '合并请求',
+                                children: row.mrId || '未提供',
+                              },
+                              {
+                                key: 'pipeline',
+                                label: '流水线地址',
+                                children: row.pipelineUrl ? (
+                                  <a href={row.pipelineUrl} target="_blank" rel="noreferrer">
+                                    查看流水线
+                                  </a>
+                                ) : (
+                                  '未提供'
+                                ),
+                              },
+                            ]}
+                          />
                           {row.ruleResults.map((rule) => (
                             <div key={rule.ruleId}>
                               <Tag>{rule.status}</Tag> {rule.metric} · {rule.ruleId} · 当前{' '}
@@ -245,6 +301,123 @@ export default function Gates() {
                       },
                       { title: '判定时间', dataIndex: 'evaluatedAt', render: formatDate },
                     ]}
+                  />
+                </>
+              ),
+            },
+            {
+              key: 'ci',
+              label: 'CI 接入',
+              children: (
+                <>
+                  <Alert
+                    type="info"
+                    showIcon
+                    message="CI Webhook 绑定由部署侧配置，控制台只读展示"
+                    description="绑定关系、签名密钥与回写凭证均由后端配置提供，页面不提供写入接口，避免伪造授权。"
+                  />
+                  <Descriptions
+                    title="Webhook 入口"
+                    size="small"
+                    bordered
+                    column={1}
+                    className="ci-descriptions"
+                    items={[
+                      {
+                        key: 'endpoint',
+                        label: '请求路径',
+                        children: (
+                          <code>
+                            POST /api/v1/projects/{'{projectId}'}/gates/{'{policyId}'}/webhooks/
+                            {'{provider}'}/{'{bindingId}'}
+                          </code>
+                        ),
+                      },
+                      {
+                        key: 'provider',
+                        label: 'provider',
+                        children: 'gitlab 或 jenkins，必须与绑定配置一致',
+                      },
+                      {
+                        key: 'binding',
+                        label: 'bindingId',
+                        children: '部署配置 hub.gate.ci.bindings 中的键名',
+                      },
+                      {
+                        key: 'policy',
+                        label: '项目与策略',
+                        children: '绑定配置固定 project-id 与 policy-id，不接受载荷覆盖。',
+                      },
+                    ]}
+                  />
+                  <Descriptions
+                    title="后端已配置字段"
+                    size="small"
+                    bordered
+                    column={{ xs: 1, sm: 2 }}
+                    className="ci-descriptions"
+                    items={[
+                      {
+                        key: 'reportBaseUrl',
+                        label: 'report-base-url',
+                        children: '回写 Markdown 中的 Hub 报告公开基地址',
+                      },
+                      {
+                        key: 'secret',
+                        label: 'secret',
+                        children: <Tag>仅后端可见，不回显</Tag>,
+                      },
+                      {
+                        key: 'gitlabUrl',
+                        label: 'gitlab-url',
+                        children: 'GitLab 固定服务基地址',
+                      },
+                      {
+                        key: 'gitlabProjectId',
+                        label: 'gitlab-project-id',
+                        children: '固定数字项目标识，不接受载荷覆盖',
+                      },
+                      {
+                        key: 'gitlabToken',
+                        label: 'gitlab-token',
+                        children: <Tag>评论回写凭证，仅后端可见</Tag>,
+                      },
+                      {
+                        key: 'jenkinsJobUrl',
+                        label: 'jenkins-job-url',
+                        children: 'Jenkins 固定作业地址',
+                      },
+                      {
+                        key: 'jenkinsUser',
+                        label: 'jenkins-user',
+                        children: 'Jenkins API 用户',
+                      },
+                      {
+                        key: 'jenkinsToken',
+                        label: 'jenkins-token',
+                        children: <Tag>回写凭证，仅后端可见</Tag>,
+                      },
+                    ]}
+                  />
+                  <div className="section-heading">
+                    <div>
+                      <h3>部署配置样例</h3>
+                      <p>来自 docs/api/README.md 的 CI Webhook 配置格式。</p>
+                    </div>
+                  </div>
+                  <pre className="json-view">{ciConfigSample}</pre>
+                  <Alert
+                    type="warning"
+                    showIcon
+                    message="CI 请求头"
+                    description={
+                      <span>
+                        GitLab：使用独立令牌时发送 X-Gitlab-Token 与稳定的 X-Gitlab-Event-UUID；
+                        使用 whsec_ 签名时发送 webhook-id、webhook-timestamp、webhook-signature。
+                        Jenkins：发送 X-Hub-Delivery、X-Hub-Timestamp、X-Hub-Signature（Unix
+                        秒时间戳，HMAC-SHA256）。
+                      </span>
+                    }
                   />
                 </>
               ),

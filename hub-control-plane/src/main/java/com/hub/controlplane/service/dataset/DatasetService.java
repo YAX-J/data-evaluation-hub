@@ -3,6 +3,7 @@ package com.hub.controlplane.service.dataset;
 import com.hub.core.dto.dataset.DatasetRefRequest;
 import com.hub.core.dto.dataset.DatasetReviewRequest;
 import com.hub.core.dto.dataset.DatasetWriteRequest;
+import com.hub.core.dto.dataset.HistoricalPrivacyAttestationRequest;
 import com.hub.core.vo.common.PageVO;
 import com.hub.core.vo.dataset.DatasetDiffVO;
 import com.hub.core.vo.dataset.DatasetRefVO;
@@ -18,6 +19,21 @@ import java.util.List;
 
 /** 本服务拥有的数据集资产、版本与引用能力。 */
 public interface DatasetService {
+
+    /**
+     * 给历史已发布版本追加独立人工确认。
+     *
+     * @param project 项目。
+     * @param dataset 数据集。
+     * @param version 历史发布版本。
+     * @param request 无敏感字段确认及依据。
+     * @return 带补充证据的原版本视图。
+     */
+    DatasetVersionVO attestHistoricalPrivacy(
+            @NotBlank String project,
+            @NotBlank String dataset,
+            @NotBlank String version,
+            @NotNull @Valid HistoricalPrivacyAttestationRequest request);
 
     /**
      * 创建私有资产。
@@ -95,12 +111,12 @@ public interface DatasetService {
             @Min(1) @Max(100) int size);
 
     /**
-     * 管理员记录人工审核，不能自动当作机器检测。
+     * 管理员记录人工审核并绑定可核验的隐私证据，不能自动当作机器检测。
      *
      * @param project 项目。
      * @param dataset 数据集。
      * @param version 版本。
-     * @param request 审核结论。
+     * @param request 审核结论与证据种类。
      * @return 审核后草稿。
      */
     DatasetVersionVO review(

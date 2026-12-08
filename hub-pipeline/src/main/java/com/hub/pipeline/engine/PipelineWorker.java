@@ -4,7 +4,7 @@ import com.hub.clients.controlplane.ControlPlaneClient;
 import com.hub.core.dto.task.TaskClaimRequest;
 import com.hub.core.enums.TaskType;
 import com.hub.core.spi.pipeline.PipelineExecutionAdapter;
-import com.hub.pipeline.config.AuthorizationProperties;
+import com.hub.infra.security.AuthorizationProperties;
 import com.hub.pipeline.config.PipelineExecutionProperties;
 import com.hub.pipeline.mapper.pipeline.PipelineRunMapper;
 import com.hub.pipeline.service.pipeline.PipelineRunTransactions;

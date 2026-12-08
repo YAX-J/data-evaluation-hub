@@ -26,7 +26,11 @@ import org.springframework.test.context.DynamicPropertySource;
 @SpringBootTest(
         classes = HubClientsIntegrationTest.TestApplication.class,
         webEnvironment = SpringBootTest.WebEnvironment.NONE,
-        properties = {"hub.clients.enabled=true", "spring.cloud.loadbalancer.retry.enabled=false"})
+        properties = {
+            "hub.clients.enabled=true",
+            "hub.internal.service-id=hub-pipeline",
+            "spring.cloud.loadbalancer.retry.enabled=false"
+        })
 @RequiredArgsConstructor(onConstructor_ = @Autowired)
 class HubClientsIntegrationTest {
 
@@ -153,6 +157,10 @@ class HubClientsIntegrationTest {
                                                             exchange.getRequestHeaders()
                                                                     .getFirst(
                                                                             "X-Hub-Service-Token"))
+                                            && "hub-pipeline"
+                                                    .equals(
+                                                            exchange.getRequestHeaders()
+                                                                    .getFirst("X-Hub-Service"))
                                             && "HUB_SESSION=test-session"
                                                     .equals(
                                                             exchange.getRequestHeaders()
@@ -189,6 +197,10 @@ class HubClientsIntegrationTest {
                                                             exchange.getRequestHeaders()
                                                                     .getFirst(
                                                                             "X-Hub-Service-Token"))
+                                            && "hub-pipeline"
+                                                    .equals(
+                                                            exchange.getRequestHeaders()
+                                                                    .getFirst("X-Hub-Service"))
                                             && (!credential
                                                     || "HUB_SESSION=test-session"
                                                             .equals(
@@ -201,10 +213,15 @@ class HubClientsIntegrationTest {
                                 content = "{}";
                             } else if (credential) {
                                 content =
-                                        "{\"id\":\"ref\",\"name\":\"fixture\",\"description\":\"\",\"kind\":\"SECRET\",\"status\":\"ACTIVE\",\"revision\":1,\"mask\":\"********\"}";
+                                        "{\"id\":\"ref\",\"name\":\"fixture\",\"description\":\"\","
+                                                + "\"kind\":\"SECRET\",\"status\":\"ACTIVE\","
+                                                + "\"revision\":1,\"mask\":\"********\"}";
                             } else {
                                 content =
-                                        "[{\"pluginId\":\"fixture\",\"version\":\"1\",\"name\":\"fixture\",\"description\":\"\",\"kind\":\"OPERATOR\",\"capability\":\"ROW\",\"configSchema\":{\"type\":\"object\"}}]";
+                                        "[{\"pluginId\":\"fixture\",\"version\":\"1\","
+                                                + "\"name\":\"fixture\",\"description\":\"\","
+                                                + "\"kind\":\"OPERATOR\",\"capability\":\"ROW\","
+                                                + "\"configSchema\":{\"type\":\"object\"}}]";
                             }
 
                             byte[] response = content.getBytes(StandardCharsets.UTF_8);

@@ -2,11 +2,11 @@
 
 ## 当前状态
 
-当前已有 F1.1 核心契约、F1.2 插件 SPI 和 F1.3 中间件迁移基线。F2.1 增加真实本地账号、JDBC 持久化会话、项目及成员管理、四角色 RBAC、配额账本和只追加审计。D1/D2 已实现持久化任务及数据集真实导入、人工审核、不可变发布、分支标签和 Diff；D3 已实现自动防泄漏、完整血缘、版本范围共享审批及跨项目只读引用；D4 已实现本地 DAG 执行和真实数据版本回写，详见 [流水线 DAG](./pipeline-dag.md)。D7 提供项目 SUT 管理和异步推理。SPI 详情见 [plugin-spi.md](./plugin-spi.md)。
+当前已有 F1.1 核心契约、F1.2 插件 SPI 和 F1.3 中间件迁移基线。F2.1 增加真实本地账号、JDBC 持久化会话、项目及成员管理、四角色 RBAC、配额账本和只追加审计。D1/D2 已实现持久化任务及数据集真实导入、人工审核、不可变发布、分支标签和 Diff；D3 已实现自动防泄漏、完整血缘、版本范围共享审批及跨项目只读引用；D4 已实现本地 DAG 执行和真实数据版本回写，详见 [流水线 DAG](./pipeline-dag.md)。D5/D6 已实现内置清洗、去重、PII 脱敏与合成数据算子，D7 提供项目 SUT 管理和异步推理，D8/D9 已实现套件、客观指标、沙箱、裁判与盲测，D10 已实现报告、Regression Diff 与难例回流，D11 提供质量门禁与 CI 回写，D12 提供 SDK/Starter/CLI。R3 为数据集隐私复核绑定真实脱敏证据，R4 将内部服务凭证按调用方拆分并记录调用审计，R5 补齐项目概览接口并收敛只读模型，R6 完成控制台交互缺口，R7 引入格式/风格护栏、覆盖率报告与回归脚本。OpenAPI 共 88 条路径 / 111 个操作，全部有后端控制器实现。默认构建覆盖 10 个子模块（根 POM 共 11 个 Maven 工程，新增 `hub-infra`），实测 450 项测试通过、0 失败、1 跳过。SPI 详情见 [plugin-spi.md](./plugin-spi.md)。
 
 前端在已有的 `hub-web` 中实现，遵循 React 19 + TypeScript 方案，围绕“数据 → 版本 → 加工 → SUT → 评测 → 报告/门禁 → 难例回流”提供操作界面。通过独立服务层请求真实控制面，不引入 Java 模块间耦合，不模拟业务服务。
 
-[`openapi.json`](./openapi.json) 由 `hub-web/scripts/export-openapi.ts` 与运行时模型导出。D7 的 SUT 和推理入口见下文。任务和版本的发布前提、接口用法及验收见 [D1/D2 说明](./tasks-and-datasets.md)。
+[`openapi.json`](./openapi.json) 由 `hub-web/scripts/export-openapi.ts` 与运行时模型导出。D7~D12 的接口与验收见下文。任务和版本的发布前提、接口用法及验收见 [D1/D2 说明](./tasks-and-datasets.md)。
 
 后端 DTO、VO、BO 统一在 `hub-core` 的 `dto`、`vo`、`bo` 包中定义。接口校验入口、对象转换、权限判断和业务实现留在对应服务；加工和评测服务通过受保护的控制面内部接口验证原始会话及项目权限，不共享控制面数据库。
 
@@ -21,23 +21,62 @@
 | `PUT/DELETE /projects/{projectId}/members/{subjectId}` | 调整角色及移除，保护最后有效管理员 |
 | `GET/PUT /projects/{projectId}/quota` | 配额、用量和上限配置 |
 | `GET /projects/{projectId}/audit-events` | 项目管理员读取不可改写审计，归档后仍保留 |
+| `GET /projects/{projectId}/overview` | 项目概览聚合（R5），字段口径见下文 |
 | `GET /health` | 已认证用户读取真实服务探活，未配置客户端返回 UNKNOWN |
 
 角色统一为 `PROJECT_ADMIN / DEVELOPER / EVALUATOR / VIEWER`。管理员拥有项目管理及全部项目权限；开发者拥有数据、加工、SUT 和评测写权限；评测员拥有评测写权限和人工评审权限；只读成员只能读取。组织级 `PROJECT_CREATE / USER_MANAGE` 不从项目角色推导，组织管理员也必须通过成员关系才能访问项目。
 
 V2 将旧 `ADMIN` 迁移为 `PROJECT_ADMIN`、`EDITOR` 迁移为 `DEVELOPER`，保留 `VIEWER`。项目删除为归档，存在未结算预占时返回 409；成员有未结算预占时也不能移除。添加成员仅绑定已有账号，不发送邮件或伪造邀请成功。
 
-控制面 `POST /internal/v1/authorize` 与项目配额预占、结算接口不经网关暴露，也不进入公开 SpringDoc。调用必须同时提供受控 `X-Hub-Service-Token`、原始用户会话，写操作还须提供原会话 CSRF。加工及评测服务对直连入口独立验证，控制面不可用时失败关闭，不信任外部用户或角色头。
+控制面 `POST /internal/v1/authorize` 与项目配额预占、结算接口不经网关暴露，也不进入公开 SpringDoc。调用必须同时提供 `X-Hub-Service`、受控 `X-Hub-Service-Token` 和原始用户会话，写操作还须提供原会话 CSRF。加工及评测服务对直连入口独立验证，控制面不可用时失败关闭，不信任外部用户或角色头；按调用方的密钥与范围见下文“内部服务身份与调用审计”。
 
 任务所属服务应在真实提交前调用 `ControlPlaneClient.reserveQuota`；超限 429 时禁止提交。申请按项目、主体、请求键幂等，同键不同预算或权限返回 409。完成、失败或取消后调用 `settleQuota`，实际用量不得突破预占上界，相同结算可重放，不同结算返回 409。未使用预算随结算释放。F2.1 不提供模拟加工或评测成功接口，实际任务提交接入由 F2.3/F4/F5 完成。
 
 存储账本累计经接口结算的新增字节，不扫描历史对象；月度 Token 按实际结算时的 UTC 自然月入账，跨月未结算预占继续占用容量。长任务应按执行批次及时结算。零上限表示禁止新增消耗，上限不能调低到已用与预占之和以下。
 
+### 项目概览
+
+`GET /projects/{projectId}/overview` 需要 `PROJECT_READ`。控制面提供任务统计，评测引擎以原会话重新授权并提供父级运行。
+
+| 字段 | 口径 |
+| :--- | :--- |
+| `datasetCount` | 项目内全部数据集数量 |
+| `sampleCount` | 已发布版本 `sample_count` 合计；同一数据集有多个已发布版本时会重复累计 |
+| `versionCount` | 版本总数，包含草稿 |
+| `runningTaskCount` | `QUEUED`、`PENDING`、`RUNNING`、`PAUSED` 任务数 |
+| `completedTaskCount` | `SUCCEEDED` 任务数 |
+| `gatePassRate` | 恒为 `null`：门禁执行记录保存在评测服务，控制面没有可信数据源，不用 0 或估值伪造 |
+| `recentTasks` | 最近 10 个父级评测运行。每次多 SUT 评测只占一行，其 `id` 可查询评测详情。评测服务不可用时为空列表 |
+| `activities` | 最近 10 条项目审计，字段 `id`、`title`（审计 action）、`type`、`createdAt`，没有 `status` |
+| `trend` | 最近 14 天（含今天，UTC 日期）按任务提交日统计的 `completed` / `failed` 数 |
+
+没有数据时计数为 0，只有 `gatePassRate` 因缺少数据源显式为 `null`。前端 `Overview.tsx` 在旧后端返回 404 时保留降级提示。
+
 ## F2.2 已实现接口与边界
 
-F2.2 已实现真实插件目录、项目版本登记、离线 Schema 校验和加密凭证托管，接口、部署与验收记录见 [插件注册与凭证托管](./plugin-registry-vault.md)。文档先于代码更新，验收使用隔离环境，尚未升级现有常驻服务。
+F2.2 已实现真实插件目录、项目版本登记、离线 Schema 校验和加密凭证托管，接口与验收记录见 [插件注册与凭证托管](./plugin-registry-vault.md)。部署状态以运维记录为准，仓库不记录常驻服务状态；验收使用隔离环境。
 
 项目管理员获得 PLUGIN_MANAGE 和 CREDENTIAL_MANAGE；管理员、开发者和评测员获得 CREDENTIAL_USE，只读成员仅可读取固定掩码元数据。凭证托管默认关闭，主密钥由部署环境提供，公开与内部接口都不返回明文。F2.2 不包含在线 JAR 上传或实际模型推理。
+
+## 内部服务身份与调用审计（R4）
+
+控制面内部接口使用双头：`X-Hub-Service` 声明调用方（只接受 `hub-pipeline`、`hub-eval-engine`），`X-Hub-Service-Token` 携带该调用方的服务密钥。Feign 客户端按 `hub.internal.service-id` 自动注入调用方头，密钥仍由各调用点显式传递。网关会剥离外部伪造的 `X-Hub-Service`、`X-Hub-Service-Token` 与旧的 `X-Internal-Token`。
+
+- 控制面通过 `HUB_INTERNAL_PIPELINE_TOKENS`、`HUB_INTERNAL_EVAL_TOKENS` 接受各服务的有效候选。查询插件目录时按配置顺序使用候选，收到 403 才尝试下一项。连接失败或服务不可用时返回 503。
+- 加工与评测使用 `HUB_INTERNAL_PIPELINE_TOKEN`、`HUB_INTERNAL_EVAL_TOKEN` 向控制面出示单密钥。其插件目录可额外通过 `HUB_INTERNAL_PIPELINE_CATALOG_TOKENS`、`HUB_INTERNAL_EVAL_CATALOG_TOKENS` 接受逗号分隔的候选。轮换时先给控制面和目录接收端加入新旧候选，再逐步更新出站密钥，确认所有实例已切换后移除旧值。
+- 旧的共享 `HUB_INTERNAL_SERVICE_TOKEN` 已废弃且不再被接受：只配置旧变量时内部接口失败关闭返回 503；未知调用方、缺失或错误凭证、越权范围返回 403。比较使用常量时间实现并对轮换窗口内每个候选都比较。
+- 范围最小化：
+
+| 范围 | 允许调用方 |
+| :--- | :--- |
+| `AUTHORIZATION`、`QUOTA` | `hub-pipeline`、`hub-eval-engine` |
+| `TASK_WORKER` | `hub-pipeline` 负责 `PIPELINE`；`hub-eval-engine` 负责 `EVALUATION`（包括固定推理协议）和 `GATE_EVALUATION`。领取和回报均校验任务归属 |
+| `PIPELINE_PROTOCOL` | `hub-pipeline` |
+| `EVALUATION_REFERENCE`、`EVALUATION_REPORTING`、`INFERENCE`、`REFERENCE` | `hub-eval-engine` |
+
+因此插件/凭证引用校验（`REFERENCE`）只接受评测引擎；加工使用流水线协议内的插件校验入口，不能借用评测侧引用接口。
+
+`InternalCallAuditFilter` 只处理 `/internal/**`，每次调用记录 `caller`、HTTP 方法、不含查询串的路径、`projectId`、状态码、耗时与结果（`ALLOWED` / `DENIED` / `ERROR`）；不记录 token、Cookie、查询串或请求正文，调用方名称只输出已知服务标识或 `unknown`。内部调用写应用日志而非 `project_audit_events`，避免高频 Worker 轮询污染业务审计。
 
 ## 全局约定
 
@@ -54,7 +93,19 @@ F2.2 已实现真实插件目录、项目版本登记、离线 Schema 校验和�
 
 D3 接口、固定训练基线、共享撤回与验收记录见 [防泄漏、血缘与受控共享](./leakage-lineage-sharing.md)。D4 的 pipelines、runs、运行详情和 dry-run 已有真实后端，接口、预算和页面步骤见 [流水线 DAG](./pipeline-dag.md)。
 
-新数据集默认 PRIVATE。导入 multipart `file/version/split`，最大 100 MiB，支持 JSONL/CSV/Parquet；后端检查内容格式、样本 schema、展开边界与路径穿越。导入生成草稿，当前由项目管理员人工复核隐私、防泄漏与分区隔离并记录依据后才能发布，内容哈希固定；评测版本还必须完成 D3 自动防泄漏扫描；自动 PII 算子仍属于 F4.4。
+新数据集默认 PRIVATE。导入 multipart `file/version/split`，最大 100 MiB，支持 JSONL/CSV/Parquet；后端检查内容格式、样本 schema、展开边界与路径穿越。导入生成草稿，当前由项目管理员人工复核隐私、防泄漏与分区隔离并记录依据后才能发布，内容哈希固定；评测版本还必须完成 D3 自动防泄漏扫描，发布与共享还要求版本绑定 R3 隐私证据（见下）。
+
+### 数据集隐私证据（R3）
+
+`POST /datasets/{datasetId}/versions/{versionId}/review` 的请求体新增必填 `privacyEvidence`（`OPERATOR_REDACTION` / `MANUAL_ATTESTATION`）与可选 `noSensitiveFieldsConfirmed`；`reason` 仍必填且不超过 1000 字。即使 `privacyPassed=false` 也必须显式给出证据种类，避免隐含语义。
+
+- `privacyPassed=true` 且选择 `OPERATOR_REDACTION` 时，版本必须具备真实执行证明，否则返回 422。所有最终产出路径均须由内置脱敏算子收尾。每个分片的证明绑定任务、冻结图、目标版本、当前租约及实际对象字节，控制面核对通过后才汇总标签计数。全部分片通过后，V10 在完成版本时写入最终内容指纹。普通导入会清除系统保留隐私标签。
+- `privacyPassed=true` 且选择 `MANUAL_ATTESTATION`：必须 `noSensitiveFieldsConfirmed=true`，且理由非空，否则返回 422；同时记录确认主体与时间作为结构化留痕。
+- 复核写入项目审计。版本视图的 `privacyEvidence.contentHash` 为已核验自动证据绑定的最终版本指纹。历史已发布版本缺少证据时，项目管理员可按 [历史版本恢复流程](./leakage-lineage-sharing.md#恢复-v8-升级前的已发布版本) 补录确认。
+- `publish` 要求隐私与防泄漏状态均为 `PASSED` 且存在证据，缺证据返回 409；共享申请、共享审批与跨项目只读引用同样校验证据，缺证据返回 409。
+- V8 迁移新增 8 列与 3 条 `NOT VALID` 约束（`privacy_passed_requires_evidence`、`privacy_operator_evidence_complete`、`privacy_manual_attestation_complete`）：历史行不回溯，新插入或更新行仍由 PostgreSQL 强制校验，不改动 V1~V7。
+
+自动证据只来自 `hub.privacy.redact` 的真实执行产物，前端或审核请求不能自行声明自动检测结果；标签本身也不等于审批通过。
 
 发布后不能修改样本或分片。流水线输入绑定已发布版本，执行保存定义快照；后续编辑不影响历史运行。加工和回流均创建新版本，保留父版本、算子版本与任务血缘。
 
@@ -87,7 +138,7 @@ D3 接口、固定训练基线、共享撤回与验收记录见 [防泄漏、血
 | `agent-trace` | 同 REST，规范化 `trace`、`tool_calls` 和 `retrieved_contexts` |
 | `grpc` | 一元 RPC，`method` 格式为 `package.Service/Method`。可选 `descriptorSet` 为含依赖且按依赖顺序导出的 Base64 `FileDescriptorSet`。省略时请求与响应均使用 Protobuf Struct。支持 REST 同款 JSONPath |
 
-运行 `middleware` profile。评测数据库应用 V2 样本断点迁移，Redis 用于跨实例限流和七天缓存，ClickHouse 复用 `eval_sample_results`。缓存键绑定项目、SUT 版本、规范化配置及凭证修订、样本内容。命中后不取密、不调用下游，并对本次计零 Token。ClickHouse 行使用任务创建月和递增领取代次作为修订，查询逻辑最新结果使用 `FINAL`。
+运行 `middleware` profile。评测数据库应用 V2–V5 迁移（样本断点、套件/盲测、回流收据、门禁审计），Redis 用于跨实例限流和七天缓存，ClickHouse 复用 `eval_sample_results`。缓存键绑定项目、SUT 版本、规范化配置及凭证修订、样本内容。命中后不取密、不调用下游，并对本次计零 Token。ClickHouse 行使用任务创建月和递增领取代次作为修订，查询逻辑最新结果使用 `FINAL`。
 
 凭证使用 API_KEY 或 BEARER_TOKEN，注册及提交时校验项目归属和 `CREDENTIAL_USE`。部署为控制面和评测服务分别设置同一专用 `HUB_INFERENCE_SIGNING_KEY`（至少 32 字符），评测服务还需设置 `HUB_INFERENCE_CREDENTIAL_SERVICE` 为控制面的直连 HTTPS origin。签名请求绑定项目、任务、租约、时间及一次性值。TLS 加密取密响应，常规 F2.2 接口保留原元数据语义。
 
@@ -97,9 +148,9 @@ D3 接口、固定训练基线、共享撤回与验收记录见 [防泄漏、血
 
 ### D7 验收
 
-- JDK 21 在仓库根目录运行 `mvn -Pisolated-build,database-it verify`，342 项通过。WireMock 和本机 gRPC 覆盖重试、流式计时、结构化响应和敏感内容处理。隔离 PostgreSQL 验证迁移、项目隔离和断点修订，隔离 Redis 验证第二次全量推理无新增远程调用且本次 Token 为零。
+- 当时快照（D7 验收）：JDK 21 在仓库根目录运行 `mvn -Pisolated-build,database-it verify`，342 项通过。WireMock 和本机 gRPC 覆盖重试、流式计时、结构化响应和敏感内容处理。隔离 PostgreSQL 验证迁移、项目隔离和断点修订，隔离 Redis 验证第二次全量推理无新增远程调用且本次 Token 为零。当前默认构建为 `mvn -B -Pisolated-build clean verify`（10 个子模块 / 11 个 Maven 工程，含 R7 护栏）：450 项通过、1 项跳过，集成用例仍需相应 profile。
 - ClickHouse local 使用独立目录验证 `JSONEachRow` 写入、月度分区和修订重放。重复写入第二修订后，`FINAL` 返回唯一最新行。
-- `hub-web` 的格式检查、类型检查、OpenAPI 一致性、32 项测试和生产构建均通过。
+- `hub-web` 的格式检查、类型检查、OpenAPI 一致性、47 项测试和生产构建均通过。
 
 ### D8 套件、指标与沙箱
 
@@ -123,9 +174,9 @@ D3 接口、固定训练基线、共享撤回与验收记录见 [防泄漏、血
 
 ### D8 / D9 验收
 
-- JDK 21 全仓 `mvn -Pisolated-build,database-it verify` 通过，共 354 项通过、1 项跳过。隔离 PostgreSQL 验证 V3 迁移、幂等发题、独立投票和封箱后读取结果。Mock ChatModel 验证响应修复、位置交换冲突判平和 Kappa。HTTP 测试验证匿名响应结构和密钥信息隔离。
+- 当时快照（D8/D9 验收）：JDK 21 全仓 `mvn -Pisolated-build,database-it verify` 通过，共 354 项通过、1 项跳过。当前默认构建为 `mvn -B -Pisolated-build clean verify`：450 项通过、1 项跳过（PDF 中文字体用例），集成用例需 `database-it`/`middleware-it`/`dataset-it` profile。隔离 PostgreSQL 验证 V3 迁移、幂等发题、独立投票和封箱后读取结果。Mock ChatModel 验证响应修复、位置交换冲突判平和 Kappa。HTTP 测试验证匿名响应结构和密钥信息隔离。
 - 当前 Windows 与 WSL 无 Docker 运行时，真实容器专项跳过。沙箱命令隔离参数、未配置时失败关闭和评分算法的自动化测试通过。
-- 前端格式、类型、OpenAPI 一致性、32 项测试及生产构建通过。页面验收由使用方执行。
+- 前端格式、类型、OpenAPI 一致性、47 项测试及生产构建通过。页面验收由使用方执行。
 
 ### D10 评测报告、回归对比与难例回流
 
@@ -135,7 +186,7 @@ D3 接口、固定训练基线、共享撤回与验收记录见 [防泄漏、血
 - `GET /leaderboard?suiteId=...` 在单套件内按归一化评分或单位费用得分排列，使用每个 SUT 最近完成的评测。费用数据缺失时保留评分，费用效率显示未提供。
 - `GET /evaluations/{id}/badcases` 和 `/badcases/clusters` 根据评分、错误码和评判原因归类。默认低分阈值为 0.6，错误类型包含格式错误、拒答、工具参数、无依据陈述和执行失败。使用 `POST /evaluations/{id}/feedback` 和 `Idempotency-Key` 可将最多 40 个选中样本复制到同项目、同模态的数据集。真实导入生成新草稿，保留原始 EVAL/GOLD 分区，并在血缘记录父版本、评测任务和错误标签。草稿通过常规校验与审核后，发布会推进 `hardcases` 分支。
 
-报告查询集成测试使用 `HUB_IT_CLICKHOUSE_LOCAL` 指定 ClickHouse Local 可执行文件，中文 PDF 测试使用 `HUB_IT_REPORT_PDF_FONT` 指定 TrueType 字体。本地 ClickHouse 四线程对已物化观测的百万行合成夹具执行工程指标和评分查询，SQL 耗时分别约为 0.22 秒和 0.08 秒。物化列部署步骤见 [中间件与数据库接入](../architecture/中间件与数据库接入.md#clickhouse-初始化)。
+报告查询集成测试使用 `HUB_IT_CLICKHOUSE_LOCAL` 指定 ClickHouse Local 可执行文件，中文 PDF 测试使用 `HUB_IT_REPORT_PDF_FONT` 指定 TrueType 字体。R7 新增受环境变量门控的 `ReportQueriesBenchmarkIT`（`HUB_IT_CLICKHOUSE_LOCAL` + `HUB_IT_BENCHMARK=1`，默认 100 万行，行数可用 `HUB_IT_BENCHMARK_ROWS` 调整，断言两个聚合查询各自 `< 1s`）；本机未执行该基准。早期在本地 ClickHouse 四线程的人工观测为 SQL 耗时约 0.22 秒和 0.08 秒，未纳入自动化测试。物化列部署步骤见 [中间件与数据库接入](../architecture/中间件与数据库接入.md#clickhouse-初始化)。
 
 ## 盲测与门禁
 
@@ -187,6 +238,17 @@ hub:
 
 `POST /auth/token/session` 在初始化匿名 CSRF 后校验部署授权的 Bearer API Token，并发出有绝对有效期的账号会话。`GET /datasets/{datasetId}/versions/{versionId}` 返回同项目版本元数据，完整样本通过现有分页接口读取。SDK 接入、临时被测端点和 CI 命令见 [SDK 使用说明](../../hub-sdk/README.md)。
 
+## 已知缺口与未验证项
+
+R1~R7 的代码改造已完成并通过默认构建（450 项通过、1 项跳过）：R3 隐私证据绑定、R4 内部服务凭证拆分与审计、R5 概览接口与只读模型收敛、R6 控制台缺口、R7 工程护栏均已落地。以下为仍未验证或未交付的边界，不能按已验证理解：
+
+- 集成测试：`database-it`、`dataset-it`、`middleware-it` 需要专用 PostgreSQL/MinIO 与已运行服务地址，本机未执行；脚本在缺少环境变量时明确跳过。
+- 容器沙箱：本机无 Docker，`DockerSandboxIT` 与 Compose 编排未实机验证。
+- 百万行基准：`ReportQueriesBenchmarkIT` 受 `HUB_IT_CLICKHOUSE_LOCAL` + `HUB_IT_BENCHMARK=1` 门控，本机未执行。
+- 端到端：Playwright 5 条用例已配置，`E2E_*` 未提供且本机后端为旧构建，未执行。
+- 运行态：本机 8080~8083 仍是旧 JAR，D7~D12 接口需按 R2 升级后复验。
+- 生产交付：`docker/postgres`、`docker/clickhouse`、`docker/minio` 与 `deploy/k8s`、`deploy/observability` 不随仓库交付，已从文档删除虚构引用。
+
 ## 联调顺序
 
 1. Java 21 多模块构建、数据库、会话与 CSRF；实现 auth、项目和 health。
@@ -195,7 +257,7 @@ hub:
 4. 报告、逐样本对比、难例回流、匿名评审与门禁。
 5. 使用真实数据验证跨项目拒绝访问、共享审批、断点幂等、会话失效、失败重试及大文件。
 
-后端契约验证使用仓库根目录 `mvn clean test`，要求 `JAVA_HOME` 指向 JDK 21；默认 Java 17 不满足构建要求。核心领域模型是内部契约，后续控制面需通过 DTO 映射对齐本文 OpenAPI。前端检查和核心契约测试均不能替代真实后端联调。
+后端契约验证使用仓库根目录 `mvn -B -Pisolated-build clean verify`（默认 450 项通过、1 项跳过），要求 `JAVA_HOME` 指向 JDK 21；默认 Java 17 不满足构建要求。核心领域模型是内部契约，后续控制面需通过 DTO 映射对齐本文 OpenAPI。前端检查和核心契约测试均不能替代真实后端联调。
 
 ## Spring Cloud 入口
 

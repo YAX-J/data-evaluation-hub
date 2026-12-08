@@ -1,4 +1,4 @@
-package com.hub.eval.config;
+package com.hub.infra.security;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.hub.clients.controlplane.ControlPlaneClient;
@@ -17,29 +17,23 @@ import java.util.Arrays;
 import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Pattern;
-import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.boot.context.properties.EnableConfigurationProperties;
-import org.springframework.core.Ordered;
-import org.springframework.core.annotation.Order;
-import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
-/** 本服务独立验证原会话和项目 RBAC，直连端口也不能借助伪造身份头访问。 */
-@Component
-@Order(Ordered.HIGHEST_PRECEDENCE + 20)
-@EnableConfigurationProperties(AuthorizationProperties.class)
-@RequiredArgsConstructor
+/**
+ * 本服务独立验证原会话和项目 RBAC，直连端口也不能借助伪造身份头访问。
+ *
+ * <p>会话、服务身份、CSRF 与失败关闭语义由共享实现统一维护；路径到权限的差异通过
+ * {@link ProjectPermissionResolver} 由各服务注入，避免不同服务授权策略漂移。
+ */
 public class ProjectAuthorizationFilter extends OncePerRequestFilter {
 
     /** 仅识别明确的项目路径，编码分隔符和非法租户标识拒绝放行。 */
     private static final Pattern PATH =
             Pattern.compile("^/api/v1/projects/([A-Za-z0-9_-]{1,128})(/.*)?$");
 
-    /** 仅精确的联机门禁入口由专用 CI 凭证认证。 */
-    private static final Pattern GATE_WEBHOOK = Pattern.compile(
-            "^/api/v1/projects/[A-Za-z0-9_-]{1,128}/gates/[A-Za-z0-9_-]{1,128}"
-                    + "/webhooks/(gitlab|jenkins)/[A-Za-z0-9_-]{1,60}$");
+    /** 控制面返回这些状态码时原样透出，其余失败统一收敛为 503。 */
+    private static final Set<Integer> FEIGN_PASSTHROUGH = Set.of(401, 403, 404, 429);
 
     /** 本服务调用控制面的受控配置。 */
     private final AuthorizationProperties properties;
@@ -49,6 +43,28 @@ public class ProjectAuthorizationFilter extends OncePerRequestFilter {
 
     /** 安全错误 JSON 编解码。 */
     private final ObjectMapper mapper;
+
+    /** 本服务的请求路径权限映射策略。 */
+    private final ProjectPermissionResolver permissionResolver;
+
+    /**
+     * 创建共享项目授权过滤器。
+     *
+     * @param properties 受控服务身份配置。
+     * @param clients 可选控制面客户端，未装配时失败关闭。
+     * @param mapper 安全错误 JSON 编解码。
+     * @param permissionResolver 本服务的请求路径权限映射策略。
+     */
+    public ProjectAuthorizationFilter(
+            AuthorizationProperties properties,
+            ObjectProvider<ControlPlaneClient> clients,
+            ObjectMapper mapper,
+            ProjectPermissionResolver permissionResolver) {
+        this.properties = properties;
+        this.clients = clients;
+        this.mapper = mapper;
+        this.permissionResolver = permissionResolver;
+    }
 
     /**
      * 对每个项目请求向控制面验证当前主体及所需权限，授权失败保留安全状态码。
@@ -79,7 +95,11 @@ public class ProjectAuthorizationFilter extends OncePerRequestFilter {
             return;
         }
 
-        if ("POST".equals(request.getMethod()) && GATE_WEBHOOK.matcher(path).matches()) {
+        String method = request.getMethod();
+        Permission permission = permissionResolver.resolve(method, path);
+
+        // 策略返回 null 表示该入口由服务自身的专用凭证认证，直接进入业务链。
+        if (permission == null) {
             chain.doFilter(request, response);
             return;
         }
@@ -97,15 +117,19 @@ public class ProjectAuthorizationFilter extends OncePerRequestFilter {
         }
 
         String token = properties.getInternalToken();
+        String serviceId = properties.getServiceId();
         var client = clients.getIfAvailable();
 
-        if (token == null || token.length() < 32 || client == null) {
+        if (token == null
+                || token.length() < 32
+                || serviceId == null
+                || serviceId.isBlank()
+                || client == null) {
             reject(response, 503, "SERVICE_UNAVAILABLE", "项目授权服务尚未配置");
             return;
         }
 
-        boolean write = !Set.of("GET", "HEAD", "OPTIONS").contains(request.getMethod());
-        Permission permission = permission(path, write);
+        boolean write = ProjectPermissionResolver.isWrite(method);
 
         try {
             var subject =
@@ -126,7 +150,8 @@ public class ProjectAuthorizationFilter extends OncePerRequestFilter {
         } catch (FeignException exception) {
             int status = exception.status();
 
-            if (!Set.of(401, 403, 404, 429).contains(status)) {
+            // 保留 401/403/404/429 的原始语义，其余（含 5xx 与畸形响应）统一为 503，失败关闭。
+            if (!FEIGN_PASSTHROUGH.contains(status)) {
                 status = 503;
             }
 
@@ -149,46 +174,13 @@ public class ProjectAuthorizationFilter extends OncePerRequestFilter {
      * @param request 经认证过滤器处理的请求。
      * @param project 业务操作项目。
      * @param permission 服务入口要求的权限。
+     * @throws HubException 项目或权限与已授权上下文不一致时抛出。
      */
     public static void require(HttpServletRequest request, String project, Permission permission) {
         if (!project.equals(request.getAttribute("hub.authorizedProject"))
                 || permission != request.getAttribute("hub.authorizedPermission")) {
             throw new HubException(ErrorCode.FORBIDDEN, "没有当前项目操作权限");
         }
-    }
-
-    /**
-     * 根据本服务拥有的业务域选择所需权限，读操作也检查项目成员关系。
-     *
-     * @param path 请求路径。
-     * @param write 是否修改操作。
-     * @return 所需项目权限。
-     */
-    private Permission permission(String path, boolean write) {
-        String[] segments = path.split("/");
-        String domain = segments.length > 5 ? segments[5] : "";
-        if (domain.equals("arena")) {
-            String resource = segments.length > 6 ? segments[6] : "";
-            String operation = segments.length > 7 ? segments[7] : "";
-            return resource.equals("next") || operation.equals("votes")
-                    ? Permission.ARENA_REVIEW : Permission.EVAL_WRITE;
-        }
-        if (!write) {
-            return Permission.PROJECT_READ;
-        }
-
-        // 只按项目后的第一个业务段判定，资源 ID 恰好叫 arena 或 suts 不改变权限。
-        if (domain.equals("gates") || domain.equals("gate-results")) {
-            return Permission.GATE_WRITE;
-        }
-        if (domain.equals("suts")) {
-            return Permission.SUT_WRITE;
-        }
-        if (domain.equals("evaluations") && segments.length > 7 && segments[7].equals("feedback")) {
-            return Permission.DATASET_WRITE;
-        }
-
-        return Permission.EVAL_WRITE;
     }
 
     /**

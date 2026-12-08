@@ -1,6 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
-import { ApiError, clearPendingOperations, json, projectPath, request, search } from './http';
+import {
+  ApiError,
+  clearPendingOperations,
+  json,
+  parseRetryAfter,
+  projectPath,
+  request,
+  search,
+} from './http';
 
 afterEach(() => {
   clearPendingOperations();
@@ -109,6 +117,60 @@ describe('real API request boundary', () => {
       status: 403,
       code: 'FORBIDDEN',
       traceId: 'trace',
+    });
+  });
+  it('parses Retry-After seconds and HTTP dates, falling back on invalid values', () => {
+    expect(parseRetryAfter('7')).toBe(7);
+    expect(parseRetryAfter('0')).toBe(0);
+    expect(
+      parseRetryAfter('Wed, 21 Oct 2015 07:28:00 GMT', Date.parse('Wed, 21 Oct 2015 07:27:55 GMT')),
+    ).toBe(5);
+    expect(parseRetryAfter('not-a-date')).toBeUndefined();
+    expect(parseRetryAfter(null)).toBeUndefined();
+  });
+  it('asks the caller to back off with the parsed Retry-After seconds on 429', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        new Response('{"code":"RATE_LIMITED","message":"请求过于频繁"}', {
+          status: 429,
+          headers: { 'Retry-After': '7' },
+        }),
+      ),
+    );
+    await expect(request('/evaluations', z.unknown())).rejects.toMatchObject({
+      status: 429,
+      code: 'RATE_LIMITED',
+      message: '请求过于频繁（请在 7 秒后重试）',
+    });
+  });
+  it('uses the generic rate-limit hint when Retry-After is missing or invalid', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockResolvedValue(
+          new Response('{}', { status: 429, headers: { 'Retry-After': 'later' } }),
+        ),
+    );
+    await expect(request('/evaluations', z.unknown())).rejects.toMatchObject({
+      status: 429,
+      message: '请求过于频繁，请稍后重试。',
+    });
+  });
+  it('still reports retry seconds when a 429 response has no JSON body', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        new Response('<html>gateway error</html>', {
+          status: 429,
+          headers: { 'Retry-After': '3' },
+        }),
+      ),
+    );
+    await expect(request('/evaluations', z.unknown())).rejects.toMatchObject({
+      status: 429,
+      message: '请求过于频繁，请在 3 秒后重试。',
     });
   });
   it('broadcasts authentication expiration and requires reauthentication', async () => {

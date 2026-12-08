@@ -1,6 +1,7 @@
 package com.hub.controlplane.controller.auth;
 
 import com.hub.controlplane.service.auth.AccountService;
+import com.hub.controlplane.service.auth.InternalScope;
 import com.hub.controlplane.service.auth.InternalServiceGuard;
 import com.hub.controlplane.service.auth.SessionCsrfService;
 import com.hub.controlplane.service.project.ProjectAccessService;
@@ -22,7 +23,7 @@ import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-/** 不经网关暴露的授权和预占入口；同时要求真实用户会话与受信服务凭证。 */
+/** 不经网关暴露的授权和预占入口；同时要求真实用户会话与按调用方校验的服务凭证。 */
 @RestController
 @Hidden
 @Profile("middleware")
@@ -48,17 +49,19 @@ public class InternalAuthorizationController {
     /**
      * 业务服务验证原始用户会话和项目权限，不接受外部主体或角色字段。
      *
-     * @param token 内部服务密钥。
+     * @param caller 调用方服务标识。
+     * @param token 调用方服务密钥。
      * @param body 项目和所需权限。
      * @param request 透传原会话及 CSRF 的内部请求。
      * @return 经过验证的主体视图。
      */
     @PostMapping("/authorize")
     public SessionVO authorize(
+            @RequestHeader(value = "X-Hub-Service", required = false) String caller,
             @RequestHeader(value = "X-Hub-Service-Token", required = false) String token,
             @Valid @RequestBody AuthorizationRequest body,
             HttpServletRequest request) {
-        guard.require(token);
+        guard.require(InternalScope.AUTHORIZATION, caller, token);
 
         if (body.isWrite()) {
             csrf.verify(request);
@@ -71,7 +74,8 @@ public class InternalAuthorizationController {
     /**
      * 任务提交前先占用项目容量，超限返回真实 429。
      *
-     * @param token 受信服务密钥。
+     * @param caller 调用方服务标识。
+     * @param token 调用方服务密钥。
      * @param projectId 项目标识。
      * @param body 资源预算。
      * @param request 原始会话和 CSRF。
@@ -79,11 +83,12 @@ public class InternalAuthorizationController {
      */
     @PostMapping("/projects/{projectId}/quota-reservations")
     public QuotaReservationVO reserve(
+            @RequestHeader(value = "X-Hub-Service", required = false) String caller,
             @RequestHeader(value = "X-Hub-Service-Token", required = false) String token,
             @PathVariable String projectId,
             @Valid @RequestBody QuotaReservationRequest body,
             HttpServletRequest request) {
-        guard.require(token);
+        guard.require(InternalScope.QUOTA, caller, token);
         csrf.verify(request);
 
         return quotas.reserve(projectId, body);
@@ -92,7 +97,8 @@ public class InternalAuthorizationController {
     /**
      * 完成、失败或取消后结算实际用量并释放剩余容量。
      *
-     * @param token 受信服务密钥。
+     * @param caller 调用方服务标识。
+     * @param token 调用方服务密钥。
      * @param projectId 项目标识。
      * @param reservationId 预占标识。
      * @param body 实际用量。
@@ -101,12 +107,13 @@ public class InternalAuthorizationController {
      */
     @PostMapping("/projects/{projectId}/quota-reservations/{reservationId}/settle")
     public QuotaReservationVO settle(
+            @RequestHeader(value = "X-Hub-Service", required = false) String caller,
             @RequestHeader(value = "X-Hub-Service-Token", required = false) String token,
             @PathVariable String projectId,
             @PathVariable String reservationId,
             @Valid @RequestBody QuotaSettlementRequest body,
             HttpServletRequest request) {
-        guard.require(token);
+        guard.require(InternalScope.QUOTA, caller, token);
         csrf.verify(request);
 
         return quotas.settle(projectId, reservationId, body);

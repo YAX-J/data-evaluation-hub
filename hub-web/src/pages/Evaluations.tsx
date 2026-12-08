@@ -14,7 +14,7 @@ import {
   useListState,
 } from '../components/common';
 import { ResourceSelect } from '../components/ResourceSelect';
-import { formatDate, formatNumber } from '../lib/pipeline';
+import { formatDate, formatNumber, isTerminalStatus } from '../lib/pipeline';
 import type { EvalTask } from '../services/contracts';
 
 export default function Evaluations() {
@@ -24,7 +24,11 @@ export default function Evaluations() {
   const query = useProjectQuery(
     ['evaluations', list.page, list.query],
     (p, signal) => api.tasks(p, list.page, list.query, signal),
-    { poll: true },
+    {
+      poll: true,
+      // 列表内全部任务到达终态后立即停止轮询。
+      pollWhile: (page) => !page || page.items.some((task) => !isTerminalStatus(task.status)),
+    },
   );
   const [open, setOpen] = useState(false);
   return (

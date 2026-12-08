@@ -2,9 +2,11 @@ package com.hub.controlplane.database;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.hub.controlplane.converter.dataset.DatasetConverter;
 import com.hub.controlplane.entity.dataset.LineageEntity;
 import com.hub.controlplane.mapper.dataset.DatasetMapper;
 import java.nio.file.Path;
@@ -88,7 +90,7 @@ class PostgresSchemaIT {
                             .validateMigrationNaming(true)
                             .load();
             int expectedMigrations = switch (entry.getKey()) {
-                case "control" -> 7;
+                case "control" -> 10;
                 case "pipeline" -> 3;
                 case "eval" -> 5;
                 default -> throw new IllegalArgumentException("未知服务迁移目录");
@@ -175,7 +177,7 @@ class PostgresSchemaIT {
                                 .createSchemas(false)
                                 .locations(location)
                                 .load();
-                assertEquals(6, upgraded.migrate().migrationsExecuted);
+                assertEquals(9, upgraded.migrate().migrationsExecuted);
                 assertEquals(0, upgraded.migrate().migrationsExecuted);
 
                 try (var published =
@@ -231,6 +233,11 @@ class PostgresSchemaIT {
             rejected(
                     connection,
                     "UPDATE dataset_versions SET content_hash='invalid' WHERE version_id='child'",
+                    "23514");
+            // 新写入的隐私通过状态必须带证据；历史行由 NOT VALID 跳过，但更新行仍强制。
+            rejected(
+                    connection,
+                    "UPDATE dataset_versions SET privacy_status='PASSED' WHERE version_id='parent'",
                     "23514");
             rejected(
                     connection,
@@ -503,6 +510,43 @@ class PostgresSchemaIT {
     }
 
     /**
+     * 每个分片都通过时绑定最终内容摘要，单次缺证据使整份输出失去自动复核资格。
+     *
+     * @throws Exception PostgreSQL 或 Mapper 验证失败。
+     */
+    @Test
+    void bindsOnlyFullyVerifiedOutputToFinalVersionHash() throws Exception {
+        var configuration = new MybatisConfiguration();
+        var path = "mapper/dataset/DatasetMapper.xml";
+        try (var xml = getClass().getClassLoader().getResourceAsStream(path)) {
+            new XMLMapperBuilder(xml, configuration, path, configuration.getSqlFragments()).parse();
+        }
+        try (var connection = connection("control");
+                var session = new SqlSessionFactoryBuilder().build(configuration).openSession(connection)) {
+            controlFixtures(connection);
+            var datasets = session.getMapper(DatasetMapper.class);
+            var hash = "a".repeat(64);
+            var operator = "hub.privacy.redact";
+
+            datasets.appendPrivacyEvidence("p1", "parent", operator, "1", "task", true, 1);
+            datasets.appendPrivacyEvidence("p1", "parent", operator, "1", "task", true, 2);
+            assertNull(datasets.version("p1", "d", "parent", false).orElseThrow().getPrivacyEvidenceKind());
+            datasets.imported("p1", "parent", hash, "s3://private/manifest", true);
+            var parent = DatasetConverter.row(datasets.version("p1", "d", "parent", false).orElseThrow()).getView();
+            assertEquals(hash, parent.getPrivacyEvidence().getContentHash());
+            assertEquals(3L, parent.getPrivacyEvidence().getRedactedCount());
+            datasets.reviewStatuses("p1", "parent", "PASSED", "PASSED", "OPERATOR_REDACTION", null, null, "核验通过");
+            assertEquals(1, datasets.publish("p1", "parent", hash));
+
+            datasets.appendPrivacyEvidence("p1", "child", operator, "1", "task", false, 0);
+            datasets.appendPrivacyEvidence("p1", "child", operator, "1", "task", true, 2);
+            datasets.imported("p1", "child", hash, "s3://private/manifest", true);
+            var child = DatasetConverter.row(datasets.version("p1", "d", "child", false).orElseThrow()).getView();
+            assertNull(child.getPrivacyEvidence());
+        }
+    }
+
+    /**
      * 创建后续约束测试需要的草稿版本，测试数据全部在事务结束时回滚。
      *
      * @param connection 当前测试事务。
@@ -537,7 +581,10 @@ class PostgresSchemaIT {
                         """
                             UPDATE dataset_versions
                             SET status='PUBLISHED',content_hash=?,storage_uri='s3://hub/data',
-                            published_at=now(),privacy_status='PASSED',leakage_status='PASSED',import_complete=true
+                            published_at=now(),privacy_status='PASSED',leakage_status='PASSED',
+                            import_complete=true,privacy_evidence_kind='MANUAL_ATTESTATION',
+                            privacy_evidence_reason='测试夹具人工确认无敏感字段',
+                            privacy_attested_by='actor',privacy_attested_at=now()
                             WHERE version_id=?\
                             """)) {
             statement.setString(1, "a".repeat(64));

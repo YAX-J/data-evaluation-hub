@@ -516,13 +516,15 @@ public class DatasetImportWorker {
                 var shard =
                         new DatasetShard(
                                 shardIndex, key, objectVersion, batch.size(), Files.size(path));
+                // 普通导入没有冻结的脱敏算子引用，不产生自动证据，只能走人工确认。
                 observed =
                         transactions.append(
                                 lease,
                                 shard,
                                 List.copyOf(batch),
                                 (int) Math.min(99, rows * 100 / total),
-                                normalizedBytes);
+                                normalizedBytes,
+                                null);
                 committed = true;
                 shardIndex++;
                 batch.clear();

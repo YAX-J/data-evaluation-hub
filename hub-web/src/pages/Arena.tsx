@@ -1,16 +1,21 @@
 import { useEffect, useState } from 'react';
-import { Alert, App, Button, Input, Rate } from 'antd';
+import { Alert, App, Button, Input, Rate, Tag } from 'antd';
 import { useMutation } from '@tanstack/react-query';
+import { useSearchParams } from 'react-router-dom';
 import { Check, Equal, RefreshCw, ThumbsDown } from 'lucide-react';
 import { api } from '../services/api';
 import { useProjectQuery, useWorkspace, errorMessage } from '../context';
 import { EmptyState, PageHeader, QueryState } from '../components/common';
+import { ArenaQueuePanel } from '../components/ArenaPanels';
+import { ResourceSelect } from '../components/ResourceSelect';
 import type { z } from 'zod';
 import type { voteSchema } from '../services/contracts';
 
 export default function Arena() {
   const { projectId, can } = useWorkspace();
   const { message } = App.useApp();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [evaluationId, setEvaluationId] = useState(searchParams.get('evaluationId') || undefined);
   const query = useProjectQuery(['arena'], api.arena, { enabled: can('ARENA_REVIEW') });
   const [preference, setPreference] = useState<z.infer<typeof voteSchema>['preference']>();
   const [reason, setReason] = useState('');
@@ -180,6 +185,46 @@ export default function Arena() {
             )
           }
         </QueryState>
+      )}
+      {can('EVAL_WRITE') && (
+        <section className="panel">
+          <div className="section-heading">
+            <div>
+              <h2>盲测生命周期</h2>
+              <p>选择已完成评测任务，查看待仲裁对比、手动结项与 Kappa 校准。</p>
+            </div>
+            <Tag>匿名工作项</Tag>
+          </div>
+          <div className="chart-toolbar">
+            <label htmlFor="arena-evaluation">来源评测任务</label>
+            <ResourceSelect
+              id="arena-evaluation"
+              kind="tasks"
+              completedOnly
+              value={evaluationId}
+              onChange={(value) => {
+                const next = value || undefined;
+                setEvaluationId(next);
+                const params = new URLSearchParams(searchParams);
+                if (next) {
+                  params.set('evaluationId', next);
+                } else {
+                  params.delete('evaluationId');
+                }
+                setSearchParams(params, { replace: true });
+              }}
+              style={{ minWidth: 280 }}
+            />
+          </div>
+          {evaluationId ? (
+            <ArenaQueuePanel evaluationId={evaluationId} />
+          ) : (
+            <EmptyState
+              title="选择评测任务后查看盲测生命周期"
+              description="待仲裁列表、封箱结果和 Cohen's Kappa 均来自后端真实数据。"
+            />
+          )}
+        </section>
       )}
     </>
   );

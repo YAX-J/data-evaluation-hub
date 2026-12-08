@@ -2,6 +2,7 @@ package com.hub.pipeline.service.impl.pipeline;
 
 import com.hub.clients.controlplane.ControlPlaneClient;
 import com.hub.core.bo.pipeline.PipelineSnapshot;
+import com.hub.pipeline.engine.PipelineOutputTopology;
 import com.hub.core.dto.pipeline.PipelinePluginValidationRequest;
 import com.hub.core.dto.pipeline.PipelineRunRequest;
 import com.hub.core.dto.pipeline.PipelineSubmitRequest;
@@ -224,6 +225,10 @@ public class PipelineServiceImpl implements PipelineService {
                                 json.hash(frozen),
                                 frozen.getPlugins().values().stream()
                                         .map(PluginVO::getId)
+                                        .distinct()
+                                        .toList(),
+                                PipelineOutputTopology.sinks(frozen.getDefinition()).stream()
+                                        .map(node -> frozen.getPlugins().get(node.getId()).getId())
                                         .distinct()
                                         .toList(),
                                 original.getStorageBytes(),

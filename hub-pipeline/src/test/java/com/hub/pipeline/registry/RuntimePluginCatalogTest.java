@@ -10,7 +10,7 @@ import com.hub.core.enums.PluginKind;
 import com.hub.core.model.DataSample;
 import com.hub.core.spi.pipeline.RowOperator;
 import com.hub.core.spi.registry.PluginDescriptorProvider;
-import com.hub.pipeline.config.AuthorizationProperties;
+import com.hub.infra.security.AuthorizationProperties;
 import com.hub.pipeline.controller.registry.RuntimePluginController;
 import com.hub.pipeline.service.registry.RuntimePluginCatalog;
 import java.util.List;

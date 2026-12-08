@@ -5,6 +5,7 @@ import com.fasterxml.jackson.core.StreamReadConstraints;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.hub.controlplane.service.task.TaskRules;
@@ -78,6 +79,35 @@ public class DatasetSampleConverter {
             DatasetImportRequest options,
             Modality modality,
             long ordinal) {
+        return convert(raw, options, modality, ordinal, false);
+    }
+
+    /**
+     * 读取控制面已授权的规范对象分片，保留系统脱敏审计标签供结果核验。
+     *
+     * @param raw 存储对象的规范字段。
+     * @param options 已固定输入配置。
+     * @param modality 数据集模态。
+     * @param ordinal 稳定行位置。
+     * @return 标准样本。
+     */
+    public DatasetSampleVO convertStored(
+            Map<String, Object> raw, DatasetImportRequest options, Modality modality, long ordinal) {
+        return convert(raw, options, modality, ordinal, true);
+    }
+
+    /**
+     * 规范化样本并按照输入来源保留或清除系统标签。
+     *
+     * @param raw 输入字段。
+     * @param options 导入配置。
+     * @param modality 数据集模态。
+     * @param ordinal 稳定行位置。
+     * @param stored 是否读取受控系统分片。
+     * @return 已校验标准样本。
+     */
+    private DatasetSampleVO convert(
+            Map<String, Object> raw, DatasetImportRequest options, Modality modality, long ordinal, boolean stored) {
         try {
             var tree = json.valueToTree(raw);
 
@@ -108,14 +138,18 @@ public class DatasetSampleConverter {
                 }
             }
 
-            var tags =
+            var rawTags =
                     tree.has("tags")
                             ? json.convertValue(
                                     tree.get("tags"), new TypeReference<List<String>>() {})
                             : List.<String>of();
 
-            if (tags == null || tags.stream().anyMatch(tag -> tag == null || tag.isBlank())) {
+            if (rawTags == null || rawTags.stream().anyMatch(tag -> tag == null || tag.isBlank())) {
                 throw new IllegalArgumentException();
+            }
+            var tags = stored ? List.copyOf(rawTags) : rawTags.stream().filter(tag -> !reservedPrivacyTag(tag)).toList();
+            if (tags.size() != rawTags.size()) {
+                ((ObjectNode) tree).replace("tags", json.valueToTree(tags));
             }
 
             JsonNode payload = tree.path("payload").isObject() ? tree.get("payload") : tree;
@@ -135,12 +169,23 @@ public class DatasetSampleConverter {
                     modality,
                     split,
                     json.convertValue(normalized, new TypeReference<Map<String, Object>>() {}),
-                    List.copyOf(tags));
+                    tags);
         } catch (HubException exception) {
             throw exception;
         } catch (Exception exception) {
             throw new HubException(ErrorCode.INVALID_PAYLOAD, "IMPORT_INVALID_SAMPLE");
         }
+    }
+
+    /**
+     * 标识只有平台脱敏执行器能生成的样本审计标签。
+     *
+     * @param tag 已校验标签。
+     * @return 系统保留前缀命中时为真。
+     */
+    private boolean reservedPrivacyTag(String tag) {
+        return tag.startsWith("piiChecked=") || tag.startsWith("redactedCount=")
+                || tag.startsWith("redactedTypes=") || tag.startsWith("redactedFields=");
     }
 
     /**

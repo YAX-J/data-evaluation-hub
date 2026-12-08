@@ -80,6 +80,7 @@ class DatasetVersionVOTest {
                 "PASSED",
                 "PASSED",
                 true,
+                null,
                 null);
     }
 }

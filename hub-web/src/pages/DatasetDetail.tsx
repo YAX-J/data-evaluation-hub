@@ -3,10 +3,12 @@ import {
   Alert,
   App,
   Button,
+  Checkbox,
   Descriptions,
   Form,
   Input,
   Modal,
+  Radio,
   Select,
   Tabs,
   Tag,
@@ -33,6 +35,37 @@ import { formatDate, formatNumber, isRunning } from '../lib/pipeline';
 import type { DatasetVersion } from '../services/contracts';
 import { DatasetDifference, DatasetReferences } from './DatasetReferences';
 import { DatasetSharing, LeakageScan } from './DatasetGovernance';
+
+type ReviewValues = {
+  privacyPassed: boolean;
+  privacyEvidence: 'OPERATOR_REDACTION' | 'MANUAL_ATTESTATION';
+  noSensitiveFieldsConfirmed?: boolean;
+  leakagePassed: boolean;
+  reason: string;
+};
+
+type PrivacyEvidence = NonNullable<DatasetVersion['privacyEvidence']>;
+
+function evidenceKindLabel(kind: PrivacyEvidence['kind']): string {
+  if (kind === 'OPERATOR_REDACTION') {
+    return '自动脱敏执行';
+  }
+  return '人工确认无敏感字段';
+}
+
+function operatorEvidenceDescription(evidence: PrivacyEvidence): string {
+  const operator = evidence.operatorId || '未知';
+  const version = evidence.operatorVersion || '未知';
+  const count = evidence.redactedCount ?? '未知';
+  const task = evidence.sourceTaskId || '—';
+  return `算子 ${operator}@${version}，累计替换 ${count} 处，来源任务 ${task}。`;
+}
+
+function manualEvidenceDescription(evidence: PrivacyEvidence): string {
+  const attestedBy = evidence.attestedBy || '—';
+  const attestedAt = evidence.attestedAt ? formatDate(evidence.attestedAt) : '—';
+  return `确认人 ${attestedBy}，确认时间 ${attestedAt}。`;
+}
 
 function Lineage({ datasetId }: { datasetId: string }) {
   const query = useProjectQuery(['lineage', datasetId], (p, signal) =>
@@ -105,7 +138,8 @@ export default function DatasetDetail() {
   const [importRunId, setImportRunId] = useState<string>();
   const [importPolling, setImportPolling] = useState(true);
   const reportedImport = useRef<string | undefined>(undefined);
-  const [reviewVersion, setReviewVersion] = useState<string>();
+  const [reviewVersion, setReviewVersion] = useState<DatasetVersion>();
+  const [historicalVersion, setHistoricalVersion] = useState<DatasetVersion>();
   const [scanVersion, setScanVersion] = useState<DatasetVersion>();
   const importKey = useRef<{ file: File; options: string; key: string } | undefined>(undefined);
   useEffect(() => {
@@ -160,6 +194,7 @@ export default function DatasetDetail() {
     },
     onError: (error) => void message.error(errorMessage(error)),
   });
+  const reviewEvidence = reviewVersion?.privacyEvidence;
   return (
     <>
       <Link to="/datasets" className="back-link">
@@ -291,10 +326,17 @@ export default function DatasetDetail() {
                           }
                         };
 
+                        const evidence = row.privacyEvidence;
+                        let evidenceLabel = '缺失';
+                        if (evidence) {
+                          evidenceLabel = evidenceKindLabel(evidence.kind);
+                        }
+
                         return (
                           <div>
                             <Tag color={resolvePrivacyColor()}>隐私复核 {row.privacyStatus}</Tag>
                             <Tag color={resolveLeakageColor()}>防泄漏 {row.leakageStatus}</Tag>
+                            <Tag color={evidence ? 'blue' : 'orange'}>隐私证据 {evidenceLabel}</Tag>
                           </div>
                         );
                       },
@@ -326,8 +368,16 @@ export default function DatasetDetail() {
                           {row.status === 'DRAFT' &&
                             row.importComplete &&
                             can('PROJECT_MANAGE') && (
-                              <Button type="link" onClick={() => setReviewVersion(row.id)}>
+                              <Button type="link" onClick={() => setReviewVersion(row)}>
                                 人工复核
+                              </Button>
+                            )}
+                          {row.status === 'PUBLISHED' &&
+                            row.privacyStatus === 'PASSED' &&
+                            !row.privacyEvidence &&
+                            can('PROJECT_MANAGE') && (
+                              <Button type="link" onClick={() => setHistoricalVersion(row)}>
+                                补录隐私确认
                               </Button>
                             )}
                           {row.status === 'DRAFT' && (
@@ -337,7 +387,8 @@ export default function DatasetDetail() {
                                 !can('DATASET_WRITE') ||
                                 !row.importComplete ||
                                 row.privacyStatus !== 'PASSED' ||
-                                row.leakageStatus !== 'PASSED'
+                                row.leakageStatus !== 'PASSED' ||
+                                !row.privacyEvidence
                               }
                               loading={publish.isPending && publish.variables === row.id}
                               onClick={() =>
@@ -493,20 +544,45 @@ export default function DatasetDetail() {
           message="导入后生成草稿。评测版本须通过自动防泄漏扫描，并由项目管理员审核隐私、记录依据后发布。"
         />
       </CreateModal>
-      <CreateModal<
-        { privacyPassed: boolean; leakagePassed: boolean; reason: string },
-        DatasetVersion
-      >
+      <CreateModal<ReviewValues, DatasetVersion>
         open={!!reviewVersion}
         onClose={() => setReviewVersion(undefined)}
         title="数据集发布前人工复核"
         submitText="记录审核"
-        mutation={(values) => api.reviewVersion(projectId, datasetId, reviewVersion!, values)}
+        initialValues={{
+          privacyEvidence: reviewVersion?.privacyEvidence?.kind ?? 'MANUAL_ATTESTATION',
+          noSensitiveFieldsConfirmed: false,
+        }}
+        mutation={(values) => {
+          if (
+            values.privacyPassed &&
+            values.privacyEvidence === 'MANUAL_ATTESTATION' &&
+            values.noSensitiveFieldsConfirmed !== true
+          ) {
+            throw new Error('人工确认无敏感字段时必须勾选确认标记。');
+          }
+          return api.reviewVersion(projectId, datasetId, reviewVersion!.id, values);
+        }}
       >
-        <Alert
-          type="info"
-          message="请核实隐私处理并记录依据。评测版本仍须执行自动扫描，人工结论不能覆盖扫描失败。"
-        />
+        {reviewEvidence ? (
+          <Alert
+            type="success"
+            showIcon
+            message={`该版本已有隐私证据：${evidenceKindLabel(reviewEvidence.kind)}`}
+            description={
+              reviewEvidence.kind === 'OPERATOR_REDACTION'
+                ? operatorEvidenceDescription(reviewEvidence)
+                : manualEvidenceDescription(reviewEvidence)
+            }
+          />
+        ) : (
+          <Alert
+            type="warning"
+            showIcon
+            message="该版本没有可验证的隐私证据"
+            description="自动证据只由真实脱敏算子执行产生；导入数据只能由管理员明确确认无敏感字段。后端会重新校验，前端结论不能替代执行证据。"
+          />
+        )}
         <Form.Item name="privacyPassed" label="隐私复核" rules={[{ required: true }]}>
           <Select
             options={[
@@ -514,6 +590,45 @@ export default function DatasetDetail() {
               { value: false, label: '不通过' },
             ]}
           />
+        </Form.Item>
+        <Form.Item
+          name="privacyEvidence"
+          label="隐私证据类型"
+          rules={[{ required: true }]}
+          extra="自动脱敏证据必须由流水线中的 hub.privacy.redact 算子真实执行产生。"
+        >
+          <Radio.Group
+            options={[
+              { value: 'OPERATOR_REDACTION', label: '自动脱敏执行证据' },
+              { value: 'MANUAL_ATTESTATION', label: '人工确认无敏感字段' },
+            ]}
+          />
+        </Form.Item>
+        <Form.Item
+          noStyle
+          shouldUpdate={(previous, next) => previous.privacyEvidence !== next.privacyEvidence}
+        >
+          {({ getFieldValue }) =>
+            getFieldValue('privacyEvidence') === 'MANUAL_ATTESTATION' ? (
+              <Form.Item
+                name="noSensitiveFieldsConfirmed"
+                valuePropName="checked"
+                rules={[
+                  ({ getFieldValue: read }) => ({
+                    validator: async (_: unknown, checked: boolean) => {
+                      if (read('privacyPassed') === true && checked !== true) {
+                        throw new Error(
+                          '隐私复核通过时，人工确认必须勾选该版本不含 PII 敏感字段。',
+                        );
+                      }
+                    },
+                  }),
+                ]}
+              >
+                <Checkbox>我已逐条确认该版本不含 PII 敏感字段</Checkbox>
+              </Form.Item>
+            ) : null
+          }
         </Form.Item>
         <Form.Item name="leakagePassed" label="防泄漏复核" rules={[{ required: true }]}>
           <Select
@@ -529,6 +644,43 @@ export default function DatasetDetail() {
           rules={[{ required: true, whitespace: true, max: 1000 }]}
         >
           <Input.TextArea rows={4} maxLength={1000} />
+        </Form.Item>
+      </CreateModal>
+      <CreateModal
+        open={!!historicalVersion}
+        onClose={() => setHistoricalVersion(undefined)}
+        title="补录历史版本隐私确认"
+        submitText="记录确认"
+        mutation={(values) =>
+          api.attestHistoricalPrivacy(projectId, datasetId, historicalVersion!.id, values)
+        }
+      >
+        <Alert
+          type="info"
+          showIcon
+          message="确认将追加到版本审计记录。无法确认时，请导入数据生成新版本并重新审核。"
+        />
+        <Form.Item
+          name="noSensitiveFieldsConfirmed"
+          valuePropName="checked"
+          rules={[
+            {
+              validator: async (_, value) => {
+                if (value !== true) {
+                  throw new Error('请先确认该版本无敏感字段');
+                }
+              },
+            },
+          ]}
+        >
+          <Checkbox>我已确认该历史版本不含敏感字段</Checkbox>
+        </Form.Item>
+        <Form.Item
+          name="reason"
+          label="确认依据"
+          rules={[{ required: true, whitespace: true, max: 1000 }]}
+        >
+          <Input.TextArea rows={3} maxLength={1000} />
         </Form.Item>
       </CreateModal>
       <Modal

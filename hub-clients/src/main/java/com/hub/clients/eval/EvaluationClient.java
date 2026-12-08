@@ -1,11 +1,15 @@
 package com.hub.clients.eval;
 
 import com.hub.core.contract.registry.PluginDescriptor;
+import com.hub.core.vo.common.PageVO;
+import com.hub.core.vo.eval.EvalRunVO;
 import com.hub.core.vo.system.ServiceHealthVO;
 import java.util.List;
 import org.springframework.cloud.openfeign.FeignClient;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestHeader;
+import org.springframework.web.bind.annotation.RequestParam;
 
 /** 评测服务的远程调用契约，不引用指标或门禁实现。 */
 @FeignClient(
@@ -22,6 +26,20 @@ public interface EvaluationClient {
      */
     @GetMapping("/internal/v1/plugins")
     List<PluginDescriptor> plugins(@RequestHeader("X-Hub-Service-Token") String token);
+
+    /**
+     * 通过项目读取接口获取评测引擎拥有的父级运行，沿用原会话重新授权。
+     *
+     * @param projectId 项目。
+     * @param cookie 用户原会话 Cookie。
+     * @param pageSize 最新运行的最大条数。
+     * @return 按时间排列的父级运行与实际进度。
+     */
+    @GetMapping("/api/v1/projects/{projectId}/evaluations")
+    PageVO<EvalRunVO> recentRuns(
+            @PathVariable("projectId") String projectId,
+            @RequestHeader("Cookie") String cookie,
+            @RequestParam("pageSize") int pageSize);
 
     /**
      * 查询评测服务实例的实际存活状态。

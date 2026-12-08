@@ -26,6 +26,18 @@
         <result column="gold_count" property="goldCount"/>
         <result column="privacy_status" property="privacyStatus"/>
         <result column="leakage_status" property="leakageStatus"/>
+        <result column="privacy_evidence_kind" property="privacyEvidenceKind"/>
+        <result column="privacy_evidence_operator" property="privacyEvidenceOperator"/>
+        <result column="privacy_evidence_operator_version" property="privacyEvidenceOperatorVersion"/>
+        <result column="privacy_redacted_count" property="privacyRedactedCount"/>
+        <result column="privacy_evidence_task_id" property="privacyEvidenceTaskId"/>
+        <result column="privacy_attested_by" property="privacyAttestedBy"/>
+        <result column="privacy_attested_at" property="privacyAttestedAt"/>
+        <result column="privacy_evidence_reason" property="privacyEvidenceReason"/>
+        <result column="privacy_verified_content_hash" property="privacyVerifiedContentHash"/>
+        <result column="historical_attested_by" property="historicalAttestedBy"/>
+        <result column="historical_attested_at" property="historicalAttestedAt"/>
+        <result column="historical_attestation_reason" property="historicalAttestationReason"/>
         <result column="created_at" property="createdAt"/>
         <result column="import_complete" property="importComplete"/>
         <result column="import_task_id" property="importTaskId"/>
@@ -127,6 +139,28 @@
         AND position(lower(#{query}) in lower(name))&gt;0
     </select>
 
+    <!-- 统计当前项目的数据集总数。 -->
+    <select id="projectDatasetCount" resultType="long">
+        SELECT count(*)
+        FROM datasets
+        WHERE project_id = #{projectId}
+    </select>
+
+    <!-- 汇总当前项目已发布版本的样本数；同一数据集多个已发布版本会累计。 -->
+    <select id="publishedSampleTotal" resultType="long">
+        SELECT coalesce(sum(sample_count), 0)
+        FROM dataset_versions
+        WHERE project_id = #{projectId}
+          AND status = 'PUBLISHED'
+    </select>
+
+    <!-- 统计当前项目的版本总数，包含草稿。 -->
+    <select id="projectVersionCount" resultType="long">
+        SELECT count(*)
+        FROM dataset_versions
+        WHERE project_id = #{projectId}
+    </select>
+
     <!-- 写入绑定真实导入任务的草稿版本。 -->
     <insert id="insertDraft">
         INSERT INTO dataset_versions(version_id,project_id,dataset_id,version,schema_json,import_task_id)
@@ -139,18 +173,30 @@
         VALUES (#{entity.id},#{projectId},#{entity.parentVersionId},#{entity.childVersionId},'import@1',#{entity.runId})
     </insert>
 
+    <!-- 版本与历史确认按同一项目、数据集和版本关联，保留原快照列。 -->
+    <sql id="versionWithPrivacyAttestation">
+        SELECT v.*, d.modality,
+            a.attested_by AS historical_attested_by, a.attested_at AS historical_attested_at,
+            a.reason AS historical_attestation_reason,
+            coalesce((SELECT json_agg(parent_version_id ORDER BY parent_version_id)
+                FROM lineage_edges WHERE project_id=v.project_id AND child_version_id=v.version_id),'[]') AS parents
+        FROM dataset_versions v
+        JOIN datasets d ON d.project_id=v.project_id AND d.dataset_id=v.dataset_id
+        LEFT JOIN dataset_version_privacy_attestations a
+            ON a.project_id=v.project_id AND a.dataset_id=v.dataset_id AND a.version_id=v.version_id
+        WHERE v.project_id=#{projectId} AND v.dataset_id=#{datasetId}
+    </sql>
+
     <!-- 按项目、数据集和版本读取快照并可加行锁。 -->
     <select id="version" resultMap="DatasetVersionEntityMap">
-        SELECT v.*,d.modality,coalesce((SELECT json_agg(parent_version_id ORDER BY parent_version_id)
-                            FROM lineage_edges WHERE project_id=v.project_id AND child_version_id=v.version_id),'[]') AS parents
-                        FROM dataset_versions v JOIN datasets d ON d.project_id=v.project_id AND d.dataset_id=v.dataset_id WHERE v.project_id=#{projectId} AND v.dataset_id=#{datasetId} AND v.version_id=#{id} <if test="lock">FOR UPDATE OF v</if>
+        <include refid="versionWithPrivacyAttestation"/>
+        AND v.version_id=#{id} <if test="lock">FOR UPDATE OF v</if>
     </select>
 
     <!-- 按项目及数据集分页查询版本快照。 -->
     <select id="versions" resultMap="DatasetVersionEntityMap">
-        SELECT v.*,d.modality,coalesce((SELECT json_agg(parent_version_id ORDER BY parent_version_id)
-                            FROM lineage_edges WHERE project_id=v.project_id AND child_version_id=v.version_id),'[]') AS parents
-                        FROM dataset_versions v JOIN datasets d ON d.project_id=v.project_id AND d.dataset_id=v.dataset_id WHERE v.project_id=#{projectId} AND v.dataset_id=#{datasetId} ORDER BY v.created_at DESC,v.version_id DESC LIMIT #{limit} OFFSET #{offset}
+        <include refid="versionWithPrivacyAttestation"/>
+        ORDER BY v.created_at DESC,v.version_id DESC LIMIT #{limit} OFFSET #{offset}
     </select>
 
     <!-- 统计本项目数据集的版本数量。 -->
@@ -238,7 +284,13 @@
     <!-- 保存导入完成标记及真实内容指纹和清单定位。 -->
     <update id="imported">
         UPDATE dataset_versions
-        SET import_complete=true,content_hash=#{hash},storage_uri=#{uri}
+        SET import_complete=true,content_hash=#{hash},storage_uri=#{uri},
+            privacy_evidence_kind=CASE
+                WHEN #{verifiedPrivacy} AND privacy_coverage_valid THEN 'OPERATOR_REDACTION'
+                ELSE privacy_evidence_kind END,
+            privacy_verified_content_hash=CASE
+                WHEN #{verifiedPrivacy} AND privacy_coverage_valid THEN #{hash}
+                ELSE NULL END
         WHERE project_id=#{projectId}
         AND version_id=#{versionId}
     </update>
@@ -262,10 +314,52 @@
         VALUES (#{entity.id},#{projectId},#{entity.versionId},#{entity.reviewedBy},#{entity.privacyPassed},#{entity.leakagePassed},#{entity.reason})
     </insert>
 
-    <!-- 更新草稿复核状态并保留已绑定扫描结论。 -->
+    <!-- 只追加 V8 前遗留的发布版本确认，拒绝改写已有证据。 -->
+    <insert id="insertHistoricalAttestation">
+        INSERT INTO dataset_version_privacy_attestations(project_id,dataset_id,version_id,attested_by,reason)
+        SELECT project_id,dataset_id,version_id,#{subject},#{reason}
+        FROM dataset_versions
+        WHERE project_id=#{projectId} AND dataset_id=#{datasetId} AND version_id=#{versionId}
+          AND status='PUBLISHED' AND privacy_status='PASSED' AND privacy_evidence_kind IS NULL
+        ON CONFLICT (project_id,version_id) DO NOTHING
+    </insert>
+
+    <!-- 更新草稿复核状态并按需绑定隐私证据，保留已绑定扫描结论。 -->
     <update id="reviewStatuses">
         UPDATE dataset_versions
-        SET privacy_status=#{privacy},leakage_status=CASE WHEN leakage_scan_task_id IS NULL THEN #{leakage} ELSE leakage_status END
+        SET privacy_status=#{privacy},
+            leakage_status=CASE WHEN leakage_scan_task_id IS NULL THEN #{leakage} ELSE leakage_status END
+        <if test="evidenceKind == 'MANUAL_ATTESTATION'">
+            ,privacy_evidence_kind='MANUAL_ATTESTATION'
+            ,privacy_evidence_reason=#{reason}
+            ,privacy_attested_by=#{attestedBy}
+            ,privacy_attested_at=#{attestedAt}
+        </if>
+        <if test="evidenceKind == 'OPERATOR_REDACTION'">
+            ,privacy_evidence_reason=#{reason}
+            ,privacy_attested_by=NULL
+            ,privacy_attested_at=NULL
+        </if>
+        WHERE project_id=#{projectId}
+        AND version_id=#{versionId}
+    </update>
+
+    <!-- 暂存逐片校验结果；缺证或漂移会永久失去本次运行的自动覆盖资格。 -->
+    <update id="appendPrivacyEvidence">
+        UPDATE dataset_versions
+        SET privacy_redacted_count=CASE
+                WHEN #{covered} = false THEN privacy_redacted_count
+                ELSE coalesce(privacy_redacted_count,0)+#{redactedCount} END,
+            privacy_evidence_task_id=#{taskId},
+            privacy_evidence_operator=#{operatorId},
+            privacy_evidence_operator_version=#{operatorVersion},
+            privacy_coverage_valid=CASE
+                WHEN #{covered} = false THEN false
+                WHEN privacy_evidence_operator IS NOT NULL AND (
+                    privacy_evidence_operator IS DISTINCT FROM #{operatorId}
+                    OR privacy_evidence_operator_version IS DISTINCT FROM #{operatorVersion}
+                    OR privacy_evidence_task_id IS DISTINCT FROM #{taskId}) THEN false
+                ELSE coalesce(privacy_coverage_valid,true) END
         WHERE project_id=#{projectId}
         AND version_id=#{versionId}
     </update>
