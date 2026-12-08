@@ -1,5 +1,8 @@
 package com.hub.controlplane.converter.dataset;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.hub.controlplane.entity.dataset.DatasetReferenceEntity;
 import com.hub.controlplane.entity.dataset.LineageEdgeProjection;
 import com.hub.controlplane.entity.dataset.LineageNodeProjection;
@@ -15,6 +18,9 @@ import java.util.Optional;
 
 /** 共享审批、完整血缘及只读引用数据库实体的安全转换。 */
 public final class DatasetGovernanceConverter {
+
+    /** 数据库 JSON 标签解析。 */
+    private static final ObjectMapper JSON = new ObjectMapper();
 
     /** 无状态转换器不允许实例化。 */
     private DatasetGovernanceConverter() {}
@@ -164,7 +170,25 @@ public final class DatasetGovernanceConverter {
                                         row.getParentVersionId(),
                                         row.getChildVersionId(),
                                         row.getOperatorVersion(),
-                                        row.getRunId()))
+                                        row.getRunId(),
+                                        tags(row.getErrorTags())))
                 .toList();
+    }
+
+    /**
+     * 读取新增的可选错误归因，旧血缘兼容为空。
+     *
+     * @param value 数据库 JSON。
+     * @return 错误标签列表。
+     */
+    private static List<String> tags(String value) {
+        if (value == null) {
+            return List.of();
+        }
+        try {
+            return JSON.readValue(value, new TypeReference<List<String>>() {});
+        } catch (JsonProcessingException exception) {
+            throw new IllegalStateException("血缘归因标签格式无效");
+        }
     }
 }

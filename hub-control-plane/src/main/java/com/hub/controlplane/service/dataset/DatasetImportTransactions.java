@@ -146,6 +146,20 @@ public class DatasetImportTransactions {
                                 .operatorVersion("import@1")
                                 .build());
             }
+            if (request.getPayload().get("feedbackSourceVersion") instanceof String sourceVersion) {
+                var source = DatasetConverter.row(datasets.version(project,
+                        (String) request.getPayload().get("feedbackSourceDataset"), sourceVersion, false))
+                        .orElseThrow(() -> new HubException(ErrorCode.NOT_FOUND, "回流来源版本不存在"));
+                if (!"PUBLISHED".equals(source.getView().getStatus())) {
+                    throw new HubException(ErrorCode.CONFLICT, "回流来源必须已发布");
+                }
+                String evalTask = (String) request.getPayload().get("feedbackRunId");
+                datasets.insertFeedbackVersion(project, dataset, version, evalTask);
+                datasets.insertFeedbackLineage(project, LineageEntity.builder()
+                        .id(UUID.randomUUID().toString()).projectId(project)
+                        .parentVersionId(sourceVersion).childVersionId(version).operatorVersion("feedback@1")
+                        .runId(evalTask).build(), TaskRules.json(request.getPayload().get("feedbackTags")));
+            }
             datasets.touch(project, dataset);
             projects.audit(
                     project,

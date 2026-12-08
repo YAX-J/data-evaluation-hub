@@ -115,6 +115,22 @@ public class DatasetController {
     }
 
     /**
+     * 读取项目内的指定版本元数据。
+     *
+     * @param projectId 项目。
+     * @param datasetId 数据集。
+     * @param versionId 版本。
+     * @return 版本视图。
+     */
+    @GetMapping("/{datasetId}/versions/{versionId}")
+    public DatasetVersionVO version(
+            @PathVariable String projectId,
+            @PathVariable String datasetId,
+            @PathVariable String versionId) {
+        return datasets.version(projectId, datasetId, versionId);
+    }
+
+    /**
      * 上传有界文件并创建真实任务。
      *
      * @param projectId 项目。

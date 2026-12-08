@@ -9,6 +9,7 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Base64;
+import java.util.Map;
 import org.springframework.core.io.ClassPathResource;
 
 /** 当前服务内部使用的 ClickHouse HTTP 客户端，不对外暴露任意 SQL 执行接口。 */
@@ -63,8 +64,11 @@ public final class ClickHouseClient implements AutoCloseable {
                         .build();
     }
 
+    /** 是否已部署报告物化观测列。 */
+    private boolean reportObservationStored;
+
     /**
-     * 幂等创建初始明细表；已有表不会被覆盖，数据库须由管理员预先创建。
+     * 幂等创建初始明细表并识别管理员部署的报告列。
      *
      * @throws IOException 读取随应用发布的建表资源失败时抛出。
      */
@@ -74,6 +78,20 @@ public final class ClickHouseClient implements AutoCloseable {
         try (var input = resource.getInputStream()) {
             execute(new String(input.readAllBytes(), StandardCharsets.UTF_8));
         }
+        reportObservationStored = "1".equals(execute("""
+                SELECT count() FROM system.columns
+                WHERE database = currentDatabase() AND table = 'eval_sample_results'
+                  AND name = 'report_observation'
+                """).strip());
+    }
+
+    /**
+     * 判断启动时是否识别到报告物化列。
+     *
+     * @return 已部署 V2 时为真。
+     */
+    public boolean hasStoredReportObservation() {
+        return reportObservationStored;
     }
 
     /**
@@ -85,12 +103,31 @@ public final class ClickHouseClient implements AutoCloseable {
      * @throws IllegalStateException 网络失败、请求中断或远程返回非成功状态时抛出。
      */
     public String execute(String sql) {
+        return execute(sql, Map.of());
+    }
+
+    /**
+     * 通过 ClickHouse HTTP 协议绑定查询参数，参数不会拼入 SQL 正文。
+     *
+     * @param sql 内部固定 SQL。
+     * @param parameters ClickHouse 类型化占位符的值。
+     * @return 原始查询结果。
+     */
+    public String execute(String sql, Map<String, String> parameters) {
         if (sql == null || sql.isBlank()) {
             throw new IllegalArgumentException("ClickHouse SQL is required");
         }
 
+        var address = new StringBuilder(endpoint.toASCIIString());
+        parameters.forEach((key, value) -> {
+            if (!key.matches("[A-Za-z_][A-Za-z0-9_]*")) {
+                throw new IllegalArgumentException("ClickHouse 参数名称无效");
+            }
+            address.append("&param_").append(key).append('=')
+                    .append(URLEncoder.encode(value, StandardCharsets.UTF_8));
+        });
         var request =
-                HttpRequest.newBuilder(endpoint)
+                HttpRequest.newBuilder(URI.create(address.toString()))
                         .timeout(Duration.ofSeconds(10))
                         .header("Authorization", authorization)
                         .header("Content-Type", "text/plain; charset=utf-8")

@@ -3,6 +3,7 @@ package com.hub.controlplane.service.dataset;
 import com.hub.controlplane.converter.dataset.DatasetConverter;
 import com.hub.controlplane.infrastructure.DatasetObjectStore;
 import com.hub.controlplane.mapper.dataset.DatasetMapper;
+import com.hub.core.bo.dataset.DatasetSampleIndex;
 import com.hub.core.enums.ErrorCode;
 import com.hub.core.exception.HubException;
 import com.hub.core.vo.dataset.DatasetSampleVO;
@@ -46,12 +47,42 @@ public class DatasetSampleReader {
             String version,
             long offset,
             int size) {
-        var locations = DatasetConverter.samples(datasets.samples(project, version, size, offset));
+        return restore(project, version, DatasetConverter.samples(datasets.samples(project, version, size, offset)));
+    }
+
+    /**
+     * 读取固定版本中选择的样本。资源权限由调用入口校验。
+     *
+     * @param project 项目。
+     * @param version 版本。
+     * @param ids 选中的样本。
+     * @return 目录顺序的真实样本。
+     */
+    public List<DatasetSampleVO> readById(String project, String version, List<String> ids) {
+        if (ids.isEmpty()) {
+            return List.of();
+        }
+        return restore(project, version, DatasetConverter.samples(datasets.samplesById(project, version, ids)));
+    }
+
+    /**
+     * 逐分片恢复固定对象版本中的目录指定行。
+     *
+     * @param project 项目。
+     * @param version 版本。
+     * @param locations 指定目录位置。
+     * @return 已恢复的真实样本。
+     */
+    private List<DatasetSampleVO> restore(String project, String version, List<DatasetSampleIndex> locations) {
+        if (locations.isEmpty()) {
+            return List.of();
+        }
         var values = new ArrayList<DatasetSampleVO>();
+        var shards = DatasetConverter.shards(datasets.shards(project, version));
         for (var index :
                 locations.stream().map(sample -> sample.getShardIndex()).distinct().toList()) {
             var shard =
-                    DatasetConverter.shards(datasets.shards(project, version)).stream()
+                    shards.stream()
                             .filter(value -> value.getIndex() == index)
                             .findFirst()
                             .orElseThrow(

@@ -9,6 +9,9 @@ import com.hub.core.dto.pipeline.PipelineSubmitRequest;
 import com.hub.core.dto.project.QuotaReservationRequest;
 import com.hub.core.dto.project.QuotaSettlementRequest;
 import com.hub.core.dto.sut.InferenceSubmission;
+import com.hub.core.dto.report.EvalFeedbackTransfer;
+import com.hub.core.dto.report.EvalSourceSamplesRequest;
+import com.hub.core.dto.report.ReportTaskScopeRequest;
 import com.hub.core.dto.task.TaskClaimRequest;
 import com.hub.core.dto.task.TaskUpdateRequest;
 import com.hub.core.enums.Permission;
@@ -39,6 +42,51 @@ import org.springframework.web.bind.annotation.RequestParam;
 public interface ControlPlaneClient {
 
     /**
+     * 根据真实会话读取报告关联的固定输入。
+     *
+     * @param token 服务凭证。
+     * @param cookie 用户会话。
+     * @param projectId 项目。
+     * @param request 固定来源和样本。
+     * @return 实际样本。
+     */
+    @PostMapping("/internal/v1/projects/{projectId}/evaluation-reporting/samples")
+    List<DatasetSampleVO> reportSamples(@RequestHeader("X-Hub-Service-Token") String token,
+            @RequestHeader("Cookie") String cookie, @PathVariable String projectId,
+            @RequestBody EvalSourceSamplesRequest request);
+
+    /**
+     * 核实指定子任务的真实完成状态。
+     *
+     * @param token 服务凭证。
+     * @param cookie 用户会话。
+     * @param projectId 项目。
+     * @param request 子任务范围。
+     * @return 完成的子任务标识。
+     */
+    @PostMapping("/internal/v1/projects/{projectId}/evaluation-reporting/completed-tasks")
+    List<String> completedReportTasks(@RequestHeader("X-Hub-Service-Token") String token,
+            @RequestHeader("Cookie") String cookie, @PathVariable String projectId,
+            @RequestBody ReportTaskScopeRequest request);
+
+    /**
+     * 向控制面提交已授权的实际难例回流。
+     *
+     * @param token 服务凭证。
+     * @param cookie 真实会话。
+     * @param csrf 防跨站凭证。
+     * @param projectId 项目。
+     * @param key 幂等键。
+     * @param request 可信来源与目标。
+     * @return 已持久化版本。
+     */
+    @PostMapping("/internal/v1/projects/{projectId}/evaluation-reporting/feedback")
+    DatasetVersionVO feedbackEvaluation(@RequestHeader("X-Hub-Service-Token") String token,
+            @RequestHeader("Cookie") String cookie, @RequestHeader("X-XSRF-TOKEN") String csrf,
+            @PathVariable String projectId, @RequestHeader("Idempotency-Key") String key,
+            @RequestBody EvalFeedbackTransfer request);
+
+    /**
      * 领取本服务实际支持的异步任务，没有工作时返回 null。
      *
      * @param token 服务密钥。
@@ -49,6 +97,20 @@ public interface ControlPlaneClient {
     TaskLeaseVO claimTask(
             @RequestHeader("X-Hub-Service-Token") String token,
             @RequestBody TaskClaimRequest request);
+
+    /**
+     * 查询已授权门禁关联的实际评测子任务状态。
+     *
+     * @param token 受控内部凭证。
+     * @param projectId 项目。
+     * @param taskId 固定子任务。
+     * @return 真实状态及样本计数。
+     */
+    @GetMapping("/internal/v1/projects/{projectId}/evaluation-reporting/gate-evidence/{taskId}")
+    TaskRunVO gateEvidence(
+            @RequestHeader("X-Hub-Service-Token") String token,
+            @PathVariable String projectId,
+            @PathVariable String taskId);
 
     /**
      * 用当前租约上报心跳、断点和累计消耗，不转发过期浏览器身份。

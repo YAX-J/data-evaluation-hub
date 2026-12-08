@@ -12,6 +12,7 @@ type Option = { value: string; label: string; disabled?: boolean };
 export function ResourceSelect({
   kind,
   datasetId,
+  suiteId,
   pluginKind,
   evalOnly = false,
   completedOnly = false,
@@ -19,6 +20,7 @@ export function ResourceSelect({
 }: SelectProps & {
   kind: Kind;
   datasetId?: string;
+  suiteId?: string;
   pluginKind?: 'OPERATOR' | 'EVALUATOR' | 'ADAPTER';
   evalOnly?: boolean;
   completedOnly?: boolean;
@@ -32,6 +34,7 @@ export function ResourceSelect({
       'select',
       kind,
       datasetId,
+      suiteId,
       pluginKind,
       evalOnly,
       completedOnly,
@@ -77,7 +80,9 @@ export function ResourceSelect({
             items: result.items.map((item) => ({
               value: item.id,
               label: item.name,
-              disabled: completedOnly && item.status !== 'SUCCEEDED',
+              disabled:
+                (completedOnly && item.status !== 'SUCCEEDED') ||
+                (!!suiteId && item.suiteId !== suiteId),
             })),
           };
         }

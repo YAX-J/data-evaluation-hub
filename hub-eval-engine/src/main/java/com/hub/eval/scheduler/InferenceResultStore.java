@@ -2,11 +2,13 @@ package com.hub.eval.scheduler;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.hub.core.bo.eval.InferenceSampleOutcome;
 import com.hub.core.dto.sut.SutConfig;
 import com.hub.core.vo.task.TaskLeaseVO;
 import com.hub.eval.analytics.ClickHouseClient;
 import com.hub.eval.mapper.sut.InferenceCheckpointMapper;
+import com.hub.eval.report.ReportPricing;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
@@ -36,6 +38,9 @@ public class InferenceResultStore {
 
     /** JSONEachRow 编码器。 */
     private final ObjectMapper json;
+
+    /** 记录当前执行的可核算成本和缓存观测。 */
+    private final ReportPricing pricing;
 
     /**
      * 保存本次样本的稳定分析行，禁止无效代次写入。
@@ -86,7 +91,16 @@ public class InferenceResultStore {
         row.put("revision", lease.getAttempt());
 
         try {
-            row.put("prediction_json", prediction == null ? "" : json.writeValueAsString(prediction));
+            String predictionJson = "";
+            if (prediction != null) {
+                ObjectNode wire = json.valueToTree(prediction);
+                String prior = lease.getAttempt() > 1
+                        ? checkpoints.priorPrediction(lease.getProjectId(), view.getId(), sample.getSampleId()) : null;
+                pricing.write(wire, prior == null ? json.missingNode() : json.readTree(prior.isBlank() ? "null" : prior),
+                        (String) lease.getPayload().get("targetId"), outcome);
+                predictionJson = json.writeValueAsString(wire);
+            }
+            row.put("prediction_json", predictionJson);
             Object question = sample.getPayload().getOrDefault("prompt", sample.getPayload().get("question"));
             String prompt = prediction != null && question instanceof String text && text.length() <= 8192 ? text : null;
             boolean complete = prediction != null && outcome.getMetricFailures().isEmpty();

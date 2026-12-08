@@ -11,6 +11,15 @@ import org.apache.ibatis.annotations.Param;
 public interface TaskMapper extends BaseMapper<TaskEntity> {
 
     /**
+     * 从显式项目范围筛选已成功的推理子任务。
+     *
+     * @param projectId 项目。
+     * @param ids 候选子任务。
+     * @return 已完成任务标识。
+     */
+    List<String> completedInferenceIds(@Param("projectId") String projectId, @Param("ids") List<String> ids);
+
+    /**
      * 受控 Worker 查询至多十个尚未清理源对象的终态任务。
      *
      * @return 数据库查询结果，不执行业务转换或异常判断。

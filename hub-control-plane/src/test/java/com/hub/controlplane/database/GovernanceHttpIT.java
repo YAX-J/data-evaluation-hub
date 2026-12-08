@@ -13,10 +13,12 @@ import com.hub.clients.eval.EvaluationClient;
 import com.hub.clients.pipeline.PipelineClient;
 import com.hub.controlplane.config.GovernanceSecurityConfiguration;
 import com.hub.controlplane.config.MybatisPlusConfiguration;
+import com.hub.controlplane.config.SdkTokenProperties;
 import com.hub.controlplane.config.TaskExecutionConfiguration;
 import com.hub.controlplane.config.VaultProperties;
 import com.hub.controlplane.controller.auth.AuthController;
 import com.hub.controlplane.controller.auth.InternalAuthorizationController;
+import com.hub.controlplane.controller.auth.SdkSessionController;
 import com.hub.controlplane.controller.common.ApiExceptionHandler;
 import com.hub.controlplane.controller.credential.CredentialController;
 import com.hub.controlplane.controller.project.ProjectController;
@@ -27,6 +29,7 @@ import com.hub.controlplane.controller.task.TaskController;
 import com.hub.controlplane.mapper.task.TaskMapper;
 import com.hub.controlplane.service.auth.InternalServiceGuard;
 import com.hub.controlplane.service.auth.LoginThrottleService;
+import com.hub.controlplane.service.auth.SdkTokenService;
 import com.hub.controlplane.service.auth.SessionCsrfService;
 import com.hub.controlplane.service.credential.CredentialCipher;
 import com.hub.controlplane.service.impl.auth.AccountServiceImpl;
@@ -49,14 +52,17 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -137,6 +143,10 @@ class GovernanceHttpIT {
     /** 仅本测试上下文的可轮换密钥环。 */
     @Autowired
     private VaultProperties vault;
+
+    /** 本地测试上下文的 SDK 令牌授权。 */
+    @Autowired
+    private SdkTokenProperties sdkTokens;
 
     /** 真实队列映射代理，用于验证数据库竞争者锁行为。 */
     @Autowired
@@ -258,6 +268,52 @@ class GovernanceHttpIT {
         expect(401, forged);
         expect(204, send(anonymous, "POST", "/api/v1/auth/logout", null, true, false));
         expect(401, send(anonymous, "GET", "/api/v1/auth/me", null, false, false));
+    }
+
+    /**
+     * 校验部署令牌沿用真实会话与 CSRF，失效授权不能换取新会话。
+     *
+     * @throws Exception HTTP 请求或令牌摘要计算失败。
+     */
+    @Test
+    void exchangesSdkTokenForRealBoundAccount() throws Exception {
+        String value = "fixture." + "a".repeat(40);
+        String subject = expect(200, send(admin, "GET", "/api/v1/auth/me", null, false, false)).path("id").asText();
+        var grant = new SdkTokenProperties.Grant();
+        grant.setSubjectId(subject);
+        grant.setSha256(HexFormat.of().formatHex(
+                MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8))));
+        grant.setExpiresAt(Instant.now().plusSeconds(600));
+        var previous = sdkTokens.getTokens();
+        sdkTokens.setTokens(Map.of("fixture", grant));
+        try {
+            var client = browser();
+            expect(401, send(client, "GET", "/api/v1/auth/me", null, false, false));
+            String priorCsrf = csrf(client);
+            URI exchange = uri("/api/v1/auth/token/session");
+            expect(403, client.send(HttpRequest.newBuilder(exchange).header("Authorization", "Bearer " + value)
+                    .POST(HttpRequest.BodyPublishers.noBody()).build(), HttpResponse.BodyHandlers.ofString()));
+            var invalid = client.send(HttpRequest.newBuilder(exchange).header("Authorization", "Bearer fixture." + "b".repeat(40))
+                    .header("X-XSRF-TOKEN", priorCsrf).POST(HttpRequest.BodyPublishers.noBody()).build(),
+                    HttpResponse.BodyHandlers.ofString());
+            expect(401, invalid);
+            assertFalse(invalid.body().contains(value));
+            var accepted = client.send(HttpRequest.newBuilder(exchange).header("Authorization", "Bearer " + value)
+                    .header("X-XSRF-TOKEN", priorCsrf).POST(HttpRequest.BodyPublishers.noBody()).build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertEquals(subject, expect(200, accepted).path("id").asText());
+            assertNotEquals(priorCsrf, csrf(client));
+            assertEquals(subject, expect(200, send(client, "GET", "/api/v1/auth/me", null, false, false)).path("id").asText());
+
+            grant.setExpiresAt(Instant.now().minusSeconds(1));
+            var expired = browser();
+            expect(401, send(expired, "GET", "/api/v1/auth/me", null, false, false));
+            expect(401, expired.send(HttpRequest.newBuilder(exchange).header("Authorization", "Bearer " + value)
+                    .header("X-XSRF-TOKEN", csrf(expired)).POST(HttpRequest.BodyPublishers.noBody()).build(),
+                    HttpResponse.BodyHandlers.ofString()));
+        } finally {
+            sdkTokens.setTokens(previous);
+        }
     }
 
     /**
@@ -1798,6 +1854,8 @@ class GovernanceHttpIT {
         MybatisPlusConfiguration.class,
         GovernanceSecurityConfiguration.class,
         AuthController.class,
+        SdkSessionController.class,
+        SdkTokenService.class,
         ProjectController.class,
         InternalAuthorizationController.class,
         ApiExceptionHandler.class,

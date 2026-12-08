@@ -26,4 +26,7 @@ public class LineageEdgeProjection {
 
     /** 产生当前血缘边的真实任务标识。 */
     private String runId;
+
+    /** 错误归因标签的 JSON 数组。 */
+    private String errorTags;
 }

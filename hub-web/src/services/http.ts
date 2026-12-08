@@ -35,10 +35,11 @@ export async function request<T>(
   path: string,
   schema: z.ZodType<T>,
   init: RequestInit = {},
+  format: 'json' | 'blob' = 'json',
 ): Promise<T> {
   const headers = new Headers(init.headers);
   const explicitIdempotencyKey = headers.has('Idempotency-Key');
-  headers.set('Accept', 'application/json');
+  headers.set('Accept', format === 'blob' ? '*/*' : 'application/json');
   if (init.body && !(init.body instanceof FormData)) {
     headers.set('Content-Type', 'application/json');
   }
@@ -116,7 +117,7 @@ export async function request<T>(
   }
   let payload: unknown;
   try {
-    payload = await response.json();
+    payload = format === 'blob' && response.ok ? await response.blob() : await response.json();
   } catch {
     throw new ApiError(
       response.ok

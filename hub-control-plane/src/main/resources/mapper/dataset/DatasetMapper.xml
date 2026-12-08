@@ -195,6 +195,40 @@
         OFFSET #{offset}
     </select>
 
+    <!-- 按当前项目和固定版本定位回流所选样本。 -->
+    <select id="samplesById" resultMap="DatasetSampleIndexEntityMap">
+        SELECT * FROM dataset_sample_index WHERE project_id=#{projectId} AND version_id=#{versionId}
+        AND sample_id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+        ORDER BY ordinal
+    </select>
+
+    <insert id="insertFeedbackVersion">
+        INSERT INTO dataset_feedback_versions(project_id,dataset_id,version_id,eval_task_id)
+        VALUES (#{projectId},#{datasetId},#{versionId},#{runId})
+    </insert>
+
+    <insert id="insertFeedbackLineage">
+        INSERT INTO lineage_edges(edge_id,project_id,parent_version_id,child_version_id,operator_version,run_id,error_tags)
+        VALUES (#{entity.id},#{projectId},#{entity.parentVersionId},#{entity.childVersionId},
+            #{entity.operatorVersion},#{entity.runId},CAST(#{tags} AS jsonb))
+    </insert>
+
+    <insert id="advanceFeedbackBranch">
+        INSERT INTO dataset_refs(project_id,dataset_id,kind,name,version_id)
+        SELECT project_id,dataset_id,'BRANCH','hardcases',version_id FROM dataset_feedback_versions
+        WHERE project_id=#{projectId} AND dataset_id=#{datasetId} AND version_id=#{versionId}
+        ON CONFLICT (project_id,dataset_id,kind,name) DO UPDATE SET version_id=excluded.version_id
+        WHERE NOT EXISTS (
+            SELECT 1 FROM dataset_feedback_versions current
+            JOIN dataset_feedback_versions incoming ON incoming.project_id=current.project_id
+                AND incoming.dataset_id=current.dataset_id AND incoming.version_id=excluded.version_id
+            WHERE current.project_id=dataset_refs.project_id AND current.dataset_id=dataset_refs.dataset_id
+                AND current.version_id=dataset_refs.version_id
+                AND (current.created_at,current.version_id) &gt; (incoming.created_at,incoming.version_id)
+        )
+    </insert>
+
     <!-- 在外层事务中逐行回调完整目录；禁止转换为集合加载。 -->
     <select id="fingerprintRows" resultMap="DatasetSampleIndexEntityMap" fetchSize="500" resultSetType="FORWARD_ONLY">
         SELECT sample_id,split,content_hash FROM dataset_sample_index

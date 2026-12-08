@@ -16,6 +16,46 @@ import { ResourceSelect } from '../components/ResourceSelect';
 import { formatDate } from '../lib/pipeline';
 import type { Gate } from '../services/contracts';
 
+function GateTaskFields({ suiteId, baseline = false }: { suiteId?: string; baseline?: boolean }) {
+  const form = Form.useFormInstance();
+  const taskField = baseline ? 'baselineTaskId' : 'taskId';
+  const sutField = baseline ? 'baselineSutId' : 'sutId';
+  const taskId = Form.useWatch<string>(taskField, form);
+  const task = useProjectQuery(
+    ['evaluation', taskId],
+    (project, signal) => api.task(project, taskId, signal),
+    { enabled: !!taskId },
+  );
+  const choices = task.data?.sutIds || [];
+  return (
+    <>
+      <Form.Item
+        name={taskField}
+        label={baseline ? '基线任务' : '待判定的评测任务'}
+        rules={baseline ? [] : [{ required: true }]}
+      >
+        <ResourceSelect
+          kind="tasks"
+          completedOnly
+          suiteId={suiteId}
+          disabled={!suiteId}
+          allowClear={baseline}
+          onChange={() => form.setFieldValue(sutField, undefined)}
+        />
+      </Form.Item>
+      {choices.length > 1 && (
+        <Form.Item
+          name={sutField}
+          label={baseline ? '基线被测版本' : '候选被测版本'}
+          rules={[{ required: true }]}
+        >
+          <Select options={choices.map((id) => ({ label: id, value: id }))} />
+        </Form.Item>
+      )}
+    </>
+  );
+}
+
 export default function Gates() {
   const { projectId } = useWorkspace();
   const list = useListState();
@@ -27,6 +67,7 @@ export default function Gates() {
     api.gateResults(p, resultPage, signal),
   );
   const [open, setOpen] = useState(false);
+  const [editing, setEditing] = useState<Gate>();
   const [evaluate, setEvaluate] = useState<Gate>();
   const operators = { GTE: '≥', LTE: '≤', EQ: '=' };
   return (
@@ -39,7 +80,10 @@ export default function Gates() {
             permission="GATE_WRITE"
             type="primary"
             icon={plusIcon}
-            onClick={() => setOpen(true)}
+            onClick={() => {
+              setEditing(undefined);
+              setOpen(true);
+            }}
           >
             新建门禁策略
           </PermissionButton>
@@ -100,14 +144,26 @@ export default function Gates() {
                       {
                         title: '操作',
                         render: (_, row) => (
-                          <PermissionButton
-                            permission="GATE_WRITE"
-                            type="link"
-                            disabled={!row.enabled}
-                            onClick={() => setEvaluate(row)}
-                          >
-                            执行判定
-                          </PermissionButton>
+                          <>
+                            <PermissionButton
+                              permission="GATE_WRITE"
+                              type="link"
+                              onClick={() => {
+                                setEditing(row);
+                                setOpen(true);
+                              }}
+                            >
+                              编辑
+                            </PermissionButton>
+                            <PermissionButton
+                              permission="GATE_WRITE"
+                              type="link"
+                              disabled={!row.enabled}
+                              onClick={() => setEvaluate(row)}
+                            >
+                              执行判定
+                            </PermissionButton>
+                          </>
                         ),
                       },
                     ]}
@@ -125,6 +181,33 @@ export default function Gates() {
                     query={results}
                     page={resultPage}
                     setPage={setResultPage}
+                    expandable={{
+                      expandedRowRender: (row) => (
+                        <div>
+                          <p>
+                            候选版本 {row.sutId || '—'} · 基线 {row.baselineTaskId || '—'}
+                            {' · '}提交 {row.commitSha || '—'} · MR {row.mrId || '—'}
+                          </p>
+                          {row.pipelineUrl && (
+                            <p>
+                              <a href={row.pipelineUrl} target="_blank" rel="noreferrer">
+                                查看流水线
+                              </a>
+                            </p>
+                          )}
+                          {row.ruleResults.map((rule) => (
+                            <div key={rule.ruleId}>
+                              <Tag>{rule.status}</Tag> {rule.metric} · {rule.ruleId} · 当前{' '}
+                              {rule.currentValue ?? '—'} / 基线 {rule.baselineValue ?? '—'} ·{' '}
+                              {rule.reason}
+                            </div>
+                          ))}
+                          {!!row.badcaseSampleIds.length && (
+                            <p>红线样本 {row.badcaseSampleIds.join('、')}</p>
+                          )}
+                        </div>
+                      ),
+                    }}
                     columns={[
                       { title: '策略 ID', dataIndex: 'policyId' },
                       { title: '评测任务', dataIndex: 'taskId' },
@@ -173,7 +256,8 @@ export default function Gates() {
         {
           name: string;
           suiteId: string;
-          baselineTaskId?: string;
+          baselineTaskId?: string | null;
+          baselineSutId?: string | null;
           baselineMissingBehavior: Gate['baselineMissingBehavior'];
           enabled: boolean;
           rules: Gate['rules'];
@@ -182,48 +266,61 @@ export default function Gates() {
       >
         open={open}
         onClose={() => setOpen(false)}
-        title="新建质量门禁策略"
+        title={editing ? '编辑质量门禁策略' : '新建质量门禁策略'}
+        submitText={editing ? '保存策略' : '创建'}
         width={760}
-        initialValues={{
-          enabled: true,
-          baselineMissingBehavior: 'ABSOLUTE_ONLY_WITH_WARNING',
-          rules: [
-            { operator: 'GTE', maxRegression: null, maxRegressionRatio: null, hardBlocker: false },
-          ] as Gate['rules'],
-        }}
-        mutation={(values) => {
-          if (
-            values.rules.some(
-              (rule) => rule.maxRegression != null || rule.maxRegressionRatio != null,
-            ) &&
-            !values.baselineTaskId
-          ) {
-            throw new Error('配置回归容忍度时必须选择基线任务。');
+        initialValues={
+          editing || {
+            enabled: true,
+            baselineMissingBehavior: 'ABSOLUTE_ONLY_WITH_WARNING',
+            rules: [
+              {
+                operator: 'GTE',
+                maxRegression: null,
+                maxRegressionRatio: null,
+                hardBlocker: false,
+              },
+            ] as Gate['rules'],
           }
-          return api.createGate(projectId, {
+        }
+        mutation={(values) => {
+          const body = {
             ...values,
             baselineTaskId: values.baselineTaskId || null,
+            baselineSutId: values.baselineTaskId ? values.baselineSutId || null : null,
             rules: values.rules.map((rule) => ({
               ...rule,
               maxRegression: rule.maxRegression ?? null,
               maxRegressionRatio: rule.maxRegressionRatio ?? null,
               hardBlocker: rule.hardBlocker ?? false,
             })),
-          });
+          };
+          return editing
+            ? api.updateGate(projectId, editing.id, body)
+            : api.createGate(projectId, body);
         }}
       >
         <Form.Item name="name" label="策略名称" rules={[{ required: true, whitespace: true }]}>
           <Input />
         </Form.Item>
-        <Form.Item name="suiteId" label="绑定评测套件" rules={[{ required: true }]}>
-          <ResourceSelect kind="suites" />
-        </Form.Item>
         <Form.Item
-          name="baselineTaskId"
-          label="基线任务"
-          extra="按同套件、同指标口径比较；绝对回归量与阈值采用指标原始单位。"
+          noStyle
+          shouldUpdate={(previous, current) => previous.suiteId !== current.suiteId}
         >
-          <ResourceSelect kind="tasks" completedOnly allowClear />
+          {(form) => (
+            <>
+              <Form.Item name="suiteId" label="绑定评测套件" rules={[{ required: true }]}>
+                <ResourceSelect
+                  kind="suites"
+                  disabled={!!editing}
+                  onChange={() =>
+                    form.setFieldsValue({ baselineTaskId: undefined, baselineSutId: undefined })
+                  }
+                />
+              </Form.Item>
+              <GateTaskFields suiteId={form.getFieldValue('suiteId')} baseline />
+            </>
+          )}
         </Form.Item>
         <Form.Item name="baselineMissingBehavior" label="基线缺失时">
           <Select
@@ -294,6 +391,23 @@ export default function Gates() {
                       />
                     </Form.Item>
                     <Form.Item
+                      name={[field.name, 'higherIsBetter']}
+                      getValueProps={(value) => ({
+                        value: value == null ? undefined : value ? 'higher' : 'lower',
+                      })}
+                      normalize={(value) => (value == null ? undefined : value === 'higher')}
+                    >
+                      <Select
+                        aria-label="指标方向"
+                        placeholder="默认方向"
+                        allowClear
+                        options={[
+                          { value: 'higher', label: '越高越好' },
+                          { value: 'lower', label: '越低越好' },
+                        ]}
+                      />
+                    </Form.Item>
+                    <Form.Item
                       name={[field.name, 'hardBlocker']}
                       valuePropName="checked"
                       label="安全红线"
@@ -332,19 +446,17 @@ export default function Gates() {
         <Alert
           type="info"
           showIcon
-          message="判定由后端执行并记录审计。CI/CD 接入需后端提供鉴权、超时与失败阻断机制。"
+          message="阈值与绝对回归使用指标原始单位。安全红线要求全量评测。"
         />
       </CreateModal>
-      <CreateModal<{ taskId: string }, Awaited<ReturnType<typeof api.runGate>>>
+      <CreateModal<{ taskId: string; sutId?: string }, Awaited<ReturnType<typeof api.runGate>>>
         open={!!evaluate}
         onClose={() => setEvaluate(undefined)}
         title={`执行门禁：${evaluate?.name || ''}`}
         submitText="执行判定"
-        mutation={(values) => api.runGate(projectId, evaluate!.id, values.taskId)}
+        mutation={(values) => api.runGate(projectId, evaluate!.id, values.taskId, values.sutId)}
       >
-        <Form.Item name="taskId" label="待判定的评测任务" rules={[{ required: true }]}>
-          <ResourceSelect kind="tasks" completedOnly />
-        </Form.Item>
+        <GateTaskFields suiteId={evaluate?.suiteId} />
         <Alert
           type="info"
           message="后端校验套件与策略是否匹配；任一安全红线样本失败即阻断，基线缺失按策略处理。"

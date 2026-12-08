@@ -4,6 +4,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.hub.controlplane.entity.dataset.LineageEntity;
+import com.hub.controlplane.mapper.dataset.DatasetMapper;
 import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.DriverManager;
@@ -11,6 +14,8 @@ import java.sql.SQLException;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
+import org.apache.ibatis.builder.xml.XMLMapperBuilder;
+import org.apache.ibatis.session.SqlSessionFactoryBuilder;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -83,9 +88,9 @@ class PostgresSchemaIT {
                             .validateMigrationNaming(true)
                             .load();
             int expectedMigrations = switch (entry.getKey()) {
-                case "control" -> 6;
+                case "control" -> 7;
                 case "pipeline" -> 3;
-                case "eval" -> 3;
+                case "eval" -> 5;
                 default -> throw new IllegalArgumentException("未知服务迁移目录");
             };
             assertEquals(expectedMigrations, flyway.migrate().migrationsExecuted);
@@ -170,7 +175,7 @@ class PostgresSchemaIT {
                                 .createSchemas(false)
                                 .locations(location)
                                 .load();
-                assertEquals(5, upgraded.migrate().migrationsExecuted);
+                assertEquals(6, upgraded.migrate().migrationsExecuted);
                 assertEquals(0, upgraded.migrate().migrationsExecuted);
 
                 try (var published =
@@ -283,6 +288,57 @@ class PostgresSchemaIT {
                         VALUES ('later','p1','parent','child','op@2','run2')\
                         """,
                     "23514");
+        }
+    }
+
+    /**
+     * 验证实际 Mapper 保留回流血缘，且早创建的版本不能将难例池分支回退。
+     *
+     * @throws Exception 测试数据或 Mapper 执行失败。
+     */
+    @Test
+    void tracksFeedbackLineageAndAdvancesPublishedBranch() throws Exception {
+        String resource = "mapper/dataset/DatasetMapper.xml";
+        var configuration = new MybatisConfiguration();
+        try (var xml = PostgresSchemaIT.class.getClassLoader().getResourceAsStream(resource)) {
+            assertNotNull(xml);
+            new XMLMapperBuilder(xml, configuration, resource, configuration.getSqlFragments()).parse();
+        }
+        try (var connection = connection("control");
+                var session = new SqlSessionFactoryBuilder().build(configuration).openSession(connection)) {
+            controlFixtures(connection);
+            execute(connection, """
+                    INSERT INTO dataset_versions(version_id,project_id,dataset_id,version)
+                    VALUES ('later','p1','d','3')
+                    """);
+            publish(connection, "parent");
+            DatasetMapper mapper = session.getMapper(DatasetMapper.class);
+            mapper.insertFeedbackLineage("p1", new LineageEntity("edge", "p1", "parent", "child", "feedback@1", "eval-a"),
+                    "[\"REFUSAL\"]");
+            mapper.insertFeedbackVersion("p1", "d", "child", "eval-a");
+            mapper.insertFeedbackLineage("p1",
+                    new LineageEntity("next-edge", "p1", "parent", "later", "feedback@1", "eval-b"),
+                    "[\"FORMAT_ERROR\"]");
+            mapper.insertFeedbackVersion("p1", "d", "later", "eval-b");
+            assertEquals(0, mapper.advanceFeedbackBranch("p1", "d", "parent"));
+            publish(connection, "later");
+            assertEquals(1, mapper.advanceFeedbackBranch("p1", "d", "later"));
+            publish(connection, "child");
+            assertEquals(0, mapper.advanceFeedbackBranch("p1", "d", "child"));
+            try (var statement = connection.createStatement();
+                    var row = statement.executeQuery("""
+                            SELECT r.version_id,e.parent_version_id,e.operator_version,e.run_id,e.error_tags->>0
+                            FROM dataset_refs r JOIN lineage_edges e ON e.child_version_id=r.version_id
+                            WHERE r.project_id='p1' AND r.dataset_id='d' AND r.name='hardcases'
+                            """)) {
+                assertTrue(row.next());
+                assertEquals("later", row.getString(1));
+                assertEquals("parent", row.getString(2));
+                assertEquals("feedback@1", row.getString(3));
+                assertEquals("eval-b", row.getString(4));
+                assertEquals("FORMAT_ERROR", row.getString(5));
+            }
+            rejected(connection, "UPDATE lineage_edges SET error_tags='[]' WHERE edge_id='edge'", "23514");
         }
     }
 

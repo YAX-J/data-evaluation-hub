@@ -68,6 +68,16 @@ public interface DatasetService {
             @Min(1) @Max(100) int size);
 
     /**
+     * 读取指定数据集版本元数据。
+     *
+     * @param project 项目。
+     * @param dataset 数据集。
+     * @param version 数据版本。
+     * @return 版本视图。
+     */
+    DatasetVersionVO version(@NotBlank String project, @NotBlank String dataset, @NotBlank String version);
+
+    /**
      * 读取实际私有分片中的样本页。
      *
      * @param project 项目。

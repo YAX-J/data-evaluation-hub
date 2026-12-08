@@ -10,6 +10,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.time.Clock;
+import java.time.Instant;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.springframework.boot.ApplicationRunner;
@@ -41,6 +42,9 @@ public class GovernanceSecurityConfiguration {
 
     /** 会话中仅保存稳定主体标识，不缓存角色和项目权限。 */
     public static final String SUBJECT = "hub.subject";
+
+    /** SDK 令牌换取的会话绝对到期时间，使用 Unix 秒。 */
+    public static final String SDK_SESSION_EXPIRY = "hub.sdkSessionExpiry";
 
     /**
      * 标准密码哈希器，密码不会以明文存储。
@@ -162,9 +166,10 @@ public class GovernanceSecurityConfiguration {
                                                 "/internal/v1/projects/*/tasks/*/observations",
                                                 "/internal/v1/projects/*/pipeline-tasks/**",
                                                 "/internal/v1/projects/*/inference-tasks/*/samples",
+                                                "/internal/v1/projects/*/evaluation-reporting/gate-evidence/*",
                                                 "/internal/v1/projects/*/inference-tasks/*/credential")
                                         .permitAll()
-                                        .requestMatchers("/api/v1/auth/me", "/api/v1/auth/login")
+                                        .requestMatchers("/api/v1/auth/me", "/api/v1/auth/login", "/api/v1/auth/token/session")
                                         .permitAll()
                                         .anyRequest()
                                         .authenticated())
@@ -202,6 +207,12 @@ public class GovernanceSecurityConfiguration {
             var session = request.getSession(false);
 
             if (session != null && session.getAttribute(SUBJECT) instanceof String id) {
+                if (session.getAttribute(SDK_SESSION_EXPIRY) instanceof Long expiry
+                        && Instant.now().getEpochSecond() >= expiry) {
+                    session.invalidate();
+                    chain.doFilter(request, response);
+                    return;
+                }
                 try {
                     var account =
                             UserAccountConverter.account(accounts.findById(id))

@@ -205,6 +205,49 @@ public interface DatasetMapper extends BaseMapper<DatasetEntity> {
             @Param("offset") long offset);
 
     /**
+     * 在固定版本中按有界样本标识读取真实目录。
+     *
+     * @param projectId 项目。
+     * @param versionId 版本。
+     * @param ids 明确选择的样本标识。
+     * @return 真实样本位置。
+     */
+    List<DatasetSampleIndexEntity> samplesById(
+            @Param("projectId") String projectId, @Param("versionId") String versionId, @Param("ids") List<String> ids);
+
+    /**
+     * 保存难例回流版本及其来源评测。
+     *
+     * @param projectId 项目。
+     * @param datasetId 目标数据集。
+     * @param versionId 已创建草稿。
+     * @param runId 来源评测。
+     */
+    void insertFeedbackVersion(@Param("projectId") String projectId, @Param("datasetId") String datasetId,
+            @Param("versionId") String versionId, @Param("runId") String runId);
+
+    /**
+     * 保存源版本、聚合评测及错误标签血缘。
+     *
+     * @param projectId 项目。
+     * @param entity 源版本和目标版本。
+     * @param tags 标签的受控 JSON 数组。
+     */
+    void insertFeedbackLineage(@Param("projectId") String projectId, @Param("entity") LineageEntity entity,
+            @Param("tags") String tags);
+
+    /**
+     * 已通过正常发布校验后推进项目难例分支。
+     *
+     * @param projectId 项目。
+     * @param datasetId 目标数据集。
+     * @param versionId 已发布的版本。
+     * @return 引用影响行数。
+     */
+    int advanceFeedbackBranch(@Param("projectId") String projectId, @Param("datasetId") String datasetId,
+            @Param("versionId") String versionId);
+
+    /**
      * 在外层事务中逐行回调完整目录；禁止转换为集合加载。
      *
      * @param projectId 项目隔离标识。

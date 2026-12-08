@@ -3,12 +3,16 @@ package com.hub.core.vo.eval;
 import com.hub.core.enums.TaskStatus;
 import java.time.OffsetDateTime;
 import java.util.List;
+import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
+import lombok.NoArgsConstructor;
 
 /** 聚合多个真实推理子任务的公开评测进度。 */
 @Data
 @Builder
+@NoArgsConstructor
+@AllArgsConstructor
 public class EvalRunVO {
 
     /** 评测任务标识。 */

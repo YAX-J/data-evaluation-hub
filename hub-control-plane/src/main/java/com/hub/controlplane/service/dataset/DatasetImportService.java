@@ -6,6 +6,7 @@ import com.hub.controlplane.mapper.task.TaskMapper;
 import com.hub.controlplane.service.project.ProjectAccessService;
 import com.hub.controlplane.service.task.TaskService;
 import com.hub.core.dto.dataset.DatasetImportRequest;
+import com.hub.core.dto.report.EvalFeedbackTransfer;
 import com.hub.core.dto.task.TaskSubmitRequest;
 import com.hub.core.enums.ErrorCode;
 import com.hub.core.enums.Permission;
@@ -16,6 +17,7 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import java.io.IOException;
+import java.io.ByteArrayInputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
@@ -24,6 +26,7 @@ import java.util.LinkedHashMap;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.annotation.Profile;
+import org.springframework.core.io.InputStreamSource;
 import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Service;
 import org.springframework.validation.annotation.Validated;
@@ -92,11 +95,46 @@ public class DatasetImportService {
             @NotBlank String key,
             @NotNull @Valid DatasetImportRequest options,
             @NotNull MultipartFile file) {
+        return stage(project, dataset, key, options, file.getOriginalFilename(), file.getSize(), file, null);
+    }
+
+    /**
+     * 使用普通导入流水线执行控制面已读取、校验的难例快照。
+     *
+     * @param project 项目。
+     * @param key 幂等键。
+     * @param options 不可变版本名和分区。
+     * @param content 从真实源数据生成的有界 JSONL。
+     * @param feedback 评测来源和可信错误标签。
+     * @return 持久化导入任务。
+     */
+    public TaskRunVO uploadFeedback(
+            String project, String key, DatasetImportRequest options, byte[] content, EvalFeedbackTransfer feedback) {
+        return stage(project, feedback.getTargetDatasetId(), key, options, "feedback.jsonl", content.length,
+                () -> new ByteArrayInputStream(content), feedback);
+    }
+
+    /**
+     * 写入唯一 S3 暂存位置并复用短事务入队。
+     *
+     * @param project 项目。
+     * @param dataset 目标数据集。
+     * @param key 幂等键。
+     * @param options 导入选项。
+     * @param filename 导入格式来源。
+     * @param declaredSize 声明的上载长度。
+     * @param stream 输入来源。
+     * @param feedback 可选的真实回流来源。
+     * @return 被控导入任务。
+     */
+    private TaskRunVO stage(
+            String project, String dataset, String key, DatasetImportRequest options, String filename,
+            long declaredSize, InputStreamSource stream, EvalFeedbackTransfer feedback) {
         access.require(project, Permission.DATASET_WRITE);
         datasets.get(project, dataset);
-        var format = files.format(file.getOriginalFilename());
+        var format = files.format(filename);
 
-        if (file.isEmpty() || file.getSize() > MAX_UPLOAD) {
+        if (declaredSize <= 0 || declaredSize > MAX_UPLOAD) {
             throw new HubException(ErrorCode.INVALID_ARGUMENT, "上传文件不能为空且不能超过一百 MiB");
         }
         store.requirePrivateVersionedBucket();
@@ -110,7 +148,7 @@ public class DatasetImportService {
             var digest = MessageDigest.getInstance("SHA-256");
             long size = 0;
 
-            try (var input = file.getInputStream();
+            try (var input = stream.getInputStream();
                     var output = Files.newOutputStream(path)) {
                 var buffer = new byte[65536];
                 int length;
@@ -146,6 +184,13 @@ public class DatasetImportService {
             payload.put("inputHash", HexFormat.of().formatHex(digest.digest()));
             payload.put("format", format);
             payload.put("options", options);
+            if (feedback != null) {
+                payload.put("feedbackRunId", feedback.getEvalTaskId());
+                payload.put("feedbackSourceDataset", feedback.getSourceDatasetId());
+                payload.put("feedbackSourceVersion", feedback.getSourceVersionId());
+                payload.put("feedbackTags", feedback.getTagsBySample().values().stream().flatMap(java.util.Collection::stream)
+                        .distinct().sorted().toList());
+            }
             long budget = size + expansionBudget;
             var result =
                     transactions.enqueue(

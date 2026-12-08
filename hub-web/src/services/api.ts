@@ -362,26 +362,62 @@ export const api = {
     }),
   report: (p: string, id: string, signal?: AbortSignal) =>
     request(projectPath(p, `/evaluations/${segment(id)}/report`), c.reportSchema, { signal }),
-  badcases: (p: string, id: string, page: number, signal?: AbortSignal) =>
+  reportExport: (p: string, id: string, format: 'md' | 'xlsx' | 'pdf') =>
     request(
-      projectPath(p, `/evaluations/${segment(id)}/badcases${search({ page, pageSize: 10 })}`),
+      projectPath(p, `/evaluations/${segment(id)}/report/export${search({ format })}`),
+      z.instanceof(Blob),
+      {},
+      'blob',
+    ),
+  badcaseClusters: (p: string, id: string, signal?: AbortSignal) =>
+    request(
+      projectPath(p, `/evaluations/${segment(id)}/badcases/clusters`),
+      z.array(c.badcaseClusterSchema),
+      { signal },
+    ),
+  badcases: (p: string, id: string, page: number, category?: string, signal?: AbortSignal) =>
+    request(
+      projectPath(
+        p,
+        `/evaluations/${segment(id)}/badcases${search({ page, pageSize: 10, category })}`,
+      ),
       c.page(c.badcaseSchema),
       { signal },
     ),
   feedback: (p: string, id: string, sampleIds: string[], datasetId: string) =>
-    request(projectPath(p, `/evaluations/${segment(id)}/feedback`), c.versionSchema, {
-      ...json({ sampleIds, datasetId }),
-      headers: { 'Idempotency-Key': crypto.randomUUID() },
-    }),
-  compare: (p: string, id: string, baselineTaskId: string, signal?: AbortSignal) =>
     request(
-      projectPath(p, `/evaluations/${segment(id)}/comparison${search({ baselineTaskId })}`),
+      projectPath(p, `/evaluations/${segment(id)}/feedback`),
+      c.versionSchema,
+      json({ sampleIds: [...new Set(sampleIds)].sort(), datasetId }),
+    ),
+  compare: (
+    p: string,
+    id: string,
+    baselineTaskId: string,
+    page: number,
+    baselineSutId?: string,
+    candidateSutId?: string,
+    metric?: string,
+    signal?: AbortSignal,
+  ) =>
+    request(
+      projectPath(
+        p,
+        `/evaluations/${segment(id)}/comparison${search({ baselineTaskId, page, pageSize: 10, baselineSutId, candidateSutId, metric })}`,
+      ),
       c.comparisonSchema,
       { signal },
     ),
-  leaderboard: (p: string, page: number, query: string, signal?: AbortSignal) =>
+  leaderboard: (
+    p: string,
+    page: number,
+    query: string,
+    suiteId?: string,
+    order?: string,
+    signal?: AbortSignal,
+  ) =>
     request(
-      projectPath(p, `/leaderboard${search({ page, pageSize: 20, query })}`),
+      projectPath(p, `/leaderboard${search({ page, pageSize: 20, query, suiteId, order })}`),
       c.page(c.leaderboardSchema),
       { signal },
     ),
@@ -393,17 +429,24 @@ export const api = {
     ),
   createGate: (p: string, values: z.infer<typeof c.createGateSchema>) =>
     request(projectPath(p, '/gates'), c.gateSchema, json(c.createGateSchema.parse(values))),
+  updateGate: (p: string, id: string, values: z.infer<typeof c.createGateSchema>) =>
+    request(
+      projectPath(p, `/gates/${segment(id)}`),
+      c.gateSchema,
+      json(c.createGateSchema.parse(values), 'PUT'),
+    ),
   gateResults: (p: string, page: number, signal?: AbortSignal) =>
     request(
       projectPath(p, `/gate-results${search({ page, pageSize: 20 })}`),
       c.page(c.gateResultSchema),
       { signal },
     ),
-  runGate: (p: string, policyId: string, taskId: string) =>
-    request(projectPath(p, `/gates/${segment(policyId)}/evaluate`), c.gateResultSchema, {
-      ...json({ taskId }),
-      headers: { 'Idempotency-Key': crypto.randomUUID() },
-    }),
+  runGate: (p: string, policyId: string, taskId: string, sutId?: string) =>
+    request(
+      projectPath(p, `/gates/${segment(policyId)}/evaluate`),
+      c.gateResultSchema,
+      json({ taskId, sutId }),
+    ),
   arena: (p: string, signal?: AbortSignal) =>
     request(projectPath(p, '/arena/next'), c.arenaSchema.nullable(), { signal }),
   createArena: (p: string, body: z.infer<typeof c.arenaCreateSchema>) =>

@@ -141,6 +141,28 @@ class SutAdaptersTest {
         assertThat(result.getOutput()).containsEntry("retrieved_contexts", List.of("ctx"));
     }
 
+    /** Starter 的标准结果保留实际 Token、延迟观测和 Agent 轨迹。 */
+    @Test
+    void decodesSdkTargetObservations() {
+        SERVER.stubFor(post(urlEqualTo("/hub-sdk/v1/target/predict"))
+                .withRequestBody(equalToJson("{\"query\":\"question\"}"))
+                .willReturn(aResponse().withBody("""
+                        {"output":{"text":"answer"},"trace":[{"tool":"lookup"}],
+                         "inputTokens":3,"outputTokens":2,"ttftMs":1,"tpotMs":0.5}
+                        """)));
+        var rest = new HttpRestSutAdapter(transport(properties(SERVER.getPort())), json);
+        var adapter = new SdkTargetSutAdapter(rest, json);
+        var result = adapter.predict(sample(Map.of("prompt", "question")),
+                config(SERVER.getPort(), "/hub-sdk/v1/target/predict",
+                        Map.of("requestTemplate", Map.of("query", "$.prompt"))));
+        assertThat(result.getOutput()).containsEntry("text", "answer");
+        assertThat(result.getTrace()).containsExactly(Map.of("tool", "lookup"));
+        assertThat(result.getInputTokens()).isEqualTo(3);
+        assertThat(result.getOutputTokens()).isEqualTo(2);
+        assertThat(result.getTtftMs()).isEqualTo(1);
+        assertThat(result.getTpotMs()).isEqualTo(0.5);
+    }
+
     /** 私网、元数据地址与凭证在明文链路上的使用均受限。 */
     @Test
     void enforcesEndpointAndCredentialBoundaries() {

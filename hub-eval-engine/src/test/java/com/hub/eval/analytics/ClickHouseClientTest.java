@@ -11,6 +11,7 @@ import java.net.InetSocketAddress;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterAll;
@@ -61,6 +62,17 @@ class ClickHouseClientTest {
                                     .encodeToString(
                                             "tester:fake-secret".getBytes(StandardCharsets.UTF_8)),
                     AUTHORIZATION.get());
+        }
+    }
+
+    /** 验证样本标识等业务值使用独立的 URL 参数编码，SQL 占位符保持原样。 */
+    @Test
+    void bindsReportValuesWithoutChangingSql() {
+        try (var client = new ClickHouseClient(properties())) {
+            String query = "SELECT {samples:String}";
+            client.execute(query, Map.of("samples", "4Lit+L+a/=="));
+            assertEquals(query, BODY.get());
+            assertEquals("database=hub_eval&wait_end_of_query=1&param_samples=4Lit%2BL%2Ba%2F%3D%3D", QUERY.get());
         }
     }
 

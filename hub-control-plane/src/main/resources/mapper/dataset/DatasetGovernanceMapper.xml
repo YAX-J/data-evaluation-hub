@@ -48,6 +48,7 @@
         <result column="child_version_id" property="childVersionId"/>
         <result column="operator_version" property="operatorVersion"/>
         <result column="run_id" property="runId"/>
+        <result column="error_tags" property="errorTags"/>
     </resultMap>
 
     <!-- 在数据库中递归查询指定方向的完整血缘节点。 -->

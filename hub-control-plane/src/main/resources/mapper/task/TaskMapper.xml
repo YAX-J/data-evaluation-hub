@@ -54,6 +54,12 @@
         SELECT * FROM async_tasks WHERE project_id=#{projectId} AND task_id=#{id} <if test="lock">FOR UPDATE</if>
     </select>
 
+    <select id="completedInferenceIds" resultType="string">
+        SELECT task_id FROM async_tasks WHERE project_id=#{projectId} AND type='EVALUATION' AND status='SUCCEEDED'
+        AND payload -&gt;&gt; 'kind' = 'sut-inference-v1' AND task_id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+    </select>
+
     <!-- 在项目和原主体范围查询相同提交键。 -->
     <select id="byKey" resultMap="TaskEntityMap">
         SELECT *

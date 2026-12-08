@@ -36,6 +36,11 @@ public class ProjectAuthorizationFilter extends OncePerRequestFilter {
     private static final Pattern PATH =
             Pattern.compile("^/api/v1/projects/([A-Za-z0-9_-]{1,128})(/.*)?$");
 
+    /** 仅精确的联机门禁入口由专用 CI 凭证认证。 */
+    private static final Pattern GATE_WEBHOOK = Pattern.compile(
+            "^/api/v1/projects/[A-Za-z0-9_-]{1,128}/gates/[A-Za-z0-9_-]{1,128}"
+                    + "/webhooks/(gitlab|jenkins)/[A-Za-z0-9_-]{1,60}$");
+
     /** 本服务调用控制面的受控配置。 */
     private final AuthorizationProperties properties;
 
@@ -71,6 +76,11 @@ public class ProjectAuthorizationFilter extends OncePerRequestFilter {
 
         if (!match.matches()) {
             reject(response, 403, "FORBIDDEN", "业务请求必须指定有效项目");
+            return;
+        }
+
+        if ("POST".equals(request.getMethod()) && GATE_WEBHOOK.matcher(path).matches()) {
+            chain.doFilter(request, response);
             return;
         }
 
@@ -173,6 +183,9 @@ public class ProjectAuthorizationFilter extends OncePerRequestFilter {
         }
         if (domain.equals("suts")) {
             return Permission.SUT_WRITE;
+        }
+        if (domain.equals("evaluations") && segments.length > 7 && segments[7].equals("feedback")) {
+            return Permission.DATASET_WRITE;
         }
 
         return Permission.EVAL_WRITE;

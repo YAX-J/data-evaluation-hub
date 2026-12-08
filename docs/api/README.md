@@ -127,13 +127,65 @@ D3 接口、固定训练基线、共享撤回与验收记录见 [防泄漏、血
 - 当前 Windows 与 WSL 无 Docker 运行时，真实容器专项跳过。沙箱命令隔离参数、未配置时失败关闭和评分算法的自动化测试通过。
 - 前端格式、类型、OpenAPI 一致性、32 项测试及生产构建通过。页面验收由使用方执行。
 
+### D10 评测报告、回归对比与难例回流
+
+- `GET /evaluations/{id}/report` 按样本最新修订聚合。报告包含 TTFT、TPOT、P95、P99、Token 与缓存观测，以及评分均值和近似 95% 置信区间。置信区间至少需要两个有效评分。按 SUT 登记 ID 配置 `hub.reporting.prices.<targetId>.input-per-million`、`output-per-million` 和全局 `hub.reporting.currency` 可为新推理记录计费估算。缺少观测、历史计价或单价时显示未提供。
+- `GET /evaluations/{id}/report/export?format=pdf` 直接下载报告，也支持 `md` 和 `xlsx`。PDF 使用可嵌入的中文 TrueType 字体。可在评测引擎配置 `hub.reporting.pdf-font`，默认查找 Windows 的 Noto Sans SC 或 Linux 常见路径下的 `NotoSansSC-Regular.ttf`。
+- `GET /evaluations/{id}/comparison?baselineTaskId=...` 仅支持同项目、同一固定套件下两个成功完成的评测子任务。可用 `baselineSutId`、`candidateSutId` 和 `metric` 指定比较对象。逐样本明细按样本 ID 和内容指纹配对，统计未配对或未评分的样本，分页列出评分差异。
+- `GET /leaderboard?suiteId=...` 在单套件内按归一化评分或单位费用得分排列，使用每个 SUT 最近完成的评测。费用数据缺失时保留评分，费用效率显示未提供。
+- `GET /evaluations/{id}/badcases` 和 `/badcases/clusters` 根据评分、错误码和评判原因归类。默认低分阈值为 0.6，错误类型包含格式错误、拒答、工具参数、无依据陈述和执行失败。使用 `POST /evaluations/{id}/feedback` 和 `Idempotency-Key` 可将最多 40 个选中样本复制到同项目、同模态的数据集。真实导入生成新草稿，保留原始 EVAL/GOLD 分区，并在血缘记录父版本、评测任务和错误标签。草稿通过常规校验与审核后，发布会推进 `hardcases` 分支。
+
+报告查询集成测试使用 `HUB_IT_CLICKHOUSE_LOCAL` 指定 ClickHouse Local 可执行文件，中文 PDF 测试使用 `HUB_IT_REPORT_PDF_FONT` 指定 TrueType 字体。本地 ClickHouse 四线程对已物化观测的百万行合成夹具执行工程指标和评分查询，SQL 耗时分别约为 0.22 秒和 0.08 秒。物化列部署步骤见 [中间件与数据库接入](../architecture/中间件与数据库接入.md#clickhouse-初始化)。
+
 ## 盲测与门禁
 
 盲测分配、随机交换与过期时间由后端控制。仅返回匿名左右内容，禁止返回模型 ID、名称与可反推身份的元数据。客户端剥离额外字段不能代替服务端隐私保护。投票校验评审员、过期时间与唯一提交，空队列返回 JSON null。
 
 门禁支持绝对阈值、原始指标单位的 `maxRegression`、比例单位的 `maxRegressionRatio`（0.05 表示 5%）与 `hardBlocker` 安全红线。安全红线逐样本检查，任一失败即阻断，不能用平均分掩盖。回归方向由指标 `higherIsBetter` 决定；基线为 0、指标缺失等不可比较情况必须显式告警或阻断。
 
-基线缺失：`ABSOLUTE_ONLY_WITH_WARNING` 继续检查绝对阈值与红线并告警，`BLOCK` 阻断。存在回归规则时前端要求选择基线。后端确定性判定，返回 `PASS/FAIL/WARN`、完整原因和审计来源 `commitSha/mrId/pipelineUrl`（可空）。CLI 退出码、Webhook 鉴权和 CI/CD 评论回写需后端/SDK 实现，未包含在此次前端中。
+### D11 质量门禁
+
+- `GET/POST /gates` 分页列出和创建策略，`GET/PUT /gates/{policyId}` 读取和修改同一套件的配置。`POST /gates/{policyId}/evaluate` 使用 `Idempotency-Key` 执行判定。`GET /gate-results` 及 `/gate-results/{executionId}` 返回不可变审计、逐条结果、代表性红线样本和 `commitSha`、`mrId`、`pipelineUrl`。
+- 候选与基线使用同一固定套件。同一个评测有多个被测版本时，请求指定 `sutId`，策略指定 `baselineSutId`。不同取样比例、未完成的基线和同一个推理子任务均按不可比较处理。允许首次接入时暂不配置基线。`ABSOLUTE_ONLY_WITH_WARNING` 会继续检查绝对阈值和红线，同时给出 `WARN`。`BLOCK` 会阻断。比例回归按基线绝对值计算，零基线仅影响比例规则。
+- 阈值和绝对回归读取去重后的原始评分。工程指标键支持 `ttft`、`tpot`、`p95`、`p99` 和 `cost_per_prediction`。工程指标默认越低越好。评分规则可显式声明 `higherIsBetter`。红线要求全量 EVAL/GOLD 评测，并逐样本检查评分存在、指标判定通过以及配置阈值全部满足。
+
+#### CI Webhook 与回写
+
+流水线先完成评测，再通过网关向 `/api/v1/projects/{projectId}/gates/{policyId}/webhooks/{provider}/{bindingId}` POST JSON。传入真实的 `taskId`，按需附带 `sutId`、`commitSha`、`mrId`、`pipelineUrl` 和 Jenkins 的 `buildNumber`。每个绑定只接受配置中的项目、策略和提供方。部署在 HTTPS 入口后，使用 CI 的密钥管理功能传入专用密钥。
+
+```yaml
+hub:
+  gate:
+    ci:
+      report-base-url: https://hub.example.test
+      bindings:
+        release-gitlab:
+          provider: gitlab
+          project-id: <hub-project-id>
+          policy-id: <hub-gate-policy-id>
+          secret: ${HUB_RELEASE_GITLAB_WEBHOOK_KEY}
+          gitlab-url: https://gitlab.example.test
+          gitlab-project-id: "314"
+          gitlab-token: ${HUB_RELEASE_GITLAB_COMMENT_TOKEN}
+        release-jenkins:
+          provider: jenkins
+          project-id: <hub-project-id>
+          policy-id: <hub-gate-policy-id>
+          secret: ${HUB_RELEASE_JENKINS_WEBHOOK_KEY}
+          jenkins-job-url: https://ci.example.test/job/release
+          jenkins-user: hub-bot
+          jenkins-token: ${HUB_RELEASE_JENKINS_COMMENT_TOKEN}
+```
+
+- GitLab 支持 `whsec_` 签名令牌，按 `webhook-id`、`webhook-timestamp` 和 `webhook-signature` 验证原始正文与五分钟时间窗口。旧版本可使用至少 32 字符的独立 `X-Gitlab-Token`，并发送稳定的 `X-Gitlab-Event-UUID`。配置 GitLab 回写后，需提交该项目的 MR 编号，服务将 Markdown 写到固定仓库。
+- Jenkins 发送 `X-Hub-Delivery`、`X-Hub-Timestamp` 和 `X-Hub-Signature`，时间采用 Unix 秒。使用 UTF-8 密钥对 `时间戳 + "\n" + 事件 ID + "\n" + 请求路径 + "\n" + 原始 JSON 字节` 计算 HMAC-SHA256。签名头使用 `sha256=<小写十六进制>`。配置 Jenkins 回写后，服务将摘要追加到固定作业的指定构建描述。
+- 同一事件和同一命令重试会返回同一判定，重复回写由审计标记与独立收据控制。回写失败返回 HTTP 503，判定审计已保存。重试须保持事件 ID 和命令，过期签名可使用当前时间重新签署。未配置写回目标时，响应仍包含 `markdown` 和 `execution.status`，`published` 为 `false`。CI 根据 `PASS/FAIL/WARN` 执行自身发布策略。HTTP 非 2xx 表示请求或基础设施错误。
+
+协议与构建回写参考 [GitLab Webhook](https://docs.gitlab.com/user/project/integrations/webhooks/)、[GitLab Notes API](https://docs.gitlab.com/api/notes/) 和 [Jenkins Remote Access API](https://www.jenkins.io/doc/book/using/remote-access-api/)。
+
+### D12 Java SDK、Starter 和 CLI
+
+`POST /auth/token/session` 在初始化匿名 CSRF 后校验部署授权的 Bearer API Token，并发出有绝对有效期的账号会话。`GET /datasets/{datasetId}/versions/{versionId}` 返回同项目版本元数据，完整样本通过现有分页接口读取。SDK 接入、临时被测端点和 CI 命令见 [SDK 使用说明](../../hub-sdk/README.md)。
 
 ## 联调顺序
 

@@ -1,9 +1,10 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Alert,
   App,
   Button,
   Descriptions,
+  Dropdown,
   Form,
   InputNumber,
   Popconfirm,
@@ -13,8 +14,8 @@ import {
   Tabs,
   Tag,
 } from 'antd';
-import { Link, useParams } from 'react-router-dom';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Download, Pause, Play, RefreshCw } from 'lucide-react';
 import type { EChartsOption } from 'echarts';
 import { api } from '../services/api';
@@ -31,7 +32,6 @@ import {
 } from '../components/common';
 import { ResourceSelect } from '../components/ResourceSelect';
 import { formatDate, formatNumber, isRunning } from '../lib/pipeline';
-import type { Report } from '../services/contracts';
 
 function SampleScores({ taskId }: { taskId: string }) {
   const [page, setPage] = useState(1);
@@ -67,6 +67,8 @@ function SampleScores({ taskId }: { taskId: string }) {
 }
 
 function ReportView({ taskId }: { taskId: string }) {
+  const { projectId } = useWorkspace();
+  const { message } = App.useApp();
   const report = useProjectQuery(['report', taskId], (p, signal) => api.report(p, taskId, signal));
   const [metricKey, setMetricKey] = useState<string>();
   const metric =
@@ -101,16 +103,18 @@ function ReportView({ taskId }: { taskId: string }) {
     }),
     [metric],
   );
-  const download = (data: Report) => {
-    const url = URL.createObjectURL(
-      new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }),
-    );
-    const anchor = document.createElement('a');
-    anchor.href = url;
-    anchor.download = `evaluation-${encodeURIComponent(taskId)}.json`;
-    anchor.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-  };
+  const download = useMutation({
+    mutationFn: async (format: 'md' | 'xlsx' | 'pdf') => {
+      const file = await api.reportExport(projectId, taskId, format);
+      const url = URL.createObjectURL(file);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = `evaluation-${taskId}.${format}`;
+      anchor.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    },
+    onError: (error) => void message.error(errorMessage(error)),
+  });
   return (
     <QueryState query={report}>
       {(data) => (
@@ -120,15 +124,35 @@ function ReportView({ taskId }: { taskId: string }) {
               <h2>多维评测结果</h2>
               <p>生成时间：{formatDate(data.generatedAt)}</p>
             </div>
-            <Button icon={<Download size={15} />} onClick={() => download(data)}>
-              导出报告
-            </Button>
+            <Dropdown
+              trigger={['click']}
+              menu={{
+                items: [
+                  { key: 'md', label: 'Markdown' },
+                  { key: 'xlsx', label: 'Excel' },
+                  { key: 'pdf', label: 'PDF' },
+                ],
+                onClick: ({ key }) => {
+                  if (key === 'md' || key === 'xlsx' || key === 'pdf') download.mutate(key);
+                },
+              }}
+            >
+              <Button icon={<Download size={15} />} loading={download.isPending}>
+                导出报告
+              </Button>
+            </Dropdown>
           </div>
           <div className="usage-grid">
             {[
               { label: '输入 Token', value: formatNumber(data.usage.inputTokens) },
               { label: '输出 Token', value: formatNumber(data.usage.outputTokens) },
-              { label: '缓存命中率', value: `${(data.usage.cacheHitRate * 100).toFixed(1)}%` },
+              {
+                label: '缓存命中率',
+                value:
+                  data.usage.cacheHitRate === null
+                    ? '—'
+                    : `${(data.usage.cacheHitRate * 100).toFixed(1)}%`,
+              },
               { label: `调用费用（${data.usage.currency}）`, value: formatNumber(data.usage.cost) },
             ].map((item) => (
               <div key={item.label}>
@@ -184,11 +208,16 @@ function ReportView({ taskId }: { taskId: string }) {
 
 function Badcases({ taskId }: { taskId: string }) {
   const { projectId, can } = useWorkspace();
+  const { message } = App.useApp();
   const [page, setPage] = useState(1);
   const [selected, setSelected] = useState<React.Key[]>([]);
   const [open, setOpen] = useState(false);
-  const query = useProjectQuery(['badcases', taskId, page], (p, signal) =>
-    api.badcases(p, taskId, page, signal),
+  const [category, setCategory] = useState<string>();
+  const clusters = useProjectQuery(['badcase-clusters', taskId], (p, signal) =>
+    api.badcaseClusters(p, taskId, signal),
+  );
+  const query = useProjectQuery(['badcases', taskId, page, category], (p, signal) =>
+    api.badcases(p, taskId, page, category, signal),
   );
   return (
     <>
@@ -204,6 +233,23 @@ function Badcases({ taskId }: { taskId: string }) {
         >
           回流所选难例（{selected.length}）
         </PermissionButton>
+      </div>
+      <div className="chart-toolbar">
+        <Select
+          allowClear
+          placeholder="全部错误类型"
+          value={category}
+          options={clusters.data?.map((item) => ({
+            value: item.category,
+            label: `${item.label}（${item.count}）`,
+          }))}
+          onChange={(value) => {
+            setCategory(value);
+            setPage(1);
+            setSelected([]);
+          }}
+          style={{ minWidth: 190 }}
+        />
       </div>
       <DataTable
         query={query}
@@ -263,26 +309,39 @@ function Badcases({ taskId }: { taskId: string }) {
             values.datasetId,
           )
         }
-        onSuccess={() => setSelected([])}
+        onSuccess={(version) => {
+          setSelected([]);
+          void query.refetch();
+          void message.success(`已创建版本 ${version.version}，导入后可审核发布`);
+        }}
       >
         <Form.Item name="datasetId" label="目标数据集" rules={[{ required: true }]}>
           <ResourceSelect kind="datasets" />
         </Form.Item>
-        <Alert
-          type="info"
-          showIcon
-          message="创建新版本并保留样本血缘。目标数据集的已发布版本不会被覆盖。"
-        />
+        <Alert type="info" showIcon message="新版本完成审核并发布后，难例池分支才会更新。" />
       </CreateModal>
     </>
   );
 }
 
-function Comparison({ taskId }: { taskId: string }) {
+function Comparison({ taskId, sutIds }: { taskId: string; sutIds: string[] }) {
   const [baselineId, setBaselineId] = useState<string>();
+  const [page, setPage] = useState(1);
+  const [baselineSut, setBaselineSut] = useState<string>();
+  const [candidateSut, setCandidateSut] = useState<string>();
+  const [metric, setMetric] = useState<string>();
+  const report = useProjectQuery(['report', taskId], (p, signal) => api.report(p, taskId, signal), {
+    enabled: !!baselineId && baselineId !== taskId,
+  });
+  const baseline = useProjectQuery(
+    ['evaluation', baselineId],
+    (p, signal) => api.task(p, baselineId!, signal),
+    { enabled: !!baselineId && baselineId !== taskId },
+  );
   const query = useProjectQuery(
-    ['comparison', taskId, baselineId],
-    (p, signal) => api.compare(p, taskId, baselineId!, signal),
+    ['comparison', taskId, baselineId, page, baselineSut, candidateSut, metric],
+    (p, signal) =>
+      api.compare(p, taskId, baselineId!, page, baselineSut, candidateSut, metric, signal),
     { enabled: !!baselineId && baselineId !== taskId },
   );
   const renderComparison = () => {
@@ -314,10 +373,20 @@ function Comparison({ taskId }: { taskId: string }) {
                   <strong>{formatNumber(data.regressed)}</strong>
                 </div>
               </div>
+              <p className="muted">
+                指标 {data.metric}。基线独有 {data.baselineOnly} 条，候选独有 {data.candidateOnly}{' '}
+                条，缺少评分 {data.unscored} 条。
+              </p>
               <Table
                 rowKey="sampleId"
                 dataSource={data.items}
-                pagination={{ pageSize: 10 }}
+                pagination={{
+                  current: data.page,
+                  pageSize: data.pageSize,
+                  total: data.total,
+                  showSizeChanger: false,
+                  onChange: setPage,
+                }}
                 columns={[
                   { title: '样本', dataIndex: 'sampleId' },
                   {
@@ -365,8 +434,52 @@ function Comparison({ taskId }: { taskId: string }) {
     <>
       <div className="comparison-select">
         <label>基线评测任务</label>
-        <ResourceSelect kind="tasks" completedOnly value={baselineId} onChange={setBaselineId} />
+        <ResourceSelect
+          kind="tasks"
+          completedOnly
+          value={baselineId}
+          onChange={(value) => {
+            setBaselineId(value);
+            setBaselineSut(undefined);
+            setPage(1);
+          }}
+        />
       </div>
+      {baselineId && (
+        <div className="chart-toolbar">
+          <Select
+            aria-label="基线被测版本"
+            value={baselineSut ?? baseline.data?.sutIds[0]}
+            options={baseline.data?.sutIds.map((id) => ({ label: id, value: id }))}
+            onChange={(id) => {
+              setBaselineSut(id);
+              setPage(1);
+            }}
+          />
+          <Select
+            aria-label="候选被测版本"
+            value={candidateSut ?? sutIds[0]}
+            options={sutIds.map((id) => ({ label: id, value: id }))}
+            onChange={(id) => {
+              setCandidateSut(id);
+              setPage(1);
+            }}
+          />
+          <Select
+            aria-label="比较指标"
+            placeholder="自动选择共用评分指标"
+            value={metric}
+            allowClear
+            options={report.data?.metrics
+              .filter((item) => item.unit === '')
+              .map((item) => ({ value: item.key, label: item.name }))}
+            onChange={(key) => {
+              setMetric(key);
+              setPage(1);
+            }}
+          />
+        </div>
+      )}
       {renderComparison()}
     </>
   );
@@ -374,14 +487,31 @@ function Comparison({ taskId }: { taskId: string }) {
 
 export default function EvaluationDetail() {
   const taskId = useParams().taskId!;
-  const { projectId } = useWorkspace();
+  const [searchParams] = useSearchParams();
+  const tab = searchParams.get('tab');
+  const linkedProjectId = searchParams.get('projectId');
+  const { projectId, authenticated, setProjectId, setSelected } = useWorkspace();
+  const switchRequired = !!linkedProjectId && linkedProjectId !== projectId;
+  // CI 链接指定项目时，先通过服务端检查成员访问权限，再打开评测报告。
+  const linkedProject = useQuery({
+    queryKey: ['evaluation-link-project', linkedProjectId],
+    queryFn: ({ signal }) => api.project(linkedProjectId!, signal),
+    enabled: authenticated && switchRequired,
+    retry: false,
+  });
+  useEffect(() => {
+    if (switchRequired && linkedProject.data) {
+      setSelected(linkedProject.data);
+      setProjectId(linkedProject.data.id);
+    }
+  }, [linkedProject.data, setProjectId, setSelected, switchRequired]);
   const { message } = App.useApp();
   const client = useQueryClient();
   const [arenaOpen, setArenaOpen] = useState(false);
   const query = useProjectQuery(
     ['evaluation', taskId],
     (p, signal) => api.task(p, taskId, signal),
-    { poll: true },
+    { poll: true, enabled: !switchRequired },
   );
   const action = useMutation({
     mutationFn: (type: 'cancel' | 'resume') => api.taskAction(projectId, taskId, type),
@@ -391,6 +521,13 @@ export default function EvaluationDetail() {
     },
     onError: (error) => void message.error(errorMessage(error)),
   });
+  if (switchRequired) {
+    return linkedProject.isError ? (
+      <Alert type="error" showIcon message={errorMessage(linkedProject.error)} />
+    ) : (
+      <EmptyState title="正在打开链接中的项目" />
+    );
+  }
   return (
     <>
       <Link to="/evaluations" className="back-link">
@@ -514,6 +651,7 @@ export default function EvaluationDetail() {
               <section className="panel">
                 <Tabs
                   destroyOnHidden
+                  defaultActiveKey={tab === 'report' || tab === 'badcases' ? tab : 'scores'}
                   items={[
                     {
                       key: 'scores',
@@ -529,7 +667,7 @@ export default function EvaluationDetail() {
                     {
                       key: 'comparison',
                       label: '基线对比',
-                      children: <Comparison taskId={taskId} />,
+                      children: <Comparison taskId={taskId} sutIds={task.sutIds} />,
                     },
                   ]}
                 />

@@ -19,6 +19,22 @@ public class InferenceCheckpointMapper {
     private final NamedParameterJdbcTemplate jdbc;
 
     /**
+     * 读取同一样本前一代的计量快照。
+     *
+     * @param project 项目。
+     * @param task 子任务。
+     * @param sample 样本。
+     * @return 先前预测 JSON，缺失时为空。
+     */
+    public String priorPrediction(String project, String task, String sample) {
+        return jdbc.query("""
+                SELECT result_json->>'prediction_json' FROM inference_sample_checkpoints
+                WHERE project_id = :project AND task_id = :task AND sample_id = :sample
+                """, Map.of("project", project, "task", task, "sample", sample),
+                (row, index) -> row.getString(1)).stream().filter(java.util.Objects::nonNull).findFirst().orElse(null);
+    }
+
+    /**
      * 登记本轮领取代次。
      *
      * @param project 项目。

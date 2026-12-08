@@ -200,7 +200,16 @@ export const lineageSchema = z.object({
       type: z.enum(['SOURCE', 'VERSION', 'PIPELINE', 'EVALUATION']),
     }),
   ),
-  edges: z.array(z.object({ id, source: id, target: id, operation: z.string(), runId: id })),
+  edges: z.array(
+    z.object({
+      id,
+      source: id,
+      target: id,
+      operation: z.string(),
+      runId: id,
+      errorTags: z.array(z.string()).optional(),
+    }),
+  ),
 });
 
 export const pluginSchema = z.object({
@@ -426,10 +435,10 @@ export const reportSchema = z.object({
     }),
   ),
   usage: z.object({
-    inputTokens: count,
-    outputTokens: count,
-    cacheHitRate: z.number().min(0).max(1),
-    cost: z.number().nonnegative(),
+    inputTokens: count.nullable(),
+    outputTokens: count.nullable(),
+    cacheHitRate: z.number().min(0).max(1).nullable(),
+    cost: z.number().nonnegative().nullable(),
     currency: z.string(),
   }),
 });
@@ -437,31 +446,57 @@ export const reportSchema = z.object({
 export const badcaseSchema = z.object({
   id,
   sampleId: id,
+  sutId: id,
   input: z.string(),
   expected: z.string().nullable(),
   actual: z.string(),
   reason: z.string(),
+  category: z.string(),
   score: z.number().nullable(),
   feedbackDatasetVersionId: id.nullable(),
+});
+
+export const badcaseClusterSchema = z.object({
+  category: z.string(),
+  label: z.string(),
+  count,
 });
 
 export const comparisonSchema = z.object({
   improved: count,
   unchanged: count,
   regressed: count,
+  baselineOnly: count,
+  candidateOnly: count,
+  unscored: count,
+  page: z.number().int().positive(),
+  pageSize: z.number().int().positive(),
+  total: count,
+  metric: z.string(),
+  baselineSutId: id,
+  candidateSutId: id,
   items: z.array(
-    z.object({ sampleId: id, baseline: z.string(), candidate: z.string(), delta: z.number() }),
+    z.object({
+      sampleId: id,
+      baseline: z.string(),
+      candidate: z.string(),
+      baselineScore: z.number(),
+      candidateScore: z.number(),
+      delta: z.number(),
+    }),
   ),
 });
 
 export const leaderboardSchema = z.object({
+  rank: z.number().int().positive(),
   sutId: id,
   sutName: z.string(),
   version: z.string(),
   suiteName: z.string(),
   score: z.number(),
-  cost: z.number().nonnegative(),
+  cost: z.number().nonnegative().nullable(),
   currency: z.string(),
+  efficiency: z.number().nonnegative().nullable(),
   evaluatedAt: timestamp,
 });
 
@@ -472,6 +507,7 @@ export const gateRuleSchema = z.object({
   maxRegression: z.number().nonnegative().nullable(),
   maxRegressionRatio: z.number().nonnegative().nullable(),
   hardBlocker: z.boolean(),
+  higherIsBetter: z.boolean().nullable().optional(),
 });
 
 export const gateSchema = z.object({
@@ -479,6 +515,7 @@ export const gateSchema = z.object({
   name: z.string(),
   suiteId: id,
   baselineTaskId: id.nullable(),
+  baselineSutId: id.nullable().optional(),
   baselineMissingBehavior: z.enum(['ABSOLUTE_ONLY_WITH_WARNING', 'BLOCK']),
   rules: z.array(gateRuleSchema).min(1),
   enabled: z.boolean(),
@@ -489,12 +526,25 @@ export const gateResultSchema = z.object({
   id,
   policyId: id,
   taskId: id,
+  sutId: id.nullable(),
+  baselineTaskId: id.nullable(),
   status: z.enum(['PASS', 'FAIL', 'WARN']),
   evaluatedAt: timestamp,
   reasons: z.array(z.string()),
+  ruleResults: z.array(
+    z.object({
+      ruleId: id,
+      metric: id,
+      status: z.enum(['PASS', 'FAIL', 'WARN']),
+      reason: z.string(),
+      currentValue: z.number().nullable(),
+      baselineValue: z.number().nullable(),
+    }),
+  ),
+  badcaseSampleIds: z.array(z.string()),
   commitSha: z.string().nullable(),
   mrId: z.string().nullable(),
-  pipelineUrl: z.string().nullable(),
+  pipelineUrl: z.url({ protocol: /^https?$/ }).nullable(),
 });
 
 export const arenaSchema = z.object({
@@ -734,6 +784,7 @@ export const schemas = {
   EvalSampleScore: evalSampleScoreSchema,
   Report: reportSchema,
   Badcase: badcaseSchema,
+  BadcaseCluster: badcaseClusterSchema,
   Comparison: comparisonSchema,
   LeaderboardEntry: leaderboardSchema,
   Gate: gateSchema,

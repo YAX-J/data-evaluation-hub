@@ -150,6 +150,14 @@ public class DatasetServiceImpl implements DatasetService {
     /** {@inheritDoc} */
     @Override
     @Transactional(readOnly = true)
+    public DatasetVersionVO version(String project, String dataset, String version) {
+        access.require(project, Permission.PROJECT_READ);
+        return requiredVersion(project, dataset, version, false).getView();
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    @Transactional(readOnly = true)
     public PageVO<DatasetSampleVO> samples(
             String project,
             String dataset,
@@ -239,6 +247,7 @@ public class DatasetServiceImpl implements DatasetService {
         }
         store.requirePrivateVersionedBucket();
         datasets.publish(project, version, hash);
+        datasets.advanceFeedbackBranch(project, dataset, version);
         datasets.touch(project, dataset);
         projects.audit(
                 project,

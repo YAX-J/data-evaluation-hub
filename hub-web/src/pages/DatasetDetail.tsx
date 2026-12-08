@@ -50,7 +50,12 @@ function Lineage({ datasetId }: { datasetId: string }) {
                 position: { x: index * 240, y: (index % 2) * 90 },
                 style: { borderColor: '#b5c5f4', padding: 14 },
               }))}
-              edges={data.edges}
+              edges={data.edges.map((edge) => ({
+                ...edge,
+                label: edge.errorTags?.length
+                  ? `${edge.operation} · ${edge.errorTags.join(', ')}`
+                  : edge.operation,
+              }))}
               fitView
               nodesDraggable={false}
               nodesConnectable={false}

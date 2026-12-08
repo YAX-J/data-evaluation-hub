@@ -129,6 +129,6 @@ public class InferenceCache {
                 .inputTokens(cached.getInputTokens())
                 .outputTokens(cached.getOutputTokens())
                 .build();
-        return new InferenceSampleOutcome(sample, hash, result, null, 0L);
+        return new InferenceSampleOutcome(sample, hash, result, null, 0L, true);
     }
 }

@@ -67,6 +67,7 @@ public class AuthController {
         var account = accounts.authenticate(body);
         var session = request.getSession(true);
         request.changeSessionId();
+        session.removeAttribute(GovernanceSecurityConfiguration.SDK_SESSION_EXPIRY);
         session.setAttribute(GovernanceSecurityConfiguration.SUBJECT, account.getId());
         session.setAttribute(
                 FindByIndexNameSessionRepository.PRINCIPAL_NAME_INDEX_NAME, account.getId());

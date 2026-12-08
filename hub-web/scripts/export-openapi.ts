@@ -15,8 +15,12 @@ type Operation = {
   body?: string;
   permission?: string;
   anonymous?: boolean;
+  sdkToken?: boolean;
+  ci?: 'gitlab' | 'jenkins';
   idempotent?: boolean;
   query?: string[];
+  optionalQuery?: string[];
+  attachment?: boolean;
   multipart?: boolean;
 };
 
@@ -317,6 +321,13 @@ const operations: Operation[] = [
     anonymous: true,
   },
   { method: 'post', path: '/auth/logout', summary: '结束当前会话' },
+  {
+    method: 'post',
+    path: '/auth/token/session',
+    summary: '以部署授权的 API Token 换取有绝对时限的账号会话',
+    response: 'Session',
+    sdkToken: true,
+  },
   { method: 'get', path: '/health', summary: '读取服务健康状态', response: 'Health' },
   {
     method: 'get',
@@ -375,6 +386,12 @@ const operations: Operation[] = [
     permission: 'DATASET_WRITE',
     multipart: true,
     idempotent: true,
+  },
+  {
+    method: 'get',
+    path: '/projects/{projectId}/datasets/{datasetId}/versions/{versionId}',
+    summary: '读取固定数据版本元数据',
+    response: 'DatasetVersion',
   },
   {
     method: 'get',
@@ -588,10 +605,25 @@ const operations: Operation[] = [
   },
   {
     method: 'get',
+    path: '/projects/{projectId}/evaluations/{taskId}/report/export',
+    summary: '以 Markdown、Excel 或 PDF 下载评测报告',
+    query: ['format'],
+    attachment: true,
+  },
+  {
+    method: 'get',
     path: '/projects/{projectId}/evaluations/{taskId}/badcases',
     summary: '分页读取难例及真实错误归因',
     response: 'Badcase',
     paged: true,
+    optionalQuery: ['category'],
+  },
+  {
+    method: 'get',
+    path: '/projects/{projectId}/evaluations/{taskId}/badcases/clusters',
+    summary: '统计 latest 观测的难例错误标签',
+    response: 'BadcaseCluster',
+    array: true,
   },
   {
     method: 'post',
@@ -605,9 +637,10 @@ const operations: Operation[] = [
   {
     method: 'get',
     path: '/projects/{projectId}/evaluations/{taskId}/comparison',
-    summary: '校验同套件与样本口径后返回完整差异，超限时返回错误而非截断',
+    summary: '校验同套件与样本口径后返回整体摘要和分页差异',
     response: 'Comparison',
     query: ['baselineTaskId'],
+    optionalQuery: ['baselineSutId', 'candidateSutId', 'metric', 'page', 'pageSize'],
   },
   {
     method: 'get',
@@ -615,6 +648,7 @@ const operations: Operation[] = [
     summary: '按同套件排名、按综合分降序返回；跨套件不计算总名次',
     response: 'LeaderboardEntry',
     paged: true,
+    optionalQuery: ['suiteId', 'order'],
   },
   {
     method: 'get',
@@ -627,6 +661,20 @@ const operations: Operation[] = [
     method: 'post',
     path: '/projects/{projectId}/gates',
     summary: '创建绝对阈值、基线回归与一票否决策略',
+    response: 'Gate',
+    body: 'CreateGate',
+    permission: 'GATE_WRITE',
+  },
+  {
+    method: 'get',
+    path: '/projects/{projectId}/gates/{policyId}',
+    summary: '读取项目门禁策略详情',
+    response: 'Gate',
+  },
+  {
+    method: 'put',
+    path: '/projects/{projectId}/gates/{policyId}',
+    summary: '更新同套件的门禁配置并保留历史审计',
     response: 'Gate',
     body: 'CreateGate',
     permission: 'GATE_WRITE',
@@ -646,6 +694,28 @@ const operations: Operation[] = [
     summary: '分页读取门禁审计记录',
     response: 'GateResult',
     paged: true,
+  },
+  {
+    method: 'get',
+    path: '/projects/{projectId}/gate-results/{executionId}',
+    summary: '读取项目门禁执行详情及审计来源',
+    response: 'GateResult',
+  },
+  {
+    method: 'post',
+    path: '/projects/{projectId}/gates/{policyId}/webhooks/gitlab/{bindingId}',
+    summary: '验证 GitLab CI 绑定并按审计标识回写合并请求评论',
+    ci: 'gitlab',
+    response: 'GateWebhook',
+    body: 'EvaluateGate',
+  },
+  {
+    method: 'post',
+    path: '/projects/{projectId}/gates/{policyId}/webhooks/jenkins/{bindingId}',
+    summary: '验证 Jenkins CI 签名并回写固定作业的构建描述',
+    ci: 'jenkins',
+    response: 'GateWebhook',
+    body: 'EvaluateGate',
   },
   {
     method: 'post',
@@ -745,14 +815,30 @@ const extras = {
     tokenBudget: z.number().int().min(0).default(0),
   }),
   Feedback: z.object({
-    sampleIds: z.array(z.string().min(1)).min(1),
+    sampleIds: z.array(z.string().min(1)).min(1).max(40),
     datasetId: z.string().min(1),
   }),
   EvaluateGate: z.object({
     taskId: z.string().min(1),
-    commitSha: z.string().optional(),
-    mrId: z.string().optional(),
-    pipelineUrl: z.url().optional(),
+    sutId: z.string().min(1).optional(),
+    commitSha: z
+      .string()
+      .regex(/^[a-fA-F0-9]{7,128}$/)
+      .optional(),
+    mrId: z
+      .string()
+      .regex(/^[1-9][0-9]{0,17}$/)
+      .optional(),
+    pipelineUrl: z.url({ protocol: /^https?$/ }).optional(),
+    buildNumber: z
+      .string()
+      .regex(/^[1-9][0-9]{0,17}$/)
+      .optional(),
+  }),
+  GateWebhook: z.object({
+    execution: schemas.GateResult,
+    markdown: z.string(),
+    published: z.boolean(),
   }),
   ArenaNext: schemas.ArenaPair.nullable(),
   ArenaCreated: z.object({ created: z.number().int().min(0) }),
@@ -840,6 +926,15 @@ for (const operation of operations) {
       schema: { type: 'string', minLength: 1 },
     });
   }
+  for (const name of operation.optionalQuery || []) {
+    parameters.push({
+      in: 'query',
+      name,
+      schema: ['page', 'pageSize'].includes(name)
+        ? { type: 'integer', minimum: 1 }
+        : { type: 'string' },
+    });
+  }
   if (operation.idempotent) {
     parameters.push({
       in: 'header',
@@ -848,6 +943,20 @@ for (const operation of operations) {
       schema: { type: 'string', minLength: 1 },
       description:
         '以项目、当前主体、接口与请求体为作用域；重复请求返回相同结果；同键不同请求体返回 409',
+    });
+  }
+  const ciHeaders =
+    operation.ci === 'gitlab'
+      ? ['webhook-id', 'webhook-timestamp', 'X-Gitlab-Event-UUID']
+      : operation.ci === 'jenkins'
+        ? ['X-Hub-Delivery', 'X-Hub-Timestamp']
+        : [];
+  for (const name of ciHeaders) {
+    parameters.push({
+      in: 'header',
+      name,
+      required: operation.ci === 'jenkins',
+      schema: { type: 'string' },
     });
   }
   const resolveResponseSchema = () => {
@@ -875,9 +984,23 @@ for (const operation of operations) {
 
   const responseSchema = resolveResponseSchema();
   const responses: Record<string, unknown> = {
-    [operation.successStatus ?? (operation.response ? 200 : 204)]: {
-      description: '成功。直接返回 JSON，不套额外 data/code 包装。',
-      ...(responseSchema ? { content: { 'application/json': { schema: responseSchema } } } : {}),
+    [operation.successStatus ?? (operation.response || operation.attachment ? 200 : 204)]: {
+      description: operation.attachment
+        ? '报告附件。'
+        : '成功。直接返回 JSON，不套额外 data/code 包装。',
+      ...(operation.attachment
+        ? {
+            content: Object.fromEntries(
+              [
+                'text/markdown',
+                'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                'application/pdf',
+              ].map((mime) => [mime, { schema: { type: 'string', format: 'binary' } }]),
+            ),
+          }
+        : responseSchema
+          ? { content: { 'application/json': { schema: responseSchema } } }
+          : {}),
     },
   };
   for (const [code, description] of Object.entries({
@@ -898,9 +1021,15 @@ for (const operation of operations) {
     summary: operation.summary,
     operationId: `${operation.method}_${operation.path.replace(/[^a-zA-Z0-9]+/g, '_')}`,
     tags: [operation.path.split('/')[operation.path.startsWith('/projects/{') ? 3 : 1]],
-    security: operation.anonymous
-      ? [{ csrfHeader: [] }]
-      : [{ sessionCookie: [], ...(operation.method !== 'get' ? { csrfHeader: [] } : {}) }],
+    security: operation.sdkToken
+      ? [{ sdkApiToken: [], csrfHeader: [] }]
+      : operation.ci === 'gitlab'
+        ? [{ gitlabWebhookToken: [] }, { gitlabWebhookSignature: [] }]
+        : operation.ci === 'jenkins'
+          ? [{ jenkinsWebhookSignature: [] }]
+          : operation.anonymous
+            ? [{ csrfHeader: [] }]
+            : [{ sessionCookie: [], ...(operation.method !== 'get' ? { csrfHeader: [] } : {}) }],
     ...(operation.permission ? { 'x-required-permission': operation.permission } : {}),
     parameters,
     responses,
@@ -966,6 +1095,10 @@ const spec = {
         description:
           '从同源 XSRF-TOKEN Cookie 获取，服务端校验；GET /auth/me 即使返回 401 也必须初始化 CSRF Cookie，登录同样校验。',
       },
+      gitlabWebhookToken: { type: 'apiKey', in: 'header', name: 'X-Gitlab-Token' },
+      gitlabWebhookSignature: { type: 'apiKey', in: 'header', name: 'webhook-signature' },
+      jenkinsWebhookSignature: { type: 'apiKey', in: 'header', name: 'X-Hub-Signature' },
+      sdkApiToken: { type: 'http', scheme: 'bearer' },
     },
   },
 };
