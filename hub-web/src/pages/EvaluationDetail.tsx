@@ -651,14 +651,15 @@ export default function EvaluationDetail() {
                       </PermissionButton>
                     </Popconfirm>
                   )}
-                  {task.status === 'PAUSED' && (
+                  {(task.status === 'PAUSED' ||
+                    task.error === 'EVALUATION_SUBMISSION_INCOMPLETE') && (
                     <PermissionButton
                       permission="EVAL_WRITE"
                       icon={<Play size={15} />}
                       loading={action.isPending}
                       onClick={() => action.mutate('resume')}
                     >
-                      从断点续评
+                      {task.status === 'PAUSED' ? '从断点续评' : '补提缺失任务'}
                     </PermissionButton>
                   )}
                   {task.status === 'SUCCEEDED' && task.sutIds.length >= 2 && (
@@ -687,7 +688,16 @@ export default function EvaluationDetail() {
                 ]}
               />
               {task.error && (
-                <Alert type="error" message={task.error} showIcon className="error-panel" />
+                <Alert
+                  type="error"
+                  message={
+                    task.error === 'EVALUATION_SUBMISSION_INCOMPLETE'
+                      ? '部分被测版本未提交成功。原提交者可补提缺失任务，已关联的推理任务会保留。'
+                      : task.error
+                  }
+                  showIcon
+                  className="error-panel"
+                />
               )}
             </section>
             <CreateModal<{ sutIds: string[]; count: number }, { created: number }>

@@ -308,7 +308,7 @@ public class DatasetGovernanceServiceImpl implements DatasetGovernanceService {
                         request.getSourceVersionId());
 
         if (sourceVersion.getView().getPrivacyEvidence() == null) {
-            throw conflict("源版本缺少隐私证据，请由源项目管理员补录历史隐私确认或发布新版本");
+            throw new HubException(ErrorCode.PRIVACY_EVIDENCE_REQUIRED, "源版本缺少隐私证据，请由源项目管理员补录历史隐私确认或发布新版本");
         }
         var existing =
                 DatasetGovernanceConverter.reference(
@@ -482,7 +482,7 @@ public class DatasetGovernanceServiceImpl implements DatasetGovernanceService {
             throw conflict("只有发布且隐私与防泄漏通过的版本能够共享或绑定");
         }
         if (view.getPrivacyEvidence() == null) {
-            throw conflict("版本缺少隐私证据，请由项目管理员补录历史隐私确认或发布新版本");
+            throw new HubException(ErrorCode.PRIVACY_EVIDENCE_REQUIRED, "版本缺少隐私证据，请由项目管理员补录历史隐私确认或发布新版本");
         }
     }
 

@@ -101,15 +101,16 @@ public final class DatasetConverter {
      * @return 证据摘要或表示无证据的空引用。
      */
     private static PrivacyEvidenceVO evidence(DatasetVersionEntity entity) {
+        if (entity.getHistoricalAttestedBy() != null) {
+            return PrivacyEvidenceVO.builder()
+                    .kind(PrivacyEvidenceKind.MANUAL_ATTESTATION)
+                    .attestedBy(entity.getHistoricalAttestedBy())
+                    .attestedAt(entity.getHistoricalAttestedAt())
+                    .reason(entity.getHistoricalAttestationReason())
+                    .build();
+        }
         if (entity.getPrivacyEvidenceKind() == null) {
-            return entity.getHistoricalAttestedBy() == null
-                    ? null
-                    : PrivacyEvidenceVO.builder()
-                            .kind(PrivacyEvidenceKind.MANUAL_ATTESTATION)
-                            .attestedBy(entity.getHistoricalAttestedBy())
-                            .attestedAt(entity.getHistoricalAttestedAt())
-                            .reason(entity.getHistoricalAttestationReason())
-                            .build();
+            return null;
         }
 
         PrivacyEvidenceKind kind;
@@ -121,7 +122,6 @@ public final class DatasetConverter {
         }
 
         if (kind == PrivacyEvidenceKind.OPERATOR_REDACTION
-                && !"PUBLISHED".equals(entity.getStatus())
                 && entity.getPrivacyVerifiedContentHash() == null) {
             return null;
         }

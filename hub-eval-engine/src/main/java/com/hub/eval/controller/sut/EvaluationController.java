@@ -4,6 +4,7 @@ import com.hub.core.dto.eval.EvalRunRequest;
 import com.hub.core.dto.eval.EvalSuiteRequest;
 import com.hub.core.dto.eval.RubricDefinition;
 import com.hub.core.enums.Permission;
+import com.hub.core.enums.TaskStatus;
 import com.hub.core.vo.common.PageVO;
 import com.hub.core.vo.eval.EvalRunVO;
 import com.hub.core.vo.eval.EvalSampleScoreVO;
@@ -55,9 +56,11 @@ public class EvaluationController {
      */
     @GetMapping("/suites")
     public PageVO<EvalSuiteVO> suites(
-            @PathVariable String projectId, @RequestParam(defaultValue = "1") @Min(1) int page,
+            @PathVariable String projectId,
+            @RequestParam(defaultValue = "1") @Min(1) int page,
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int pageSize,
-            @RequestParam(defaultValue = "") @Size(max = 200) String query, HttpServletRequest request) {
+            @RequestParam(defaultValue = "") @Size(max = 200) String query,
+            HttpServletRequest request) {
         return service.suites(projectId, page, pageSize, query, request);
     }
 
@@ -71,7 +74,9 @@ public class EvaluationController {
      */
     @PostMapping("/suites")
     public EvalSuiteVO create(
-            @PathVariable String projectId, @Valid @RequestBody EvalSuiteRequest body, HttpServletRequest request) {
+            @PathVariable String projectId,
+            @Valid @RequestBody EvalSuiteRequest body,
+            HttpServletRequest request) {
         return service.createSuite(projectId, body, request);
     }
 
@@ -86,8 +91,10 @@ public class EvaluationController {
      */
     @PostMapping("/evaluations")
     public EvalRunVO submit(
-            @PathVariable String projectId, @RequestHeader("Idempotency-Key") String key,
-            @Valid @RequestBody EvalRunRequest body, HttpServletRequest request) {
+            @PathVariable String projectId,
+            @RequestHeader("Idempotency-Key") String key,
+            @Valid @RequestBody EvalRunRequest body,
+            HttpServletRequest request) {
         return service.submit(projectId, key, body, request);
     }
 
@@ -98,15 +105,19 @@ public class EvaluationController {
      * @param page 页码。
      * @param pageSize 页大小。
      * @param query 搜索词。
+     * @param status 可选的父级评测状态。
      * @param request 用户会话。
      * @return 项目评测分页。
      */
     @GetMapping("/evaluations")
     public PageVO<EvalRunVO> runs(
-            @PathVariable String projectId, @RequestParam(defaultValue = "1") @Min(1) int page,
+            @PathVariable String projectId,
+            @RequestParam(defaultValue = "1") @Min(1) int page,
             @RequestParam(defaultValue = "20") @Min(1) @Max(50) int pageSize,
-            @RequestParam(defaultValue = "") @Size(max = 200) String query, HttpServletRequest request) {
-        return service.runs(projectId, page, pageSize, query, request);
+            @RequestParam(defaultValue = "") @Size(max = 200) String query,
+            @RequestParam(required = false) TaskStatus status,
+            HttpServletRequest request) {
+        return service.runs(projectId, page, pageSize, query, status, request);
     }
 
     /**
@@ -134,14 +145,16 @@ public class EvaluationController {
      */
     @GetMapping("/evaluations/{id}/scores")
     public PageVO<EvalSampleScoreVO> scores(
-            @PathVariable String projectId, @PathVariable String id,
+            @PathVariable String projectId,
+            @PathVariable String id,
             @RequestParam(defaultValue = "1") @Min(1) int page,
-            @RequestParam(defaultValue = "20") @Min(1) @Max(100) int pageSize, HttpServletRequest request) {
+            @RequestParam(defaultValue = "20") @Min(1) @Max(100) int pageSize,
+            HttpServletRequest request) {
         return service.scores(projectId, id, page, pageSize, request);
     }
 
     /**
-     * 取消或恢复允许转换的实际子任务。
+     * 取消实际子任务、恢复断点或重新分发未提交的子任务。
      *
      * @param projectId 项目。
      * @param id 任务。
@@ -151,7 +164,9 @@ public class EvaluationController {
      */
     @PostMapping("/evaluations/{id}/{action:cancel|resume}")
     public EvalRunVO command(
-            @PathVariable String projectId, @PathVariable String id, @PathVariable String action,
+            @PathVariable String projectId,
+            @PathVariable String id,
+            @PathVariable String action,
             HttpServletRequest request) {
         return service.command(projectId, id, action, request);
     }
@@ -180,7 +195,9 @@ public class EvaluationController {
     @PostMapping("/evaluations/rubrics")
     @ResponseStatus(HttpStatus.CREATED)
     public RubricDefinition publish(
-            @PathVariable String projectId, @Valid @RequestBody RubricDefinition body, HttpServletRequest request) {
+            @PathVariable String projectId,
+            @Valid @RequestBody RubricDefinition body,
+            HttpServletRequest request) {
         ProjectAuthorizationFilter.require(request, projectId, Permission.EVAL_WRITE);
         return rubrics.publish(projectId, body);
     }

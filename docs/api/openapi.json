@@ -12600,7 +12600,7 @@
     },
     "/projects/{projectId}/evaluations": {
       "get": {
-        "summary": "分页读取评测任务",
+        "summary": "按搜索词和父级运行状态分页读取评测任务",
         "operationId": "get__projects_projectId_evaluations",
         "tags": [
           "evaluations"
@@ -12647,6 +12647,22 @@
               "type": "string"
             },
             "description": "按名称或相关资源名搜索"
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "QUEUED",
+                "PENDING",
+                "RUNNING",
+                "PAUSED",
+                "SUCCEEDED",
+                "FAILED",
+                "CANCELLED"
+              ]
+            }
           }
         ],
         "responses": {
@@ -21387,6 +21403,9 @@
                 "createdAt"
               ]
             }
+          },
+          "recentTasksAvailable": {
+            "type": "boolean"
           },
           "activities": {
             "type": "array",

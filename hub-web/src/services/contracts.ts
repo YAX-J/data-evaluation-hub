@@ -646,6 +646,7 @@ export const overviewSchema = z.object({
   completedTaskCount: count,
   gatePassRate: z.number().min(0).max(1).nullable(),
   recentTasks: z.array(overviewTaskSchema),
+  recentTasksAvailable: z.boolean().optional(),
   activities: z.array(activitySchema),
   trend: z.array(z.object({ date: z.string(), completed: count, failed: count })),
 });

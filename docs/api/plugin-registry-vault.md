@@ -67,7 +67,7 @@
 
 ## 已完成验收
 
-- 当时快照（2026-12-04）：仓库根目录 JDK 21 执行 mvn '-Pisolated-build,database-it' clean verify，276 项测试通过，零失败、零跳过，其中 19 项真实 PostgreSQL/HTTP 集成测试。当前默认构建为 `mvn -B -Pisolated-build clean verify`，450 项通过、1 项跳过。新增 V3 可从空库及已部署 V1 升级，旧迁移保持不变。
+- 当时快照（2026-12-04）：仓库根目录 JDK 21 执行 mvn '-Pisolated-build,database-it' clean verify，276 项测试通过，零失败、零跳过，其中 19 项真实 PostgreSQL/HTTP 集成测试。当前默认构建为 `mvn -B -Pisolated-build clean verify`，464 项通过、1 项跳过。新增 V3 可从空库及已部署 V1 升级，旧迁移保持不变。
 - 前端 npm run check 当时快照（2026-12-04）：类型、OpenAPI 一致性、26 项测试及生产构建通过。当前前端为 47 项测试，契约共 88 条路径 / 111 个操作，已实现范围以 [接口说明](./README.md) 为准。
 - 浏览器先使用无生产插件的实际执行服务验证真实空目录，再显式加载 test 源码的 BrowserFixtureOperator，验证 ServiceLoader 发现、项目登记、动态数值表单成功、JSON 非法参数返回路径/关键字及停用后禁用校验。测试 provider 不进入生产 JAR。
 - 凭证创建、替换、停用、启用和重包均经真实浏览器/HTTP/数据库完成；稳定引用不变，修订依次从 1 增至 5，列表只显示固定掩码。替换表单不预填原秘密；切换另一项目后列表和新建输入均为空。修复并复验首次打开凭证弹窗默认类型丢失的问题。

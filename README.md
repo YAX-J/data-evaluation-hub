@@ -49,7 +49,7 @@ mvn -B -Pisolated-build clean verify
 mvn dependency:tree -Dverbose
 ```
 
-默认构建的 reactor 共 11 个 Maven 工程（根 POM + 10 个子模块，`hub-sdk` 下含 Starter 与 CLI，R5 新增 `hub-infra`），实测 450 项测试通过、0 失败、0 错误、1 跳过（PDF 中文字体用例，需 `HUB_IT_REPORT_PDF_FONT`）。`verify` 同时执行 Spotless、Checkstyle 与 JaCoCo 报告，任一样式违规都会失败。默认构建**不执行** 11 个 `*IT` 集成用例：真实 PostgreSQL/HTTP、数据集上传与中间件用例需分别叠加 `database-it`、`dataset-it`、`middleware-it` profile，并显式提供专用测试库与对象存储；容器沙箱用例需 `HUB_IT_SANDBOX_IMAGE` 和可用 Docker；百万行基准需 `HUB_IT_CLICKHOUSE_LOCAL` 与 `HUB_IT_BENCHMARK=1`。`isolated-build` 在独立目录构建和运行，避免本机已运行服务占用默认 JAR 或日志。
+默认构建覆盖 11 个 Maven 工程（根 POM 与 10 个子模块）。`verify` 执行 Spotless、Checkstyle 和 JaCoCo 报告。使用 `database-it`、`dataset-it` 和 `middleware-it` profile 运行对应的 `*IT` 用例，并配置所需的专用测试库、对象存储和服务地址。`DockerSandboxIT` 需要可用 Docker 和 `HUB_IT_SANDBOX_IMAGE`。百万行基准需要 `HUB_IT_CLICKHOUSE_LOCAL` 与 `HUB_IT_BENCHMARK=1`。`isolated-build` 将产物写入独立目录，避免现有服务占用 JAR 或日志。
 
 后端统一采用 **Spring Boot 注解开发**，模型使用 Lombok `@Data`。`hub-core` 集中定义领域模型、DTO、VO、BO、数据契约和接口规范，模型仅检查字段约束并维护集合不可变性；业务服务、内部客户端与 SDK 直接依赖 core 复用，业务服务另依赖 `hub-infra` 复用共享安全过滤器与 SQL 注入策略。`hub-pipeline` 的 `DataSampleService`、`DataContractService` 实现样本指纹和字段映射；`hub-control-plane` 的 `DatasetVersionService` 校验版本血缘与存储地址。业务服务使用 `@Service` / `@Validated`，自动配置位于各业务模块。
 
@@ -61,20 +61,25 @@ mvn dependency:tree -Dverbose
 mvn -B -Pisolated-build spotless:apply     # 清理未使用导包、行尾空白并补文件尾换行
 mvn -B -Pisolated-build spotless:check     # verify 阶段自动执行
 mvn -B -Pisolated-build checkstyle:check   # verify 阶段自动执行，配置见 config/checkstyle.xml
-pwsh -NoProfile -File scripts/Verify-All.ps1
+pwsh -NoProfile -File scripts/Verify-All.ps1 -IncludeEndToEnd
+pwsh -NoProfile -File scripts/Verify-All.ps1 -Strict -SkipDocker -IncludeEndToEnd
 ```
 
-`Verify-All.ps1` 逐项执行构建与单测、SDK 依赖边界、`database-it`/`dataset-it`/`middleware-it`、ClickHouse 百万行基准、Docker 编排与沙箱（有 docker 命令时）以及前端检查；缺少环境变量的步骤明确标记为跳过，不会当作通过。`scripts/Start-LocalServices.ps1` 从 `target/local-services` 的最新构建目录以 `nacos,middleware` profile 启动四个服务并写 PID/日志，`scripts/Stop-LocalServices.ps1` 按 PID 文件或 8080~8083 端口停止本仓库进程。
+`Verify-All.ps1` 逐项执行构建与单测、SDK 依赖边界、各集成测试 profile、ClickHouse 基准、Docker 编排与沙箱以及前端检查。加上 `-IncludeEndToEnd` 会检查 E2E 所需配置并运行 Playwright。脚本在汇总中列出缺少依赖而跳过的步骤。
+
+`-Strict` 要求已选步骤及其测试全部执行。步骤失败返回 1，只有环境或 Maven 用例跳过时返回 2。`-SkipDocker` 可显式选择非容器验收范围。
+
+`scripts/Start-LocalServices.ps1` 需要 PowerShell 7.4 或更新版本。脚本从 `target/local-services` 选取最新构建，按各服务所需变量启动四个 `nacos,middleware` 进程并写入 PID 和日志。使用 `-Profiles 'local,middleware'` 可在隔离测试环境直连。`scripts/Stop-LocalServices.ps1` 可根据 PID 文件停止这些进程。加工和评测只接收各自的内部服务凭证，控制面检查两套轮换候选互不重叠。
 
 ## 微服务启动
 
 根 POM 锁定 Spring Boot 3.5.15、Spring Cloud 2025.0.3 与 Spring Cloud Alibaba 2025.0.0.0，保留 Java 21。先执行 `mvn -B -Pisolated-build clean package`，然后分别运行四个 JAR：
 
 ```powershell
-java -jar hub-control-plane/target/hub-control-plane-0.1.0-SNAPSHOT.jar
-java -jar hub-pipeline/target/hub-pipeline-0.1.0-SNAPSHOT.jar
-java -jar hub-eval-engine/target/hub-eval-engine-0.1.0-SNAPSHOT.jar
-java -jar hub-gateway/target/hub-gateway-0.1.0-SNAPSHOT.jar
+java -jar target/isolated-build/hub-control-plane/hub-control-plane-0.1.0-SNAPSHOT.jar
+java -jar target/isolated-build/hub-pipeline/hub-pipeline-0.1.0-SNAPSHOT.jar
+java -jar target/isolated-build/hub-eval-engine/hub-eval-engine-0.1.0-SNAPSHOT.jar
+java -jar target/isolated-build/hub-gateway/hub-gateway-0.1.0-SNAPSHOT.jar
 ```
 
 默认 `local` 模式直连，网关 8080、控制面 8081、加工 8082、评测 8083；各服务的 `/actuator/health` 可独立探活，业务服务提供 `/v3/api-docs`。`nacos` 模式启用注册与必需的远程配置导入。core、clients、infra、SDK 不作为服务启动。
@@ -85,7 +90,7 @@ java -jar hub-gateway/target/hub-gateway-0.1.0-SNAPSHOT.jar
 
 三个业务服务增加显式 `middleware` profile，可与 `local` / `nacos` 组合。PostgreSQL 使用独立数据库和 Flyway 迁移；Redis、Kafka、MinIO/S3 和 ClickHouse 从本机私有配置或受控配置中心取得实际地址。默认调试模式不要求外部中间件。
 
-复制 `config/middleware.env.example` 为已忽略的 `config/middleware.env.local`，填写实际参数后，在每个业务服务启动窗口运行 `scripts/Use-Middleware.ps1`。管理员初始化、真实 PostgreSQL 集成测试、权限与就绪验证见 [中间件与数据库接入](./docs/architecture/中间件与数据库接入.md)。当前采用连接已有服务的方式；实际连接信息与专用测试库尚待提供。
+复制 `config/middleware.env.example` 为已忽略的 `config/middleware.env.local` 并填写已有中间件的参数。使用 `scripts/Start-LocalServices.ps1` 启动四个服务，让各进程接收对应配置。管理员初始化、打包启动、真实 PostgreSQL 集成测试和就绪验证见 [中间件与数据库接入](./docs/architecture/中间件与数据库接入.md)。
 
 ## 控制面持久层
 
@@ -105,15 +110,14 @@ D5 已实现基础清洗、过滤、分层配额、精确与 MinHash/LSH 近重�
 
 ## 已知缺口与未验证项
 
-已完成并验证：后端默认构建覆盖 10 个子模块（根 POM 共 11 个 Maven 工程）、450 项测试通过、1 项跳过；前端格式、类型、契约、47 项单测与生产构建通过；`hub-infra` 抽取、R3 隐私证据、R4 内部凭证与审计、R5 概览与只读模型、R6 控制台功能、R7 工程护栏均已落地。
+默认构建共有 465 项后端用例，其中中文 PDF 导出用例需要受支持的 `HUB_IT_REPORT_PDF_FONT`。前端通过格式、类型、OpenAPI 契约、47 项单测及生产构建。验收范围和退出码见上方工程护栏。
 
 以下不能按已验证理解：
 
-- 集成测试：`database-it`、`dataset-it`、`middleware-it` 需要专用 PostgreSQL/MinIO 与已运行服务地址，本机未执行；`scripts/Verify-All.ps1` 在缺少环境变量时明确跳过。
+- 本机非 Docker 验收已覆盖 34 项 `database-it`、10 项 `dataset-it`、8 项 `middleware-it`。测试使用隔离 PostgreSQL 和 Redis，以及本机 MinIO、Kafka 和 ClickHouse，四服务通过 `local,middleware` 直连。
 - 容器沙箱：本机无 Docker，`DockerSandboxIT` 与 Compose 编排未实机验证。
-- 百万行基准：`ReportQueriesBenchmarkIT` 受 `HUB_IT_CLICKHOUSE_LOCAL` + `HUB_IT_BENCHMARK=1` 门控，本机未执行。
-- 端到端：Playwright 5 条用例已配置，`E2E_*` 未提供且本机后端为旧构建，未执行。
-- 运行态：本机 8080~8083 仍是旧 JAR，D7~D12 接口需按 R2 升级后复验。
+- `ReportQueriesBenchmarkIT` 验证评分与工程指标确实聚合一百万行，记录 ClickHouse SQL 执行耗时和本地 CLI 总耗时。
+- Playwright 的 5 条串行用例已在直连环境通过，推理使用本机 HTTP 被测端点。实跑需要配置 `E2E_BASE_URL`、`E2E_USERNAME`、`E2E_PASSWORD` 和 `E2E_SUT_ENDPOINT`。
 - 生产交付：`docker/postgres`、`docker/clickhouse`、`docker/minio` 与 `deploy/k8s`、`deploy/observability` 不随仓库交付；`docker/README.md` 已删除虚构引用。
 
 ## 核心文档与扩展指南

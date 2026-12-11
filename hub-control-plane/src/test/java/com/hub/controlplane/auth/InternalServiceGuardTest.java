@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+
 import com.hub.controlplane.config.GovernanceProperties;
 import com.hub.controlplane.service.auth.InternalCaller;
 import com.hub.controlplane.service.auth.InternalScope;
@@ -33,6 +34,23 @@ class InternalServiceGuardTest {
                         InternalCaller.EVAL_ENGINE.getServiceId(), List.of(EVAL_TOKEN)));
 
         return properties;
+    }
+
+    /** 两个调用方的轮换窗口发生交集时，授权和凭证装载均失败关闭。 */
+    @Test
+    void rejectsOverlappingRotationCandidates() {
+        var properties = properties();
+        properties.setServiceTokens(Map.of(
+                InternalCaller.PIPELINE.getServiceId(), List.of(PIPELINE_TOKEN),
+                InternalCaller.EVAL_ENGINE.getServiceId(), List.of(EVAL_TOKEN, PIPELINE_TOKEN)));
+        var guard = new InternalServiceGuard(properties);
+
+        for (var caller : List.of(InternalCaller.PIPELINE, InternalCaller.EVAL_ENGINE)) {
+            var error = assertThrows(HubException.class, () -> guard.require(caller.getServiceId(), PIPELINE_TOKEN));
+            assertEquals(ErrorCode.SERVICE_UNAVAILABLE, error.getErrorCode());
+            assertFalse(error.getMessage().contains(PIPELINE_TOKEN));
+            assertThrows(HubException.class, () -> guard.candidates(caller));
+        }
     }
 
     /** 未知调用方不能凭任意密钥进入内部接口。 */

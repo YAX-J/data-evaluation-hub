@@ -314,13 +314,15 @@
         VALUES (#{entity.id},#{projectId},#{entity.versionId},#{entity.reviewedBy},#{entity.privacyPassed},#{entity.leakagePassed},#{entity.reason})
     </insert>
 
-    <!-- 只追加 V8 前遗留的发布版本确认，拒绝改写已有证据。 -->
+    <!-- 只为证据缺失或只有 V8 旧标签证据的发布快照追加确认。 -->
     <insert id="insertHistoricalAttestation">
         INSERT INTO dataset_version_privacy_attestations(project_id,dataset_id,version_id,attested_by,reason)
         SELECT project_id,dataset_id,version_id,#{subject},#{reason}
         FROM dataset_versions
         WHERE project_id=#{projectId} AND dataset_id=#{datasetId} AND version_id=#{versionId}
-          AND status='PUBLISHED' AND privacy_status='PASSED' AND privacy_evidence_kind IS NULL
+          AND status='PUBLISHED' AND privacy_status='PASSED'
+          AND (privacy_evidence_kind IS NULL
+            OR (privacy_evidence_kind='OPERATOR_REDACTION' AND privacy_verified_content_hash IS NULL))
         ON CONFLICT (project_id,version_id) DO NOTHING
     </insert>
 

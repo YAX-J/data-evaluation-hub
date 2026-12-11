@@ -35,6 +35,9 @@ public final class EvalRunSnapshot {
     @NotNull
     private final OffsetDateTime createdAt;
 
+    /** 子任务分发失败时保存的安全错误码，成功分发后为空。 */
+    private final String submissionError;
+
     /**
      * 构建不可修改的评测任务快照，检查必填字段并复制被测版本关联。
      *
@@ -43,6 +46,7 @@ public final class EvalRunSnapshot {
      * @param requestHash 规范请求指纹。
      * @param children 被测版本到控制面任务标识的关联。
      * @param createdAt 评测任务创建时间。
+     * @param submissionError 子任务分发失败码。
      * @throws com.hub.core.exception.HubException 字段不满足构造约束时抛出。
      */
     @JsonCreator
@@ -52,11 +56,27 @@ public final class EvalRunSnapshot {
             @JsonProperty("request") EvalRunRequest request,
             @JsonProperty("requestHash") String requestHash,
             @JsonProperty("children") Map<String, String> children,
-            @JsonProperty("createdAt") OffsetDateTime createdAt) {
+            @JsonProperty("createdAt") OffsetDateTime createdAt,
+            @JsonProperty("submissionError") String submissionError) {
         this.id = ContractChecks.text(id, "id");
         this.request = ContractChecks.required(request, "request");
         this.requestHash = ContractChecks.text(requestHash, "requestHash");
         this.children = ContractChecks.map(children, "children");
         this.createdAt = ContractChecks.required(createdAt, "createdAt");
+        this.submissionError = submissionError;
+    }
+
+    /**
+     * 创建没有分发错误的任务快照。
+     *
+     * @param id 父运行 ID。
+     * @param request 固定输入。
+     * @param requestHash 输入指纹。
+     * @param children 已经关联的子任务。
+     * @param createdAt 创建时间。
+     */
+    public EvalRunSnapshot(
+            String id, EvalRunRequest request, String requestHash, Map<String, String> children, OffsetDateTime createdAt) {
+        this(id, request, requestHash, children, createdAt, null);
     }
 }

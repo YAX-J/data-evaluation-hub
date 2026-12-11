@@ -46,7 +46,7 @@ D1/D2 当时仅内置 DATASET_IMPORT Worker（D3 增加 LEAKAGE_SCAN，D4/D7 起
 
 验收覆盖状态机、幂等冲突、配额与并发取消、租约隔离和恢复；导入格式/大小/深度、映射必填、真实 PostgreSQL 与 MinIO 分片、发布冻结、跨项目访问、分支/标签及 Diff。
 
-- 当时快照（D2 验收）：根目录 JDK 21 `mvn '-Pisolated-build,database-it' verify`，294 项通过，包括 272 项单元测试和 22 项真实 PostgreSQL/HTTP 测试；新增历史 PUBLISHED 快照从 V1 升级至 V5 的保护验证。另有下述 5 项 D2 真实用例，总计 299 项不同用例。依赖树检查通过，无业务实现模块相互依赖。当前默认构建为 `mvn -B -Pisolated-build clean verify`，450 项通过、1 项跳过。
+- 当时快照（D2 验收）：根目录 JDK 21 `mvn '-Pisolated-build,database-it' verify`，294 项通过，包括 272 项单元测试和 22 项真实 PostgreSQL/HTTP 测试；新增历史 PUBLISHED 快照从 V1 升级至 V5 的保护验证。另有下述 5 项 D2 真实用例，总计 299 项不同用例。依赖树检查通过，无业务实现模块相互依赖。当前默认构建为 `mvn -B -Pisolated-build clean verify`，464 项通过、1 项跳过。
 - D2：`mvn '-Pisolated-build,dataset-it' verify`，要求显式设置专用 `HUB_IT_PG_URL/USERNAME/PASSWORD`、`HUB_IT_S3_ENDPOINT/ACCESS_KEY/SECRET_KEY`；测试创建随机 Schema 和私有版本桶，结束时只清理自己创建的资源。5 项真实用例包含 512 MiB JVM 中十万行导入、租约过期重领、旧 Worker 隔离及无重复样本恢复。
 - 前端：`npm run format:check` 与 `npm run check`，当时快照（2026-12-04）覆盖类型、OpenAPI 同步、28 项测试和生产构建。
 - 浏览器真实联调：创建测试项目/数据集、上传 JSONL、轮询、Parquet 样本正文预览、审核失败拦截发布、通过后发布、刷新恢复状态、绑定 dev 分支及同版本 Diff（unchanged=1）。未使用模拟 API 或模拟成功数据。

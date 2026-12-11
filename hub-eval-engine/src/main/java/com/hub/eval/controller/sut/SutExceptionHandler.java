@@ -1,5 +1,8 @@
 package com.hub.eval.controller.sut;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.hub.core.enums.ErrorCode;
 import com.hub.core.exception.HubException;
 import com.hub.core.vo.common.ApiErrorVO;
 import feign.FeignException;
@@ -17,6 +20,9 @@ import org.springframework.web.method.annotation.HandlerMethodValidationExceptio
 @RestControllerAdvice
 public class SutExceptionHandler {
 
+    /** 仅识别已知远端错误码，响应始终使用本地安全文案。 */
+    private static final ObjectMapper ERRORS = new ObjectMapper();
+
     /**
      * 保留稳定领域错误码及语义状态。
      *
@@ -30,7 +36,7 @@ public class SutExceptionHandler {
                     case UNAUTHENTICATED -> 401;
                     case FORBIDDEN -> 403;
                     case NOT_FOUND -> 404;
-                    case CONFLICT -> 409;
+                    case CONFLICT, PRIVACY_EVIDENCE_REQUIRED -> 409;
                     case QUOTA_EXCEEDED, RATE_LIMITED -> 429;
                     case SERVICE_UNAVAILABLE -> 503;
                     default -> 422;
@@ -51,6 +57,10 @@ public class SutExceptionHandler {
      */
     @ExceptionHandler(FeignException.class)
     public ResponseEntity<ApiErrorVO> remote(FeignException exception) {
+        if (exception.status() == 409 && needsPrivacyEvidence(exception.contentUTF8())) {
+            return domain(new HubException(ErrorCode.PRIVACY_EVIDENCE_REQUIRED,
+                    "评测版本缺少隐私证据，请到数据集版本列表补录隐私确认或发布新版本后重试。"));
+        }
         int status =
                 Set.of(401, 403, 404, 409, 422, 429).contains(exception.status())
                         ? exception.status()
@@ -61,6 +71,24 @@ public class SutExceptionHandler {
                                 "CONTROL_PLANE_REJECTED",
                                 "控制面拒绝当前操作或暂不可用",
                                 UUID.randomUUID().toString()));
+    }
+
+    /**
+     * 只识别约定的历史隐私错误，其他上游正文沿用通用错误处理。
+     *
+     * @param body 上游错误正文。
+     * @return 控制面明确要求恢复隐私证据时为真。
+     */
+    private boolean needsPrivacyEvidence(String body) {
+        if (body.isBlank() || body.length() > 4096) {
+            return false;
+        }
+        try {
+            var node = ERRORS.readTree(body);
+            return node != null && ErrorCode.PRIVACY_EVIDENCE_REQUIRED.name().equals(node.path("code").asText());
+        } catch (JsonProcessingException exception) {
+            return false;
+        }
     }
 
     /**

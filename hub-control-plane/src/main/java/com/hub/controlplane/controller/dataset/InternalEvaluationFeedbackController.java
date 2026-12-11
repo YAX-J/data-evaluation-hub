@@ -16,6 +16,7 @@ import com.hub.core.enums.TaskType;
 import com.hub.core.exception.HubException;
 import com.hub.core.vo.dataset.DatasetSampleVO;
 import com.hub.core.vo.dataset.DatasetVersionVO;
+import com.hub.core.vo.eval.EvalChildObservation;
 import com.hub.core.vo.task.TaskRunVO;
 import io.swagger.v3.oas.annotations.Hidden;
 import jakarta.servlet.http.HttpServletRequest;
@@ -91,6 +92,47 @@ public class InternalEvaluationFeedbackController {
         guard.require(InternalScope.EVALUATION_REPORTING, caller, token);
         access.require(projectId, Permission.PROJECT_READ);
         return tasks.completedInferenceIds(projectId, request.getTaskIds());
+    }
+
+    /**
+     * 为已授权的项目评测读取一批真实子任务状态。
+     *
+     * @param projectId 项目。
+     * @param caller 评测服务标识。
+     * @param token 评测服务凭证。
+     * @param request 有界任务 ID 集合。
+     * @return 不含租约和输入载荷的子任务状态。
+     */
+    @PostMapping("/task-states")
+    public List<TaskRunVO> states(
+            @PathVariable String projectId,
+            @RequestHeader(value = "X-Hub-Service", required = false) String caller,
+            @RequestHeader(value = "X-Hub-Service-Token", required = false) String token,
+            @Valid @RequestBody ReportTaskScopeRequest request) {
+        guard.require(InternalScope.EVALUATION_REPORTING, caller, token);
+        access.require(projectId, Permission.PROJECT_READ);
+        return tasks.inferenceStates(projectId, request.getTaskIds()).stream()
+                .map(entity -> TaskConverter.row(entity).getView())
+                .toList();
+    }
+
+    /**
+     * 为评测恢复协调器返回已接收的子任务，覆盖发送成功但关联未写回的情况。
+     *
+     * @param projectId 固定项目范围。
+     * @param caller 调用方标识。
+     * @param token 评测服务凭证。
+     * @param request 待核对的父运行标识。
+     * @return 能够绑定原提交者和请求键的最小状态投影。
+     */
+    @PostMapping("/reconcile")
+    public List<EvalChildObservation> reconcile(
+            @PathVariable String projectId,
+            @RequestHeader(value = "X-Hub-Service", required = false) String caller,
+            @RequestHeader(value = "X-Hub-Service-Token", required = false) String token,
+            @Valid @RequestBody ReportTaskScopeRequest request) {
+        guard.require(InternalScope.EVALUATION_REPORTING, caller, token);
+        return tasks.evaluationChildren(projectId, request.getTaskIds());
     }
 
     /**

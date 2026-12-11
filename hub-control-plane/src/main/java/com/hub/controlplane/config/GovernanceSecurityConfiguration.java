@@ -166,6 +166,7 @@ public class GovernanceSecurityConfiguration {
                                                 "/internal/v1/projects/*/tasks/*/observations",
                                                 "/internal/v1/projects/*/pipeline-tasks/**",
                                                 "/internal/v1/projects/*/inference-tasks/*/samples",
+                                                "/internal/v1/projects/*/evaluation-reporting/reconcile",
                                                 "/internal/v1/projects/*/evaluation-reporting/gate-evidence/*",
                                                 "/internal/v1/projects/*/inference-tasks/*/credential")
                                         .permitAll()

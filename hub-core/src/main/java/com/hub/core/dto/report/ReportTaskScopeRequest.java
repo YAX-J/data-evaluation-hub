@@ -8,14 +8,17 @@ import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
-/** 批量查询同项目已完成的推理子任务。 */
+/** 批量查询同项目推理任务的受限请求。 */
 @Data
 @NoArgsConstructor
 @AllArgsConstructor
 public class ReportTaskScopeRequest {
 
+    /** 单次任务状态查询的最大批量。 */
+    public static final int MAX_TASK_IDS = 256;
+
     /** 待验证的真实异步任务标识。 */
     @NotEmpty
-    @Size(max = 256)
+    @Size(max = MAX_TASK_IDS)
     private List<@NotBlank @Size(max = 128) String> taskIds;
 }

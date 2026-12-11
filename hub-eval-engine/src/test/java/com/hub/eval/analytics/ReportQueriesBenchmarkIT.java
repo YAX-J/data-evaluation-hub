@@ -1,5 +1,6 @@
 package com.hub.eval.analytics;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -16,6 +17,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Pattern;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.api.io.TempDir;
@@ -37,12 +39,18 @@ class ReportQueriesBenchmarkIT {
     /** 单次聚合查询允许的最大耗时（毫秒）。 */
     private static final long MAX_QUERY_MILLIS = 1_000L;
 
+    /** ClickHouse Local 在标准错误输出每条查询的执行秒数。 */
+    private static final Pattern QUERY_TIME = Pattern.compile("(?m)^(\\d+\\.\\d+)\\s*$");
+
+    /** 当前一次报告请求累计的 SQL 执行毫秒数。 */
+    private long queryMillis;
+
     /** 表结构、脚本与数据文件的独立临时目录。 */
     @TempDir
     Path directory;
 
     /**
-     * 物化观测列后测量报告聚合 SQL 的耗时，确保百万行明细查询仍在 1 秒内。
+     * 物化观测列后测量百万行报告聚合 SQL，单独记录启动本地 CLI 的开销。
      *
      * @throws Exception 准备数据或执行查询失败。
      */
@@ -71,8 +79,10 @@ class ReportQueriesBenchmarkIT {
         when(client.hasStoredReportObservation()).thenReturn(true);
         var reports = new ReportQueries(client, new ObjectMapper());
 
-        long metricsMillis = measure(() -> reports.metrics("project", List.of("target")));
-        long engineeringMillis = measure(() -> reports.engineering("project", List.of("target")));
+        var tasks = List.of("benchmark-task");
+        long metricsMillis = measure(() -> assertEquals(rows, reports.metrics("project", tasks).getFirst().path("size").asInt()));
+        long engineeringMillis = measure(() ->
+                assertEquals(rows, reports.engineering("project", tasks).getFirst().path("predictions").asInt()));
 
         System.out.printf(
                 "ClickHouse 百万行基准：rows=%d metrics=%dms engineering=%dms%n",
@@ -115,7 +125,7 @@ class ReportQueriesBenchmarkIT {
                  prediction_json, scores, latency_ms, ttft_ms, event_month, observed_at, revision)
                 SELECT
                     'project',
-                    'task-' || toString(intDiv(number, 1000)),
+                    'benchmark-task',
                     'target',
                     repeat('0', 64),
                     'sample-' || toString(number),
@@ -125,7 +135,7 @@ class ReportQueriesBenchmarkIT {
                     map('score', toFloat64(number %% 100) / 100),
                     toUInt32(10 + number %% 990),
                     toUInt32(5 + number %% 50),
-                    '2026-12',
+                    toDate('2026-12-01'),
                     toDateTime('2026-12-08 00:00:00'),
                     toUInt32(1)
                 FROM numbers(%d)
@@ -134,17 +144,19 @@ class ReportQueriesBenchmarkIT {
     }
 
     /**
-     * 执行一次查询并返回耗时毫秒。
+     * 执行一次报告请求，返回 ClickHouse 实际执行 SQL 的累计毫秒数。
      *
      * @param action 查询动作。
-     * @return 耗时毫秒。
+     * @return SQL 执行耗时毫秒。
      * @throws Exception 查询失败。
      */
     private long measure(ThrowingAction action) throws Exception {
+        queryMillis = 0;
         long started = System.nanoTime();
         action.run();
-
-        return TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
+        System.out.printf("ClickHouse SQL=%dms，含 CLI 进程=%dms%n", queryMillis,
+                TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started));
+        return queryMillis;
     }
 
     /**
@@ -166,11 +178,12 @@ class ReportQueriesBenchmarkIT {
 
         Path query = Files.createTempFile(directory, "query-", ".sql");
         Files.writeString(query, sql);
-        int threads = Math.max(1, Runtime.getRuntime().availableProcessors());
+        int threads = Math.min(4, Runtime.getRuntime().availableProcessors());
         command.addAll(
                 List.of(
                         executable,
                         "local",
+                        "--time",
                         "--max_threads=" + threads,
                         "--path",
                         cliPath(directory.resolve("data"), wsl),
@@ -186,9 +199,16 @@ class ReportQueriesBenchmarkIT {
             process.destroyForcibly();
             throw new IOException("ClickHouse Local 查询超时");
         }
+        // WSL 启动提示可能使用 Windows 编码，ClickHouse 查询计时与报错仍可按行提取。
+        String diagnostics = new String(Files.readAllBytes(stderr), StandardCharsets.UTF_8).replace("\0", "");
         if (process.exitValue() != 0) {
-            throw new AssertionError(Files.readString(stderr, StandardCharsets.UTF_8) + "\n" + sql);
+            throw new AssertionError(diagnostics + "\n" + sql);
         }
+        var timing = QUERY_TIME.matcher(diagnostics);
+        if (!timing.find()) {
+            throw new AssertionError("ClickHouse Local 未返回查询执行时间：" + diagnostics);
+        }
+        queryMillis += Math.round(Double.parseDouble(timing.group(1)) * 1000);
 
         return Files.readString(stdout, StandardCharsets.UTF_8);
     }

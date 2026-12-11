@@ -2,15 +2,15 @@
 
 基于 Java 21 + Spring Boot 3.x 的平台控制面服务，负责多租户隔离、数据集资产与版本血缘、任务编排及插件治理。
 
-## 包职责规划
+## 包职责
 
 - `controller/auth`、`controller/project`、`controller/registry`、`controller/credential`、`controller/common`：会话、项目、插件与只写凭证 HTTP 入口
 - `service/auth`、`service/project`、`service/registry`、`service/credential` 与 `service/impl`：业务、事务及服务层 RBAC
 - `mapper/auth`、`mapper/project`、`mapper/registry`、`mapper/credential`：只访问本服务拥有的表；凭证 Mapper 仅接收元数据和密文
-- `com.hub.controlplane.dataset`：数据集注册、不可变版本快照（Commit/Branch/Tag）、防泄漏检测与血缘 DAG 服务
-- `com.hub.controlplane.orchestration`：DAG 加工流水线与评测任务的异步调度编排（Temporal Java SDK / 状态机）
+- `controller.dataset`、`service.dataset`、`service.impl.dataset`、`mapper.dataset`、`converter.dataset`：数据集 API、不可变版本、防泄漏与血缘
+- `controller.task`、`service.task`、`service.impl.task`、`mapper.task`：持久化异步任务和租约调度
 - `service/registry`：通过 clients 读取真实执行目录、冻结登记快照并离线校验 Schema
-- `com.hub.controlplane.infrastructure`：PostgreSQL 持久化、MinIO/S3 对象存储、Redis 缓存与 Kafka 事件总线
+- 通用项目授权和 SQL 策略由 `hub-infra` 的 `com.hub.infra.security.ProjectAuthorizationFilter` 和 `com.hub.infra.persistence.ProjectScopedSqlInjector` 提供
 - `resources/db/migration`：Flyway 数据库版本迁移脚本目录
 
 ## D1/D2 持久化任务与数据集（2026-12-04）
@@ -37,7 +37,7 @@ F2.1 接口、角色矩阵、归档及配额语义见 [控制面契约](../docs/
 
 默认根目录 `mvn test` 验证单元测试及本地 HTTP 协议。已有服务占用默认 JAR 或日志时，使用 `mvn -Pisolated-build clean verify`，产物写入根目录 `target/isolated-build/<模块名>`。显式提供专用 `HUB_IT_PG_URL / USERNAME / PASSWORD` 后，`mvn '-Pisolated-build,database-it' clean verify` 额外验证真实 PostgreSQL、会话、HTTP 权限和并发预占；测试只操作自行创建的随机 Schema。
 
-`com.hub.controlplane.dataset.DatasetVersionService` 承接从 core 模型迁出的业务校验，使用 `@Service` / `@Validated`，由本模块的 `HubControlPlaneAutoConfiguration` 注册。
+`com.hub.controlplane.service.dataset.DatasetVersionService` 承接从 core 模型迁出的业务校验，使用 `@Service` / `@Validated`，由本模块的 `HubControlPlaneAutoConfiguration` 注册。
 
 - `validateVersion(DatasetVersion)`：父版本不得重复或引用自身；存储 URI 须为绝对地址，禁止用户信息、查询参数和片段。
 - `validateLineage(LineageEdge)`：父、子版本不得相同。

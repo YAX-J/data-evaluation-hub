@@ -201,8 +201,18 @@ public class SutRegistryService {
         adapters.validate(target.getAdapterId(), config);
         String hash = adapters.require(target.getAdapterId()).canonicalConfigHash(config);
         return control.submitInference(authorization.getInternalToken(), project, http.getHeader("Cookie"),
-                http.getHeader("X-XSRF-TOKEN"), "sut-inference:" + SutFingerprint.hash(key),
+                http.getHeader("X-XSRF-TOKEN"), inferenceKey(key),
                 new InferenceSubmission(request, config.getCredentialRef(), hash, suiteId, evalRunId, samplePercent));
+    }
+
+    /**
+     * 生成控制面提交键，恢复流程用相同规则识别已接收的任务。
+     *
+     * @param key 评测服务内的原始幂等键。
+     * @return 控制面接受的任务幂等键。
+     */
+    public static String inferenceKey(String key) {
+        return "sut-inference:" + SutFingerprint.hash(key);
     }
 
     /**

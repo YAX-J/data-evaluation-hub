@@ -302,20 +302,30 @@ public class ArenaService {
         ProjectAuthorizationFilter.require(http, project, Permission.EVAL_WRITE);
         var records = jdbc.queryForList("""
                 SELECT consensus, judge_outcome FROM evaluation_arena_pairs
-                WHERE project_id = :project AND eval_task_id = :evaluation AND state = 'CLOSED' AND judge_outcome IS NOT NULL
+                WHERE project_id = :project AND eval_task_id = :evaluation AND state = 'CLOSED'
+                  AND judge_outcome IN ('LEFT_WIN', 'RIGHT_WIN', 'TIE')
+                  AND consensus IN ('FIRST', 'SECOND', 'TIE')
                 ORDER BY pair_id LIMIT 10000
                 """, Map.of("project", project, "evaluation", evaluation));
         var automated = new ArrayList<PairwiseOutcome>();
         var humans = new ArrayList<PairwiseOutcome>();
         for (var row : records) {
-            var machine = PairwiseOutcome.valueOf((String) row.get("judge_outcome"));
-            if (machine != PairwiseOutcome.NEEDS_REVIEW) {
+            var machine = switch ((String) row.get("judge_outcome")) {
+                case "LEFT_WIN" -> PairwiseOutcome.LEFT_WIN;
+                case "RIGHT_WIN" -> PairwiseOutcome.RIGHT_WIN;
+                case "TIE" -> PairwiseOutcome.TIE;
+                case null, default -> null;
+            };
+            // BOTH_BAD 只来自人工闭环，当前自动裁判使用胜负与平局的标签集合。
+            var human = switch ((String) row.get("consensus")) {
+                case "FIRST" -> PairwiseOutcome.LEFT_WIN;
+                case "SECOND" -> PairwiseOutcome.RIGHT_WIN;
+                case "TIE" -> PairwiseOutcome.TIE;
+                case null, default -> null;
+            };
+            if (machine != null && human != null) {
                 automated.add(machine);
-                humans.add(switch ((String) row.get("consensus")) {
-                    case "FIRST" -> PairwiseOutcome.LEFT_WIN;
-                    case "SECOND" -> PairwiseOutcome.RIGHT_WIN;
-                    default -> PairwiseOutcome.TIE;
-                });
+                humans.add(human);
             }
         }
         var result = new LinkedHashMap<String, Object>();

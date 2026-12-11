@@ -85,6 +85,28 @@ public class SutHttpTransport {
             String accept,
             Supplier<byte[]> credential,
             ResponseReader<T> reader) {
+        return exchange(config, body, accept, credential, AuthorizationFormat.BEARER, reader);
+    }
+
+    /**
+     * 以指定 Authorization 格式调用目标，沿用凭证绑定、HTTPS 与响应脱敏校验。
+     *
+     * @param config 固定调用配置。
+     * @param body 请求体。
+     * @param accept 允许的响应类型。
+     * @param credential 延迟取密。
+     * @param format 已校验的鉴权格式。
+     * @param reader 响应解码。
+     * @param <T> 响应类型。
+     * @return 已解码响应。
+     */
+    <T> T exchange(
+            SutConfig config,
+            Map<String, Object> body,
+            String accept,
+            Supplier<byte[]> credential,
+            AuthorizationFormat format,
+            ResponseReader<T> reader) {
         var endpoint = config.getEndpoint();
         policy.requireCredentialDestination(config);
         var addresses = policy.resolve(endpoint, false, config.getCredentialRef() != null);
@@ -106,7 +128,8 @@ public class SutHttpTransport {
             rateLimiter.ifPresent(limiter -> limiter.acquire(config.getProjectId()));
             if (config.getCredentialRef() != null) {
                 secret = credential.get();
-                request.header("Authorization", "Bearer " + bearer(secret));
+                String value = bearer(secret);
+                request.header("Authorization", format == AuthorizationFormat.RAW ? value : "Bearer " + value);
             }
 
             try (var response = connection.newCall(request.build()).execute()) {
@@ -130,6 +153,16 @@ public class SutHttpTransport {
                 Arrays.fill(secret, (byte) 0);
             }
         }
+    }
+
+    /** 受支持的 Authorization 值格式。 */
+    enum AuthorizationFormat {
+
+        /** 添加标准 Bearer 前缀。 */
+        BEARER,
+
+        /** 直接发送经过校验的凭证值。 */
+        RAW
     }
 
     /**

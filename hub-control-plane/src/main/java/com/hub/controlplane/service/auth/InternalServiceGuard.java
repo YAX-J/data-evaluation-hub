@@ -92,6 +92,21 @@ public class InternalServiceGuard {
      * @return 有效密钥的只读列表。
      */
     public List<String> candidates(InternalCaller caller) {
+        var configured = validTokens(caller);
+        var other = caller == InternalCaller.PIPELINE ? InternalCaller.EVAL_ENGINE : InternalCaller.PIPELINE;
+        if (validTokens(other).stream().anyMatch(configured::contains)) {
+            throw new HubException(ErrorCode.SERVICE_UNAVAILABLE, "不同执行服务不可复用内部授权密钥");
+        }
+        return configured;
+    }
+
+    /**
+     * 过滤无效候选，保留轮换顺序并去除同一服务的重复配置。
+     *
+     * @param caller 服务身份。
+     * @return 有效候选列表。
+     */
+    private List<String> validTokens(InternalCaller caller) {
         return properties.configuredTokens(caller.getServiceId()).stream()
                 .filter(value -> value != null && value.length() >= MINIMUM_SECRET_LENGTH)
                 .distinct()

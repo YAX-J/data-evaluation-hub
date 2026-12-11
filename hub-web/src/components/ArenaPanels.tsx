@@ -162,7 +162,7 @@ export function ArenaQueuePanel({ evaluationId }: { evaluationId: string }) {
                 <Alert
                   type="info"
                   showIcon
-                  message="暂无同时具备自动裁判结果与人工共识的已封箱样本，Kappa 校准不可用。"
+                  message="暂无两侧均判定胜负或平局的已封箱样本，Kappa 校准不可用。"
                 />
               )}
               <div className="section-heading">

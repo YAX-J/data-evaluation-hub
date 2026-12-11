@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.hub.core.bo.eval.EvalMetricBinding;
+import com.hub.core.bo.eval.EvalReconcileCandidate;
 import com.hub.core.bo.eval.EvalRunSnapshot;
 import com.hub.core.dto.eval.EvalRunRequest;
 import com.hub.core.dto.eval.EvalSuiteRequest;
@@ -29,6 +30,24 @@ import org.springframework.stereotype.Repository;
 @Profile("middleware")
 @RequiredArgsConstructor
 public class EvaluationStore {
+
+    /** 父运行固定配置与其项目内的实际推理子任务，在同一个查询中读取。 */
+    private static final String RUN_SNAPSHOT = """
+            SELECT t.task_id, t.config_snapshot, t.request_hash, t.created_at, t.error_code,
+                coalesce((SELECT jsonb_object_agg(child.target_id, child.inference_task_id)
+                  FROM evaluation_inference_runs child
+                  WHERE child.project_id = t.project_id AND child.eval_task_id = t.task_id), '{}'::jsonb) AS children
+            FROM eval_tasks t
+            """;
+
+    /** 评测运行和报告按名称、套件 ID 或父运行 ID 搜索。 */
+    private static final String RUN_SEARCH = """
+            WHERE t.project_id = :project AND (strpos(lower(t.name), lower(:query)) > 0
+               OR strpos(lower(t.suite_id), lower(:query)) > 0 OR strpos(lower(t.task_id), lower(:query)) > 0)
+            """;
+
+    /** 可由原幂等提交继续分发的父任务错误。 */
+    private static final String INCOMPLETE_SUBMISSION = "EVALUATION_SUBMISSION_INCOMPLETE";
 
     /** 评测库专用 JDBC。 */
     private final NamedParameterJdbcTemplate jdbc;
@@ -114,8 +133,9 @@ public class EvaluationStore {
     public EvalRunSnapshot reserve(String project, String subject, String key, EvalRunRequest request, String hash) {
         jdbc.update("""
                 INSERT INTO eval_tasks (task_id, project_id, suite_id, name, requested_by, idempotency_key,
-                    request_hash, config_snapshot)
-                VALUES (:id, :project, :suite, :name, :subject, :key, :hash, CAST(:config AS jsonb))
+                    request_hash, config_snapshot, reconcile_at)
+                VALUES (:id, :project, :suite, :name, :subject, :key, :hash, CAST(:config AS jsonb),
+                    now() + interval '2 minutes')
                 ON CONFLICT (project_id, requested_by, idempotency_key) DO NOTHING
                 """, Map.of("id", UUID.randomUUID().toString(), "project", project, "suite", request.getSuiteId(),
                 "name", request.getName(), "subject", subject, "key", key, "hash", hash, "config", encode(request)));
@@ -147,6 +167,113 @@ public class EvaluationStore {
     }
 
     /**
+     * 为本次分发占用父运行。进程退出后租约到期即可安全核对控制面收据。
+     *
+     * @param project 项目。
+     * @param id 父运行。
+     * @param token 本次分发实例。
+     * @return 是否占用成功。
+     */
+    public boolean beginDispatch(String project, String id, UUID token) {
+        return jdbc.update("""
+                UPDATE eval_tasks SET dispatch_token = :token, dispatch_until = now() + interval '2 minutes'
+                WHERE project_id = :project AND task_id = :id AND status <> 'SUCCEEDED'
+                  AND (dispatch_until IS NULL OR dispatch_until <= now())
+                """, Map.of("project", project, "id", id, "token", token)) == 1;
+    }
+
+    /**
+     * 在每次远程提交前续期，阻止已被其他重试接替的进程继续写入。
+     *
+     * @param project 项目。
+     * @param id 父运行。
+     * @param token 本次分发实例。
+     * @return 本次分发仍拥有有效租约。
+     */
+    public boolean renewDispatch(String project, String id, UUID token) {
+        return jdbc.update("""
+                UPDATE eval_tasks SET dispatch_until = now() + interval '2 minutes'
+                WHERE project_id = :project AND task_id = :id AND dispatch_token = :token AND dispatch_until > now()
+                """, Map.of("project", project, "id", id, "token", token)) == 1;
+    }
+
+    /**
+     * 保存本次同步分发结果，保留已经成功的真实关联并释放租约。
+     *
+     * @param project 项目。
+     * @param id 父运行。
+     * @param token 本次分发实例。
+     * @param failed 本次分发是否失败。
+     */
+    public void finishDispatch(String project, String id, UUID token, boolean failed) {
+        jdbc.update("""
+                UPDATE eval_tasks SET dispatch_token = NULL, dispatch_until = NULL,
+                    reconcile_at = CASE WHEN status = 'SUCCEEDED' THEN NULL ELSE now() END,
+                    error_code = CASE WHEN :failed AND (SELECT count(*) FROM evaluation_inference_runs child
+                        WHERE child.project_id = :project AND child.eval_task_id = :id)
+                        < jsonb_array_length(config_snapshot->'sutIds') THEN :error ELSE NULL END
+                WHERE project_id = :project AND task_id = :id AND dispatch_token = :token
+                """, Map.of("project", project, "id", id, "token", token, "failed", failed, "error", INCOMPLETE_SUBMISSION));
+    }
+
+    /**
+     * 领取有限数量的父运行。在多个实例间跳过已锁定行，进程退出后可再次领取。
+     *
+     * @param size 每轮最大父任务数。
+     * @return 已领取的持久化父运行。
+     */
+    public List<EvalReconcileCandidate> claimReconciliation(int size) {
+        return jdbc.query("""
+                WITH due AS (
+                    SELECT task_id FROM eval_tasks
+                    WHERE reconcile_at <= now() AND status <> 'SUCCEEDED'
+                      AND (dispatch_until IS NULL OR dispatch_until <= now())
+                      AND jsonb_typeof(config_snapshot->'sutIds') = 'array'
+                    ORDER BY reconcile_at, task_id LIMIT :size FOR UPDATE SKIP LOCKED
+                )
+                UPDATE eval_tasks t SET reconcile_at = now() + interval '30 seconds'
+                FROM due WHERE t.task_id = due.task_id
+                RETURNING t.project_id, t.task_id, t.requested_by, t.reconcile_at
+                """, Map.of("size", size), (row, index) -> new EvalReconcileCandidate(
+                row.getString("project_id"), row.getString("task_id"), row.getString("requested_by"),
+                row.getObject("reconcile_at", OffsetDateTime.class)));
+    }
+
+    /**
+     * 汇报核对结果；成功父任务进入报告索引，缺失分发提供手动补提入口。
+     *
+     * @param candidate 本次领取的父运行及到期令牌。
+     * @param incomplete 控制面尚无部分子任务。
+     * @param succeeded 全部预期子任务已成功。
+     * @param settled 当前父运行无需再后台轮询。
+     */
+    public void reconcile(EvalReconcileCandidate candidate, boolean incomplete, boolean succeeded, boolean settled) {
+        jdbc.update("""
+                UPDATE eval_tasks SET
+                    status = CASE WHEN :succeeded THEN 'SUCCEEDED' ELSE status END,
+                    error_code = CASE WHEN :incomplete THEN :error ELSE NULL END,
+                    reconcile_at = CASE WHEN :settled THEN NULL ELSE reconcile_at END
+                WHERE project_id = :project AND task_id = :id AND status <> 'SUCCEEDED' AND reconcile_at = :claimedUntil
+                  AND (dispatch_until IS NULL OR dispatch_until <= now())
+                """, Map.of("project", candidate.getProjectId(), "id", candidate.getId(), "incomplete", incomplete,
+                "succeeded", succeeded, "settled", settled, "error", INCOMPLETE_SUBMISSION,
+                "claimedUntil", candidate.getRetryAt()));
+    }
+
+    /**
+     * 为已由权威子任务观测证实完成的父运行建立报告索引。
+     *
+     * @param project 项目。
+     * @param id 父评测。
+     */
+    public void markSucceeded(String project, String id) {
+        jdbc.update("""
+                UPDATE eval_tasks SET status = 'SUCCEEDED', reconcile_at = NULL, error_code = NULL
+                WHERE project_id = :project AND task_id = :id AND status <> 'SUCCEEDED'
+                """, Map.of("project", project, "id", id));
+    }
+
+    /**
      * 读取项目评测快照。
      *
      * @param project 项目。
@@ -154,14 +281,26 @@ public class EvaluationStore {
      * @return 可用的聚合快照。
      */
     public EvalRunSnapshot run(String project, String id) {
-        return jdbc.query("""
-                SELECT t.task_id, t.config_snapshot, t.request_hash, t.created_at,
-                    coalesce((SELECT jsonb_object_agg(child.target_id, child.inference_task_id)
-                      FROM evaluation_inference_runs child
-                      WHERE child.project_id = t.project_id AND child.eval_task_id = t.task_id), '{}'::jsonb) AS children
-                FROM eval_tasks t WHERE t.project_id = :project AND t.task_id = :id
+        return jdbc.query(RUN_SNAPSHOT + """
+                WHERE t.project_id = :project AND t.task_id = :id
                 """, Map.of("project", project, "id", id), this::runRow).stream().findFirst()
                 .orElseThrow(() -> new HubException(ErrorCode.NOT_FOUND, "评测任务不存在"));
+    }
+
+    /**
+     * 校验当前身份是否为评测的原提交者。
+     *
+     * @param project 项目。
+     * @param id 父运行标识。
+     * @param subject 当前已验证会话的主体。
+     * @return 是否由当前主体提交。
+     */
+    public boolean submittedBy(String project, String id, String subject) {
+        return subject != null && Boolean.TRUE.equals(jdbc.queryForObject("""
+                SELECT EXISTS (
+                    SELECT 1 FROM eval_tasks WHERE project_id = :project AND task_id = :id AND requested_by = :subject
+                )
+                """, Map.of("project", project, "id", id, "subject", subject), Boolean.class));
     }
 
     /**
@@ -173,11 +312,29 @@ public class EvaluationStore {
      * @param offset 开始位置。
      * @return 本页真实标识。
      */
-    public List<String> runs(String project, String query, int size, long offset) {
-        return jdbc.queryForList("""
-                SELECT task_id FROM eval_tasks WHERE project_id = :project AND strpos(lower(name), lower(:query)) > 0
-                ORDER BY created_at DESC, task_id LIMIT :size OFFSET :offset
-                """, Map.of("project", project, "query", query, "size", size, "offset", offset), String.class);
+    public List<EvalRunSnapshot> runs(String project, String query, int size, long offset) {
+        return jdbc.query(RUN_SNAPSHOT + RUN_SEARCH + """
+                ORDER BY t.created_at DESC, t.task_id LIMIT :size OFFSET :offset
+                """, Map.of("project", project, "query", query, "size", size, "offset", offset), this::runRow);
+    }
+
+    /**
+     * 直接从已成功的父运行索引读取一页报告。
+     *
+     * @param project 项目。
+     * @param query 搜索词。
+     * @param page 页码。
+     * @param size 页大小。
+     * @return 报告对应的父运行快照与总数。
+     */
+    public PageVO<EvalRunSnapshot> succeeded(String project, String query, int page, int size) {
+        String filter = RUN_SEARCH + " AND t.status = 'SUCCEEDED'";
+        var values = Map.of("project", project, "query", query, "size", size, "offset", (long) (page - 1) * size);
+        var records = jdbc.query(RUN_SNAPSHOT + filter + """
+                ORDER BY t.created_at DESC, t.task_id LIMIT :size OFFSET :offset
+                """, values, this::runRow);
+        long total = jdbc.queryForObject("SELECT count(*) FROM eval_tasks t " + filter, values, Long.class);
+        return new PageVO<>(records, total, page, size);
     }
 
     /**
@@ -189,9 +346,10 @@ public class EvaluationStore {
      * @return 项目记录数。
      */
     public long count(String project, String query, boolean suites) {
-        String table = suites ? "eval_suites" : "eval_tasks";
-        return jdbc.queryForObject("SELECT count(*) FROM " + table
-                + " WHERE project_id = :project AND strpos(lower(name), lower(:query)) > 0",
+        String sql = suites
+                ? "SELECT count(*) FROM eval_suites WHERE project_id = :project AND strpos(lower(name), lower(:query)) > 0"
+                : "SELECT count(*) FROM eval_tasks t " + RUN_SEARCH;
+        return jdbc.queryForObject(sql,
                 Map.of("project", project, "query", query), Long.class);
     }
 
@@ -250,10 +408,12 @@ public class EvaluationStore {
      * @throws SQLException 读取失败。
      */
     private EvalRunSnapshot runRow(ResultSet row, int index) throws SQLException {
+        String error = row.getString("error_code");
         return new EvalRunSnapshot(row.getString("task_id"),
                 decode(row.getString("config_snapshot"), new TypeReference<EvalRunRequest>() {}),
                 row.getString("request_hash"), decode(row.getString("children"), new TypeReference<LinkedHashMap<String, String>>() {}),
-                row.getObject("created_at", OffsetDateTime.class));
+                row.getObject("created_at", OffsetDateTime.class),
+                INCOMPLETE_SUBMISSION.equals(error) ? error : null);
     }
 
     /**

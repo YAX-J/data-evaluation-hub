@@ -18,6 +18,7 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Service;
@@ -59,6 +60,7 @@ public class OverviewServiceImpl implements OverviewService {
     @Override
     public OverviewVO overview(String projectId, String cookie) {
         access.require(projectId, Permission.PROJECT_READ);
+        var recent = recentRuns(projectId, cookie);
 
         return OverviewVO.builder()
                 .datasetCount(datasets.projectDatasetCount(projectId))
@@ -69,7 +71,8 @@ public class OverviewServiceImpl implements OverviewService {
                 .completedTaskCount(tasks.succeededCount(projectId))
                 // 门禁执行结果保存在评测服务，控制面没有可信数据源，禁止伪造通过率。
                 .gatePassRate(null)
-                .recentTasks(recentRuns(projectId, cookie))
+                .recentTasks(recent.orElseGet(List::of))
+                .recentTasksAvailable(recent.isPresent())
                 .activities(OverviewConverter.activities(projects.audits(projectId, RECENT_LIMIT, 0L)))
                 .trend(trend(projectId))
                 .build();
@@ -80,19 +83,18 @@ public class OverviewServiceImpl implements OverviewService {
      *
      * @param projectId 当前已授权项目。
      * @param cookie 用户原会话。
-     * @return 当前项目最近的父级运行。
+     * @return 当前项目最近的父级运行，评测接口不可用时为空 Optional。
      */
-    private List<OverviewTaskVO> recentRuns(String projectId, String cookie) {
+    private Optional<List<OverviewTaskVO>> recentRuns(String projectId, String cookie) {
         if (cookie == null || cookie.isBlank()) {
-            return List.of();
+            return Optional.empty();
         }
 
         try {
             var page = evaluations.recentRuns(projectId, cookie, RECENT_LIMIT);
-            return page == null || page.getItems() == null
-                    ? List.of() : OverviewConverter.tasks(page.getItems());
+            return Optional.ofNullable(page).map(value -> value.getItems()).map(OverviewConverter::tasks);
         } catch (FeignException exception) {
-            return List.of();
+            return Optional.empty();
         }
     }
 

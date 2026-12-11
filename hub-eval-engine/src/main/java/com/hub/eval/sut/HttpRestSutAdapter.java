@@ -5,9 +5,11 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.hub.core.dto.sut.SutConfig;
 import com.hub.core.model.DataSample;
 import com.hub.core.vo.sut.PredictionResult;
+import com.hub.eval.sut.SutHttpTransport.AuthorizationFormat;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Supplier;
@@ -37,7 +39,10 @@ public class HttpRestSutAdapter extends AbstractSutAdapter {
     /** {@inheritDoc} */
     @Override
     Map<String, Object> configProperties() {
-        return LimitedJsonPath.MAPPING_SCHEMA;
+        var properties = new LinkedHashMap<>(LimitedJsonPath.MAPPING_SCHEMA);
+        properties.put("authorizationMode", Map.of(
+                "type", "string", "enum", List.of("BEARER", "RAW"), "default", "BEARER"));
+        return Map.copyOf(properties);
     }
 
     /** {@inheritDoc} */
@@ -45,13 +50,14 @@ public class HttpRestSutAdapter extends AbstractSutAdapter {
     void validate(Map<String, Object> config) {
         super.validate(config);
         validateMapping(config);
+        authorizationFormat(config);
     }
 
     /** {@inheritDoc} */
     @Override
     public PredictionResult predict(DataSample sample, SutConfig config, Supplier<byte[]> credential) {
         long started = System.nanoTime();
-        var response = invoke(sample, config, credential);
+        var response = invoke(sample, config, credential, authorizationFormat(config.getParameters()));
         var output = LimitedJsonPath.object(response, text(config.getParameters(), "responsePath"));
         return PredictionResult.builder()
                 .sampleId(sample.getSampleId())
@@ -71,8 +77,37 @@ public class HttpRestSutAdapter extends AbstractSutAdapter {
      * @return 已验证安全边界的原始 JSON 响应。
      */
     Map<String, Object> invoke(DataSample sample, SutConfig config, Supplier<byte[]> credential) {
+        return invoke(sample, config, credential, AuthorizationFormat.BEARER);
+    }
+
+    /**
+     * 使用选定的鉴权格式执行 JSON 请求。
+     *
+     * @param sample 当前输入。
+     * @param config 固定配置。
+     * @param credential 延迟取密。
+     * @param format Authorization 值格式。
+     * @return 原始 JSON 对象。
+     */
+    private Map<String, Object> invoke(
+            DataSample sample, SutConfig config, Supplier<byte[]> credential, AuthorizationFormat format) {
         var request = LimitedJsonPath.request(sample.getPayload(), config.getParameters());
-        return SutCalls.retry(() -> transport.exchange(config, request, "application/json", credential, this::read));
+        return SutCalls.retry(() -> transport.exchange(config, request, "application/json", credential, format, this::read));
+    }
+
+    /**
+     * 从固定版本配置解析鉴权格式，旧版本继续采用标准 Bearer。
+     *
+     * @param parameters 固定配置。
+     * @return 已校验的鉴权格式。
+     */
+    private AuthorizationFormat authorizationFormat(Map<String, Object> parameters) {
+        return switch (text(parameters, "authorizationMode")) {
+            case null -> AuthorizationFormat.BEARER;
+            case "BEARER" -> AuthorizationFormat.BEARER;
+            case "RAW" -> AuthorizationFormat.RAW;
+            default -> throw invalid();
+        };
     }
 
     /**

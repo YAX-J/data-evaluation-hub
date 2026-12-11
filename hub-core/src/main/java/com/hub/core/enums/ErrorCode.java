@@ -23,6 +23,9 @@ public enum ErrorCode {
     NOT_FOUND,
     /** 并发修改、最后管理员保护或幂等内容不一致。 */
     CONFLICT,
+
+    /** 固定数据版本缺少可用的隐私证据。 */
+    PRIVACY_EVIDENCE_REQUIRED,
     /** 项目配额不足，禁止继续预占资源。 */
     QUOTA_EXCEEDED,
     /** 登录尝试过于频繁。 */

@@ -177,9 +177,14 @@ public class ReportQueries {
         return rows("""
                 WITH latest AS (SELECT eval_task_id, target_id, scores
                 """ + SCOPE + """
-                ) SELECT eval_task_id, target_id, metric, avg(score) AS value, count() AS size, stddevSamp(score) AS deviation
-                FROM latest ARRAY JOIN mapKeys(scores) AS metric, mapValues(scores) AS score
-                GROUP BY eval_task_id, target_id, metric ORDER BY metric, target_id, eval_task_id
+                ), aggregated AS (
+                    SELECT eval_task_id, target_id, avgMap(scores) AS means, countMap(scores) AS sizes,
+                        stddevSampMap(scores) AS deviations
+                    FROM latest GROUP BY eval_task_id, target_id
+                ) SELECT eval_task_id, target_id, metric, means[metric] AS value, sizes[metric] AS size,
+                    deviations[metric] AS deviation
+                FROM aggregated ARRAY JOIN mapKeys(sizes) AS metric
+                ORDER BY metric, target_id, eval_task_id
                 """, scope(project, tasks));
     }
 

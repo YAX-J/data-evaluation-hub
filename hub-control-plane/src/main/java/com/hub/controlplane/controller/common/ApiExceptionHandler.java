@@ -129,7 +129,7 @@ public class ApiExceptionHandler {
             case UNAUTHENTICATED -> 401;
             case FORBIDDEN -> 403;
             case NOT_FOUND -> 404;
-            case CONFLICT -> 409;
+            case CONFLICT, PRIVACY_EVIDENCE_REQUIRED -> 409;
             case QUOTA_EXCEEDED, RATE_LIMITED -> 429;
             case SERVICE_UNAVAILABLE -> 503;
             default -> 422;

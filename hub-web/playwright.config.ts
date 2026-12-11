@@ -17,7 +17,13 @@ export default defineConfig({
     navigationTimeout: 40_000,
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
-    video: 'retain-on-failure',
+    // 使用本机浏览器时仍保留 trace 和截图，视频依赖 Playwright 自带的 FFmpeg。
+    video: process.env.E2E_BROWSER_CHANNEL ? 'off' : 'retain-on-failure',
   },
-  projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
+  projects: [
+    {
+      name: 'chromium',
+      use: { ...devices['Desktop Chrome'], channel: process.env.E2E_BROWSER_CHANNEL },
+    },
+  ],
 });

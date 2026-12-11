@@ -221,8 +221,18 @@ export default function Overview() {
                   locale={{
                     emptyText: (
                       <EmptyState
-                        title="还没有评测任务"
-                        action={<Link to="/evaluations">发起首次评测</Link>}
+                        title={
+                          overview.recentTasksAvailable === false
+                            ? '评测服务暂不可用'
+                            : '还没有评测任务'
+                        }
+                        action={
+                          overview.recentTasksAvailable === false ? (
+                            <Link to="/evaluations">打开评测任务</Link>
+                          ) : (
+                            <Link to="/evaluations">发起首次评测</Link>
+                          )
+                        }
                       />
                     ),
                   }}

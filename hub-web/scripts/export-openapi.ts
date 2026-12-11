@@ -554,9 +554,10 @@ const operations: Operation[] = [
   {
     method: 'get',
     path: '/projects/{projectId}/evaluations',
-    summary: '分页读取评测任务',
+    summary: '按搜索词和父级运行状态分页读取评测任务',
     response: 'EvalTask',
     paged: true,
+    optionalQuery: ['status'],
   },
   {
     method: 'post',
@@ -918,9 +919,15 @@ for (const operation of operations) {
     parameters.push({
       in: 'query',
       name,
-      schema: ['page', 'pageSize'].includes(name)
-        ? { type: 'integer', minimum: 1 }
-        : { type: 'string' },
+      schema:
+        name === 'status'
+          ? {
+              type: 'string',
+              enum: ['QUEUED', 'PENDING', 'RUNNING', 'PAUSED', 'SUCCEEDED', 'FAILED', 'CANCELLED'],
+            }
+          : ['page', 'pageSize'].includes(name)
+            ? { type: 'integer', minimum: 1 }
+            : { type: 'string' },
     });
   }
   if (operation.idempotent) {

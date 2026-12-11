@@ -71,8 +71,19 @@ class HistoricalPrivacyUpgradeIT {
                 assertEquals(7, flyway.target("7").load().migrate().migrationsExecuted);
                 connection.setSchema(schema);
                 createV7History(connection);
+                assertEquals(1, flyway.target("8").load().migrate().migrationsExecuted);
+                try (var legacy = connection.createStatement()) {
+                    legacy.execute("""
+                            INSERT INTO dataset_versions(project_id,dataset_id,version_id,version,status,content_hash,
+                                storage_uri,import_complete,privacy_status,leakage_status,published_at,
+                                privacy_evidence_kind,privacy_evidence_operator,privacy_evidence_operator_version,
+                                privacy_redacted_count,privacy_evidence_task_id)
+                            VALUES ('p','d','v8','v8-auto','PUBLISHED',repeat('e',64),'s3://private/old',true,
+                                'PASSED','PASSED',now(),'OPERATOR_REDACTION','hub.privacy.redact','1',0,'old-run')
+                            """);
+                }
                 var run = publishedSuite(connection, url, username, password, evalSchema);
-                assertEquals(3, flyway.target("10").load().migrate().migrationsExecuted);
+                assertEquals(4, flyway.target("12").load().migrate().migrationsExecuted);
                 try (var verification = DriverManager.getConnection(url, username, password)) {
                     verification.setSchema(schema);
                     verification.setAutoCommit(false);
@@ -207,26 +218,46 @@ class HistoricalPrivacyUpgradeIT {
             reference.setSourceVersionId("v");
 
             when(accounts.current()).thenReturn(UserAccount.builder().id("evaluator").build());
+            assertEquals(0L, governance.catalog("reader", "", 1, 10).getTotal());
             var blocked = assertThrows(HubException.class, () -> inference.submit("p", "retry", submission));
-            assertEquals(ErrorCode.CONFLICT, blocked.getErrorCode());
+            assertEquals(ErrorCode.PRIVACY_EVIDENCE_REQUIRED, blocked.getErrorCode());
             assertTrue(blocked.getMessage().contains("补录"));
-            assertEquals(ErrorCode.CONFLICT, assertThrows(HubException.class,
+            assertEquals(ErrorCode.PRIVACY_EVIDENCE_REQUIRED, assertThrows(HubException.class,
                     () -> governance.reference("reader", "historical", reference)).getErrorCode());
             assertEquals(ErrorCode.FORBIDDEN, assertThrows(HubException.class,
                     () -> service.attestHistoricalPrivacy("p", "d", "v", attestation)).getErrorCode());
 
             when(accounts.current()).thenReturn(UserAccount.builder().id("admin").build());
+            assertNull(service.version("p", "d", "v8").getPrivacyEvidence());
+            var upgradedLegacy = service.attestHistoricalPrivacy("p", "d", "v8", attestation);
+            assertEquals(PrivacyEvidenceKind.MANUAL_ATTESTATION, upgradedLegacy.getPrivacyEvidence().getKind());
+            assertEquals("e".repeat(64), upgradedLegacy.getContentHash());
+            assertEquals("OPERATOR_REDACTION", datasets.version("p", "d", "v8", false)
+                    .orElseThrow().getPrivacyEvidenceKind());
             var restored = service.attestHistoricalPrivacy("p", "d", "v", attestation);
             assertEquals(PrivacyEvidenceKind.MANUAL_ATTESTATION, restored.getPrivacyEvidence().getKind());
             assertEquals("admin", restored.getPrivacyEvidence().getAttestedBy());
             assertEquals("a".repeat(64), restored.getContentHash());
 
             when(accounts.current()).thenReturn(UserAccount.builder().id("evaluator").build());
+            var catalog = governance.catalog("reader", "", 1, 10);
+            assertEquals(1L, catalog.getTotal());
+            assertEquals("v", catalog.getItems().getFirst().getVersionId());
             var restoredReference = governance.reference("reader", "historical", reference);
             assertEquals("v", restoredReference.getSourceVersionId());
             assertEquals("v", governance.referenced("reader", restoredReference.getId()).getVersionId());
             var queued = inference.submit("p", "retry", submission);
             assertEquals(TaskStatus.QUEUED, queued.getStatus());
+            var states = taskRows.inferenceStates("p", List.of(queued.getId(), "scan"));
+            assertEquals(1, states.size());
+            assertEquals(queued.getId(), states.getFirst().getId());
+            assertTrue(taskRows.inferenceStates("reader", List.of(queued.getId())).isEmpty());
+            var recovery = taskRows.evaluationChildren("p", List.of("parent"));
+            assertEquals(1, recovery.size());
+            assertEquals("sut", recovery.getFirst().getTargetId());
+            assertEquals("evaluator", recovery.getFirst().getSubject());
+            assertEquals("retry", recovery.getFirst().getRequestKey());
+            assertTrue(taskRows.evaluationChildren("reader", List.of("parent")).isEmpty());
             assertEquals(1L, taskRows.runningCount("p"));
             assertNull(datasets.version("p", "d", "v", false).orElseThrow().getPrivacyEvidenceKind());
             try (var sql = connection.createStatement();

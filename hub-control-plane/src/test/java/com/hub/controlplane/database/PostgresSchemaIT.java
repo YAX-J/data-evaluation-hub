@@ -90,9 +90,9 @@ class PostgresSchemaIT {
                             .validateMigrationNaming(true)
                             .load();
             int expectedMigrations = switch (entry.getKey()) {
-                case "control" -> 10;
+                case "control" -> 12;
                 case "pipeline" -> 3;
-                case "eval" -> 5;
+                case "eval" -> 6;
                 default -> throw new IllegalArgumentException("未知服务迁移目录");
             };
             assertEquals(expectedMigrations, flyway.migrate().migrationsExecuted);
@@ -177,7 +177,7 @@ class PostgresSchemaIT {
                                 .createSchemas(false)
                                 .locations(location)
                                 .load();
-                assertEquals(9, upgraded.migrate().migrationsExecuted);
+                assertEquals(11, upgraded.migrate().migrationsExecuted);
                 assertEquals(0, upgraded.migrate().migrationsExecuted);
 
                 try (var published =

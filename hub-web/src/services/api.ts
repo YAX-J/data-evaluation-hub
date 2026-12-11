@@ -342,9 +342,16 @@ export const api = {
     ),
   createSuite: (p: string, values: z.infer<typeof c.createSuiteSchema>) =>
     request(projectPath(p, '/suites'), c.suiteSchema, json(c.createSuiteSchema.parse(values))),
-  tasks: (p: string, page: number, query: string, signal?: AbortSignal, pageSize = 20) =>
+  tasks: (
+    p: string,
+    page: number,
+    query: string,
+    signal?: AbortSignal,
+    pageSize = 20,
+    status?: c.Status,
+  ) =>
     request(
-      projectPath(p, `/evaluations${search({ page, pageSize, query })}`),
+      projectPath(p, `/evaluations${search({ page, pageSize, query, status })}`),
       c.page(c.evalTaskSchema),
       { signal },
     ),

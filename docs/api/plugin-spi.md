@@ -119,6 +119,6 @@ F1.2 将 Echo SUT、逐条过滤、批量透传、单点评分和成对平局五
 
 仓库根目录使用 Java 21 执行 `mvn dependency:tree -Dverbose` 与 `mvn -B -Pisolated-build clean verify`。测试覆盖 ServiceLoader 发现及调用、方法参数/返回值/列表元素校验、共享对象 JSON 往返、三种门禁规则多态、未知类型拒绝、深层不可变、未知观测、分值边界及异常字段。
 
-当时快照（2026-12-02）：全仓库 157 项测试通过，其中 F1.2 新增 85 项；core 91 项、控制面 15 项、流水线 51 项。当前默认构建口径为 `mvn -B -Pisolated-build clean verify`，450 项通过、1 项跳过，见 [仓库 README](../../README.md)。
+当时快照（2026-12-02）：全仓库 157 项测试通过，其中 F1.2 新增 85 项；core 91 项、控制面 15 项、流水线 51 项。当前默认构建口径为 `mvn -B -Pisolated-build clean verify`，464 项通过、1 项跳过，见 [仓库 README](../../README.md)。
 
 core 的运行时依赖仍只有 Jackson 注解和 Jakarta Validation API，Lombok 为 provided；新增 Hibernate Validator 仅用于测试，不引入 Spring 或业务实现。

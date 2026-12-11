@@ -21,13 +21,38 @@ import com.hub.eval.service.registry.RuntimePluginCatalog;
 import java.sql.ResultSet;
 import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
+import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 /** 执行真实 MVC 匿名视图及服务投影，验证输出不含候选身份。 */
 class ArenaHttpTest {
+
+    /** 校准只统计可比较样本，空标签和双方皆差均不占样本数。 */
+    @Test
+    void calibratesOnlyComparableLabels() {
+        var jdbc = mock(NamedParameterJdbcTemplate.class);
+        var service = new ArenaService(jdbc, mock(EvaluationStore.class), mock(SutRegistryMapper.class),
+                mock(RuntimePluginCatalog.class), new ObjectMapper());
+        Map<String, Object> bothBad = Map.of("judge_outcome", "TIE", "consensus", "BOTH_BAD");
+        Map<String, Object> missingConsensus = Map.of("judge_outcome", "LEFT_WIN");
+        when(jdbc.queryForList(anyString(), anyMap())).thenReturn(List.of(
+                Map.of("judge_outcome", "LEFT_WIN", "consensus", "FIRST"),
+                Map.of("judge_outcome", "RIGHT_WIN", "consensus", "SECOND"),
+                bothBad,
+                missingConsensus)).thenReturn(List.of(bothBad, missingConsensus));
+        var request = new MockHttpServletRequest();
+        request.setAttribute("hub.authorizedProject", "project");
+        request.setAttribute("hub.authorizedPermission", Permission.EVAL_WRITE);
+
+        assertThat(service.calibrate("project", "evaluation", request))
+                .containsEntry("count", 2).containsEntry("kappa", 1.0);
+        assertThat(service.calibrate("project", "evaluation", request))
+                .containsEntry("count", 0).containsEntry("kappa", null);
+    }
 
     /** 匿名分发仅返回五种业务字段和固定随机工作项 ID。 */
     @Test

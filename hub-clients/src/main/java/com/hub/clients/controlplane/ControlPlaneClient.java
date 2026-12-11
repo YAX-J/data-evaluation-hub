@@ -19,6 +19,7 @@ import com.hub.core.vo.auth.SessionVO;
 import com.hub.core.vo.credential.CredentialVO;
 import com.hub.core.vo.dataset.DatasetSampleVO;
 import com.hub.core.vo.dataset.DatasetVersionVO;
+import com.hub.core.vo.eval.EvalChildObservation;
 import com.hub.core.vo.pipeline.PipelineInputVO;
 import com.hub.core.vo.project.QuotaReservationVO;
 import com.hub.core.vo.registry.PluginVO;
@@ -69,6 +70,35 @@ public interface ControlPlaneClient {
             @RequestHeader("Cookie") String cookie, @PathVariable String projectId,
             @RequestBody ReportTaskScopeRequest request);
 
+    /**
+     * 通过同一项目会话读取一批评测推理状态。
+     *
+     * @param token 受控评测服务凭证。
+     * @param cookie 用户原会话。
+     * @param projectId 项目。
+     * @param request 推理任务标识。
+     * @return 同项目已存在的推理任务状态。
+     */
+    @PostMapping("/internal/v1/projects/{projectId}/evaluation-reporting/task-states")
+    List<TaskRunVO> inferenceStates(
+            @RequestHeader("X-Hub-Service-Token") String token,
+            @RequestHeader("Cookie") String cookie,
+            @PathVariable String projectId,
+            @RequestBody ReportTaskScopeRequest request);
+
+    /**
+     * 核对父评测已发出的请求，供重启恢复与报告状态索引使用。
+     *
+     * @param token 评测服务令牌。
+     * @param projectId 固定项目。
+     * @param request 父运行标识。
+     * @return 控制面已接收的最小子任务观测。
+     */
+    @PostMapping("/internal/v1/projects/{projectId}/evaluation-reporting/reconcile")
+    List<EvalChildObservation> evaluationChildren(
+            @RequestHeader("X-Hub-Service-Token") String token,
+            @PathVariable String projectId,
+            @RequestBody ReportTaskScopeRequest request);
     /**
      * 向控制面提交已授权的实际难例回流。
      *

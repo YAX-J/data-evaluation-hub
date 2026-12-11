@@ -2,6 +2,7 @@ package com.hub.eval.sut;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.absent;
+import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalToJson;
 import static com.github.tomakehurst.wiremock.client.WireMock.post;
 import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
@@ -10,6 +11,8 @@ import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.options
 import static com.github.tomakehurst.wiremock.stubbing.Scenario.STARTED;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.tomakehurst.wiremock.junit5.WireMockExtension;
@@ -26,8 +29,10 @@ import io.grpc.ServerServiceDefinition;
 import io.grpc.netty.shaded.io.grpc.netty.NettyServerBuilder;
 import io.grpc.stub.ServerCalls;
 import java.io.InputStream;
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.URI;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -106,6 +111,36 @@ class SutAdaptersTest {
         assertThat(result.getOutput()).containsEntry("text", "ok");
         SERVER.verify(3, postRequestedFor(urlEqualTo("/predict")).withHeader("Authorization", absent())
                 .withRequestBody(equalToJson("{\"query\":\"question\"}")));
+    }
+
+    /** 只有显式 RAW 的 REST 版本发送原样凭证，旧配置仍发送标准 Bearer。 */
+    @Test
+    void selectsAuthorizationFormatForEachRestVersion() throws Exception {
+        String token = "fixture-token";
+        URI endpoint = URI.create("http://127.0.0.1:" + SERVER.getPort() + "/auth");
+        SERVER.stubFor(post(urlEqualTo("/auth")).willReturn(aResponse().withBody("""
+                {"data":{"answer":"ok","citations":[]}}
+                """)));
+        // 将 TLS 和目标地址策略替换为固定测试地址，其余 HTTP 传输使用真实 WireMock。
+        var policy = mock(SutEndpointPolicy.class);
+        when(policy.resolve(endpoint, false, true)).thenReturn(List.of(InetAddress.getByName("127.0.0.1")));
+        var rest = new HttpRestSutAdapter(new SutHttpTransport(policy, json, Optional.empty()), json);
+        var request = sample(Map.of("prompt", "问答验收"));
+        var raw = new SutConfig("project", "raw-version", endpoint, "credential",
+                Map.of("authorizationMode", "RAW", "requestTemplate", Map.of("question", "$.prompt"),
+                        "responsePath", "$.data"));
+        var bearer = new SutConfig("project", "default-version", endpoint, "credential", Map.of());
+
+        assertThat(rest.predict(request, raw, () -> token.getBytes(StandardCharsets.US_ASCII)).getOutput())
+                .containsEntry("answer", "ok").containsKey("citations");
+        rest.predict(request, bearer, () -> token.getBytes(StandardCharsets.US_ASCII));
+
+        SERVER.verify(1, postRequestedFor(urlEqualTo("/auth")).withHeader("Authorization", equalTo(token))
+                .withRequestBody(equalToJson("{\"question\":\"问答验收\"}")));
+        SERVER.verify(1, postRequestedFor(urlEqualTo("/auth")).withHeader("Authorization", equalTo("Bearer " + token)));
+        assertThatThrownBy(() -> rest.validate(Map.of("authorizationMode", "CUSTOM"))).isInstanceOf(HubException.class);
+        assertThatThrownBy(() -> new AgentTraceSutAdapter(rest).validate(Map.of("authorizationMode", "RAW")))
+                .isInstanceOf(HubException.class);
     }
 
     /** 解析错误、凭证反射和被拒绝的跳转不输出下游敏感正文。 */

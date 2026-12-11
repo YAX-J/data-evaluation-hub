@@ -2,7 +2,7 @@
 
 React 19 + TypeScript + Vite + Ant Design + TanStack Query + React Flow + ECharts。
 
-后端 F2.1 已实现本地账号登录、会话、项目和成员、四角色 RBAC、配额账本与审计。空间设置可创建组织账号、编辑项目、管理成员角色、调整配额和查看审计。D1~D12 的数据集、加工、SUT、评测、报告、盲测、门禁、插件与凭证接口均已实现，OpenAPI 的 87 条路径 / 110 个操作全部有后端实现（R5 已补齐 `/projects/{projectId}/overview`），页面直接请求真实 API，不包含演示账号或业务模拟数据；概览页在旧后端返回 404 时保留降级提示。R6 已补齐动态参数表单、雷达图、盲测面板、独立报告页与 Playwright 用例（本机未执行）。首次管理员及本机 HTTP Cookie 配置见 [控制面说明](../hub-control-plane/README.md)。
+后端 F2.1 已实现本地账号登录、会话、项目和成员、四角色 RBAC、配额账本与审计。空间设置可创建组织账号、编辑项目、管理成员角色、调整配额和查看审计。D1~D12 的数据集、加工、SUT、评测、报告、盲测、门禁、插件与凭证接口均已实现，OpenAPI 的 88 条路径 / 111 个操作全部有后端实现（R5 已补齐 `/projects/{projectId}/overview`），页面直接请求真实 API，不包含演示账号或业务模拟数据；概览页在旧后端返回 404 时保留降级提示。R6 已补齐动态参数表单、雷达图、盲测面板、独立报告页与 Playwright 用例（本机未执行）。首次管理员及本机 HTTP Cookie 配置见 [控制面说明](../hub-control-plane/README.md)。
 
 ## 启动
 
@@ -84,7 +84,7 @@ npm run dev
 
 ## 接口与后端交接
 
-统一契约在 [`../docs/api/openapi.json`](../docs/api/openapi.json)，由运行时模型生成（87 条路径 / 110 个操作）。治理、插件、持久化任务、数据集与血缘、加工、SUT/评测、报告、盲测、门禁、概览及 SDK 接口均已有后端实现，110 个操作全部有控制器实现。实现范围与逐段验收见 [`../docs/api/README.md`](../docs/api/README.md)。
+统一契约在 [`../docs/api/openapi.json`](../docs/api/openapi.json)，由运行时模型生成（88 条路径 / 111 个操作）。治理、插件、持久化任务、数据集与血缘、加工、SUT/评测、报告、盲测、门禁、概览及 SDK 接口均已有后端实现，110 个操作全部有控制器实现。实现范围与逐段验收见 [`../docs/api/README.md`](../docs/api/README.md)。
 
 以下命令均在 `hub-web` 目录执行：
 
@@ -113,12 +113,12 @@ npm run test:e2e
 
 环境要求：
 
-- 后端与插件升级到当前 HEAD，`hub-web` 已启动或部署到 `E2E_BASE_URL`；推荐从仓库根启动完整服务后使用 `npm run dev`。
+- 在 `E2E_BASE_URL` 提供与当前源码一致的前端、后端及插件。可先启动完整服务，再在 `hub-web` 运行 `npm run dev`。
 - 管理员账号具备建项目、写数据集/流水线/评测/门禁权限；账号不要复用生产管理员。
 - 已部署至少一个清洗算子、一个 HTTP 适配器和一个评判器，且 `E2E_SUT_ENDPOINT` 指向可真实调用的服务。
 - 测试会创建真实项目、数据集、流水线、SUT、套件、评测与门禁记录，应使用专用测试环境并在结束后自行清理。
 
-本机后端当前为旧构建且缺少上述插件时，E2E 会跳过；`npx playwright test --list` 仍可验证配置与用例清单。E2E 不写入 `npm run check`。
+默认使用 Playwright 安装的 Chromium。可设置 `E2E_BROWSER_CHANNEL=chrome` 使用本机 Chrome，该模式保留 trace 和失败截图。配置缺失时可使用 `npm run test:e2e:list` 检查用例清单。E2E 单独运行。
 
 ## 验证与部署
 

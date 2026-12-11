@@ -3,8 +3,10 @@ package com.hub.eval.service.eval;
 import com.hub.clients.controlplane.ControlPlaneClient;
 import com.hub.core.bo.eval.EvalMetricBinding;
 import com.hub.core.bo.eval.EvalRunSnapshot;
+import com.hub.core.contract.registry.PluginDescriptor;
 import com.hub.core.dto.eval.EvalRunRequest;
 import com.hub.core.dto.eval.EvalSuiteRequest;
+import com.hub.core.dto.report.ReportTaskScopeRequest;
 import com.hub.core.dto.sut.InferenceRunRequest;
 import com.hub.core.enums.ErrorCode;
 import com.hub.core.enums.Permission;
@@ -24,12 +26,16 @@ import com.hub.eval.sut.SutFingerprint;
 import com.hub.infra.security.AuthorizationProperties;
 import com.hub.infra.security.ProjectAuthorizationFilter;
 import jakarta.servlet.http.HttpServletRequest;
+import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
+import java.util.UUID;
+import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Service;
@@ -39,6 +45,9 @@ import org.springframework.stereotype.Service;
 @Profile("middleware")
 @RequiredArgsConstructor
 public class EvaluationService {
+
+    /** 状态过滤每批读取的父运行数，每批最多对应 256 个子任务。 */
+    private static final int FILTER_BATCH_SIZE = 32;
 
     /** 评测持久化。 */
     private final EvaluationStore store;
@@ -90,7 +99,7 @@ public class EvaluationService {
         var metrics = new ArrayList<EvalMetricBinding>();
         for (String reference : body.getEvaluatorIds()) {
             var versions = deployed.stream().filter(plugin -> reference.equals(plugin.getPluginId())).toList();
-            com.hub.core.contract.registry.PluginDescriptor descriptor;
+            PluginDescriptor descriptor;
             if (versions.size() == 1) {
                 descriptor = versions.getFirst();
             } else {
@@ -142,30 +151,104 @@ public class EvaluationService {
                 || new HashSet<>(body.getSutIds()).size() != body.getSutIds().size()) {
             throw invalid("评测幂等键、取样或被测版本不合法");
         }
-        int percent;
+        int percent = samplingPercent(body);
+        var suite = verifiedSuite(project, body.getSuiteId(), http);
+        var run = store.reserve(project, (String) http.getAttribute("hub.subject"), key,
+                body, SutFingerprint.hash(bodyMap(body)));
+        return dispatch(project, run, suite, percent, http);
+    }
+
+    /**
+     * 校验套件锁定的版本仍满足当前评测访问要求。
+     *
+     * @param project 项目。
+     * @param suiteId 套件标识。
+     * @param http 已授权请求。
+     * @return 已校验数据版本的不可变套件。
+     */
+    private EvalSuiteVO verifiedSuite(String project, String suiteId, HttpServletRequest http) {
+        var suite = store.suite(project, suiteId);
+        control.evaluationReference(authorization.getInternalToken(), http.getHeader("Cookie"),
+                project, suite.getDatasetId(), suite.getDatasetVersionId(), Permission.EVAL_WRITE);
+        return suite;
+    }
+
+    /**
+     * 将固定采样比例转为推理子任务支持的整百分点。
+     *
+     * @param body 评测请求。
+     * @return 采样百分点。
+     */
+    private int samplingPercent(EvalRunRequest body) {
         try {
-            percent = body.getSamplingRate().movePointRight(2).intValueExact();
+            return body.getSamplingRate().movePointRight(2).intValueExact();
         } catch (ArithmeticException exception) {
             throw invalid("取样率以整百分点配置");
         }
-        var suite = store.suite(project, body.getSuiteId());
-        var run = store.reserve(project, (String) http.getAttribute("hub.subject"), key, body, SutFingerprint.hash(bodyMap(body)));
-        for (String target : body.getSutIds()) {
-            if (run.getChildren().containsKey(target)) {
-                continue;
-            }
-            var child = new InferenceRunRequest();
-            child.setName(body.getName());
-            child.setTargetId(target);
-            child.setDatasetId(suite.getDatasetId());
-            child.setDatasetVersionId(suite.getDatasetVersionId());
-            child.setConcurrency(body.getConcurrency());
-            child.setTokenBudget(body.getTokenBudget());
-            var accepted = suts.submitBound(project, run.getId() + ":" + SutFingerprint.hash(target),
-                    child, suite.getId(), run.getId(), percent, http);
-            store.link(project, run.getId(), target, accepted.getId());
+    }
+
+    /**
+     * 幂等分发尚未关联的被测版本，保留已提交的真实任务。
+     *
+     * @param project 项目。
+     * @param run 已保存的固定评测运行。
+     * @param suite 已通过预校验的评测套件。
+     * @param percent 采样百分点。
+     * @param http 已授权请求。
+     * @return 当前父运行的真实状态。
+     */
+    private EvalRunVO dispatch(
+            String project, EvalRunSnapshot run, EvalSuiteVO suite, int percent, HttpServletRequest http) {
+        var body = run.getRequest();
+        if (run.getChildren().size() == body.getSutIds().size()) {
+            return readRun(project, run.getId(), http);
         }
-        return view(project, store.run(project, run.getId()), http);
+        var token = UUID.randomUUID();
+        if (!store.beginDispatch(project, run.getId(), token)) {
+            return readRun(project, run.getId(), http);
+        }
+        try {
+            var linked = store.run(project, run.getId()).getChildren();
+            for (String target : body.getSutIds()) {
+                if (linked.containsKey(target)) {
+                    continue;
+                }
+                if (!store.renewDispatch(project, run.getId(), token)) {
+                    throw new HubException(ErrorCode.SERVICE_UNAVAILABLE, "评测分发租约已过期，请重新读取任务");
+                }
+                var child = new InferenceRunRequest();
+                child.setName(body.getName());
+                child.setTargetId(target);
+                child.setDatasetId(suite.getDatasetId());
+                child.setDatasetVersionId(suite.getDatasetVersionId());
+                child.setConcurrency(body.getConcurrency());
+                child.setTokenBudget(body.getTokenBudget());
+                // 远程请求结果不确定时，重放使用原子任务键并补齐本地关联。
+                var accepted = suts.submitBound(project, childKey(run.getId(), target),
+                        child, suite.getId(), run.getId(), percent, http);
+                store.link(project, run.getId(), target, accepted.getId());
+            }
+        } catch (RuntimeException failure) {
+            try {
+                store.finishDispatch(project, run.getId(), token, true);
+            } catch (RuntimeException observationFailure) {
+                failure.addSuppressed(observationFailure);
+            }
+            throw failure;
+        }
+        store.finishDispatch(project, run.getId(), token, false);
+        return readRun(project, run.getId(), http);
+    }
+
+    /**
+     * 在父任务与被测版本的固定范围生成子任务键。
+     *
+     * @param parent 父任务。
+     * @param target 被测版本。
+     * @return 重试和恢复共用的幂等键。
+     */
+    static String childKey(String parent, String target) {
+        return parent + ":" + SutFingerprint.hash(target);
     }
 
     /**
@@ -178,7 +261,7 @@ public class EvaluationService {
      */
     public EvalRunVO run(String project, String id, HttpServletRequest http) {
         ProjectAuthorizationFilter.require(http, project, Permission.PROJECT_READ);
-        return view(project, store.run(project, id), http);
+        return readRun(project, id, http);
     }
 
     /**
@@ -204,14 +287,40 @@ public class EvaluationService {
      * @param page 页码。
      * @param size 页大小。
      * @param query 搜索词。
+     * @param status 可选的父级状态过滤。
      * @param http 请求上下文。
      * @return 项目分页。
      */
-    public PageVO<EvalRunVO> runs(String project, int page, int size, String query, HttpServletRequest http) {
+    public PageVO<EvalRunVO> runs(
+            String project, int page, int size, String query, TaskStatus status, HttpServletRequest http) {
         ProjectAuthorizationFilter.require(http, project, Permission.PROJECT_READ);
-        var runs = store.runs(project, query, size, (long) (page - 1) * size).stream()
-                .map(id -> view(project, store.run(project, id), http)).toList();
-        return new PageVO<>(runs, store.count(project, query, false), page, size);
+        long first = (long) (page - 1) * size;
+        if (status == TaskStatus.SUCCEEDED) {
+            var completed = store.succeeded(project, query, page, size);
+            return new PageVO<>(views(project, completed.getItems(), http), completed.getTotal(), page, size);
+        }
+        if (status == null) {
+            var runs = store.runs(project, query, size, first);
+            return new PageVO<>(views(project, runs, http), store.count(project, query, false), page, size);
+        }
+
+        var matches = new ArrayList<EvalRunVO>(size);
+        long total = 0;
+        // 精确总量以实时父级状态为准。固定批次扫描，不把项目历史一次性读入内存。
+        for (long offset = 0; ; offset += FILTER_BATCH_SIZE) {
+            var batch = store.runs(project, query, FILTER_BATCH_SIZE, offset);
+            for (var run : views(project, batch, http)) {
+                if (run.getStatus() == status) {
+                    if (total >= first && matches.size() < size) {
+                        matches.add(run);
+                    }
+                    total++;
+                }
+            }
+            if (batch.size() < FILTER_BATCH_SIZE) {
+                return new PageVO<>(matches, total, page, size);
+            }
+        }
     }
 
     /**
@@ -226,6 +335,15 @@ public class EvaluationService {
     public EvalRunVO command(String project, String id, String action, HttpServletRequest http) {
         ProjectAuthorizationFilter.require(http, project, Permission.EVAL_WRITE);
         var run = store.run(project, id);
+        if ("resume".equals(action) && run.getSubmissionError() != null
+                && run.getChildren().size() < run.getRequest().getSutIds().size()) {
+            // 子任务的幂等键按提交者隔离，恢复必须保留原提交身份。
+            if (!store.submittedBy(project, id, (String) http.getAttribute("hub.subject"))) {
+                throw new HubException(ErrorCode.FORBIDDEN, "请由原评测提交者重新分发缺失的推理任务");
+            }
+            var body = run.getRequest();
+            return dispatch(project, run, verifiedSuite(project, body.getSuiteId(), http), samplingPercent(body), http);
+        }
         var terminal = Set.of(TaskStatus.SUCCEEDED, TaskStatus.FAILED, TaskStatus.CANCELLED);
         String cookie = http.getHeader("Cookie");
         for (String child : run.getChildren().values()) {
@@ -235,24 +353,65 @@ public class EvaluationService {
                 control.taskCommand(cookie, http.getHeader("X-XSRF-TOKEN"), project, child, action);
             }
         }
-        return view(project, run, http);
+        return views(project, List.of(run), http).getFirst();
     }
 
     /**
-     * 将持久化子任务状态汇总。
+     * 读取单次父级运行并复用批量聚合。
      *
      * @param project 项目。
-     * @param run 父任务快照。
+     * @param id 父运行。
      * @param http 已鉴权请求。
      * @return 真实状态的评测视图。
      */
-    private EvalRunVO view(String project, EvalRunSnapshot run, HttpServletRequest http) {
+    private EvalRunVO readRun(String project, String id, HttpServletRequest http) {
+        var result = views(project, List.of(store.run(project, id)), http).getFirst();
+        if (result.getStatus() == TaskStatus.SUCCEEDED) {
+            store.markSucceeded(project, id);
+        }
+        return result;
+    }
+
+    /**
+     * 使用原会话批量读取指定父运行对应的推理状态。
+     *
+     * @param project 已授权项目。
+     * @param runs 父运行快照。
+     * @param http 当前已鉴权请求。
+     * @return 顺序与父运行快照一致的真实状态。
+     */
+    private List<EvalRunVO> views(String project, List<EvalRunSnapshot> runs, HttpServletRequest http) {
+        var ids = runs.stream().flatMap(run -> run.getChildren().values().stream()).distinct().toList();
+        var states = new LinkedHashMap<String, TaskRunVO>();
+        for (int start = 0; start < ids.size(); start += ReportTaskScopeRequest.MAX_TASK_IDS) {
+            var batch = ids.subList(start, Math.min(ids.size(), start + ReportTaskScopeRequest.MAX_TASK_IDS));
+            var observations = control.inferenceStates(authorization.getInternalToken(), http.getHeader("Cookie"),
+                    project, new ReportTaskScopeRequest(batch));
+            observations.forEach(task -> states.put(task.getId(), task));
+        }
+        if (!states.keySet().containsAll(ids)) {
+            throw new HubException(ErrorCode.SERVICE_UNAVAILABLE, "评测子任务状态暂不可用");
+        }
+        return runs.stream().map(run -> view(run, states)).toList();
+    }
+
+    /**
+     * 汇总固定父运行及已读取的真实子任务观测。
+     *
+     * @param run 父运行。
+     * @param observations 已按 ID 加载的子任务。
+     * @return 父运行状态与进度。
+     */
+    private EvalRunVO view(EvalRunSnapshot run, Map<String, TaskRunVO> observations) {
         var body = run.getRequest();
-        var children = run.getChildren().values().stream()
-                .map(id -> control.taskState(http.getHeader("Cookie"), project, id)).toList();
-        var states = children.stream().map(TaskRunVO::getStatus).collect(java.util.stream.Collectors.toSet());
+        var children = body.getSutIds().stream().map(run.getChildren()::get)
+                .filter(Objects::nonNull).map(observations::get).toList();
+        var states = children.stream().map(TaskRunVO::getStatus).collect(Collectors.toSet());
         var status = states.contains(TaskStatus.RUNNING) ? TaskStatus.RUNNING : TaskStatus.QUEUED;
-        if (children.size() == body.getSutIds().size() && !states.contains(TaskStatus.QUEUED)
+        boolean incomplete = children.size() < body.getSutIds().size() && run.getSubmissionError() != null;
+        if (incomplete) {
+            status = TaskStatus.FAILED;
+        } else if (children.size() == body.getSutIds().size() && !states.contains(TaskStatus.QUEUED)
                 && !states.contains(TaskStatus.PENDING) && !states.contains(TaskStatus.RUNNING)) {
             if (states.contains(TaskStatus.PAUSED)) {
                 status = TaskStatus.PAUSED;
@@ -268,9 +427,10 @@ public class EvaluationService {
                 .sutIds(body.getSutIds()).status(status).createdAt(run.getCreatedAt())
                 .progress(children.stream().mapToInt(TaskRunVO::getProgress).sum() / body.getSutIds().size())
                 .completedSamples(metricTotal(children, "completed")).totalSamples(metricTotal(children, "total"))
-                .error(children.stream().map(TaskRunVO::getError).filter(java.util.Objects::nonNull).findFirst().orElse(null))
-                .updatedAt(children.stream().map(TaskRunVO::getUpdatedAt).filter(java.util.Objects::nonNull)
-                        .max(java.time.OffsetDateTime::compareTo).orElse(run.getCreatedAt())).build();
+                .error(incomplete ? run.getSubmissionError()
+                        : children.stream().map(TaskRunVO::getError).filter(Objects::nonNull).findFirst().orElse(null))
+                .updatedAt(children.stream().map(TaskRunVO::getUpdatedAt).filter(Objects::nonNull)
+                        .max(OffsetDateTime::compareTo).orElse(run.getCreatedAt())).build();
     }
 
     /**
@@ -281,7 +441,7 @@ public class EvaluationService {
      * @return 聚合总值。
      */
     private long metricTotal(List<TaskRunVO> children, String name) {
-        return children.stream().map(TaskRunVO::getCheckpoint).filter(java.util.Objects::nonNull)
+        return children.stream().map(TaskRunVO::getCheckpoint).filter(Objects::nonNull)
                 .map(value -> value.getOrDefault(name, 0)).filter(Number.class::isInstance)
                 .mapToLong(value -> ((Number) value).longValue()).sum();
     }

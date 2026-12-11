@@ -150,6 +150,7 @@
                           AND d.sharing_approved AND NOT p.archived AND v.status='PUBLISHED'
                           AND v.privacy_status='PASSED' AND v.leakage_status='PASSED'
                           AND v.import_complete AND d.project_id&lt;&gt;#{projectId} AND position(lower(#{query}) in lower(d.name))&gt;0
+        <include refid="catalogPrivacyEvidence"/>
         ORDER BY d.updated_at DESC,d.dataset_id,v.version_id LIMIT #{limit} OFFSET #{offset}
     </select>
 
@@ -164,7 +165,18 @@
                           AND d.sharing_approved AND NOT p.archived AND v.status='PUBLISHED'
                           AND v.privacy_status='PASSED' AND v.leakage_status='PASSED'
                           AND v.import_complete AND d.project_id&lt;&gt;#{projectId} AND position(lower(#{query}) in lower(d.name))&gt;0
+        <include refid="catalogPrivacyEvidence"/>
     </select>
+
+    <!-- 目录和总数只包含通过现行隐私证据校验的版本。 -->
+    <sql id="catalogPrivacyEvidence">
+        AND (v.privacy_evidence_kind='MANUAL_ATTESTATION'
+          OR (v.privacy_evidence_kind='OPERATOR_REDACTION' AND v.privacy_verified_content_hash IS NOT NULL)
+          OR EXISTS (
+              SELECT 1 FROM dataset_version_privacy_attestations a
+              WHERE a.project_id=v.project_id AND a.dataset_id=v.dataset_id AND a.version_id=v.version_id
+          ))
+    </sql>
 
     <!-- 锁定并读取源项目的精确批准共享快照。 -->
     <select id="shared" resultMap="SharedDatasetProjectionMap">

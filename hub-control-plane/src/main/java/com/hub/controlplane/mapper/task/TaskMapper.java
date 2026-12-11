@@ -1,5 +1,6 @@
 package com.hub.controlplane.mapper.task;
 
+import com.hub.core.vo.eval.EvalChildObservation;
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.hub.controlplane.entity.task.TaskEntity;
 import com.hub.controlplane.entity.task.TaskTrendProjection;
@@ -13,6 +14,15 @@ import org.apache.ibatis.annotations.Param;
 public interface TaskMapper extends BaseMapper<TaskEntity> {
 
     /**
+     * 查询同项目、指定父评测已经被控制面接收的推理任务。
+     *
+     * @param projectId 项目。
+     * @param ids 冻结的父运行标识。
+     * @return 最小恢复投影。
+     */
+    List<EvalChildObservation> evaluationChildren(@Param("projectId") String projectId, @Param("ids") List<String> ids);
+
+    /**
      * 从显式项目范围筛选已成功的推理子任务。
      *
      * @param projectId 项目。
@@ -20,6 +30,15 @@ public interface TaskMapper extends BaseMapper<TaskEntity> {
      * @return 已完成任务标识。
      */
     List<String> completedInferenceIds(@Param("projectId") String projectId, @Param("ids") List<String> ids);
+
+    /**
+     * 批量读取同项目的推理任务，结果可用于评测父运行聚合。
+     *
+     * @param projectId 已授权项目。
+     * @param ids 非空的有界任务标识集合。
+     * @return 所属项目中的真实推理任务。
+     */
+    List<TaskEntity> inferenceStates(@Param("projectId") String projectId, @Param("ids") List<String> ids);
 
     /**
      * 受控 Worker 查询至多十个尚未清理源对象的终态任务。

@@ -114,6 +114,7 @@ class OverviewServiceTest {
         assertEquals(9L, overview.getCompletedTaskCount());
         assertNull(overview.getGatePassRate());
         assertEquals(1, overview.getRecentTasks().size());
+        assertTrue(overview.isRecentTasksAvailable());
         assertEquals("evaluation-parent", overview.getRecentTasks().get(0).getId());
         assertEquals("回归评测", overview.getRecentTasks().get(0).getName());
         assertEquals("EVALUATION", overview.getRecentTasks().get(0).getType());
@@ -190,5 +191,6 @@ class OverviewServiceTest {
 
         assertEquals(3L, overview.getDatasetCount());
         assertTrue(overview.getRecentTasks().isEmpty());
+        assertEquals(false, overview.isRecentTasksAvailable());
     }
 }

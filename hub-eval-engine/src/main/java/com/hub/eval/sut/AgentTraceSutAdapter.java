@@ -28,13 +28,14 @@ public class AgentTraceSutAdapter extends AbstractSutAdapter {
     /** {@inheritDoc} */
     @Override
     Map<String, Object> configProperties() {
-        return rest.configProperties();
+        return LimitedJsonPath.MAPPING_SCHEMA;
     }
 
     /** {@inheritDoc} */
     @Override
     void validate(Map<String, Object> config) {
-        rest.validate(config);
+        super.validate(config);
+        validateMapping(config);
     }
 
     /** {@inheritDoc} */

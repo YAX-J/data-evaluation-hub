@@ -60,6 +60,24 @@
         <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
     </select>
 
+    <!-- 只向评测协调器返回恢复关联与状态索引所需字段。 -->
+    <select id="evaluationChildren" resultType="com.hub.core.vo.eval.EvalChildObservation">
+        SELECT task_id AS id, payload-&gt;&gt;'evalRunId' AS "parentId", payload-&gt;&gt;'targetId' AS "targetId",
+               created_by AS subject, idempotency_key AS "requestKey", status
+        FROM async_tasks
+        WHERE project_id=#{projectId} AND type='EVALUATION' AND payload-&gt;&gt;'kind'='sut-inference-v1'
+          AND payload-&gt;&gt;'evalRunId' IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+    </select>
+
+    <!-- 仅返回授权项目中的真实推理子任务。 -->
+    <select id="inferenceStates" resultMap="TaskEntityMap">
+        SELECT * FROM async_tasks
+        WHERE project_id=#{projectId} AND type='EVALUATION' AND payload-&gt;&gt;'kind'='sut-inference-v1'
+          AND task_id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+    </select>
+
     <!-- 在项目和原主体范围查询相同提交键。 -->
     <select id="byKey" resultMap="TaskEntityMap">
         SELECT *
