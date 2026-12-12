@@ -129,9 +129,9 @@ D3 接口、固定训练基线、共享撤回与验收记录见 [防泄漏、血
 | `POST /suts/{id}/test` | 测试真实 TCP/TLS 连接，返回 `reachable`、`latencyMs` 和 `message` |
 | `POST /evaluations/inference` | 以 `EVAL_WRITE` 和 `Idempotency-Key` 提交固定 SUT 的全量推理或快速预检 |
 
-推理提交需提供 `name`、`targetId`、`datasetId`、`datasetVersionId`。可选 `previewPercent` 取 5～10，省略时执行全量。可选 `concurrency` 取 1～32，默认 8。`tokenBudget` 为任务预占，默认 0。版本须已发布且通过评测数据治理检查，仅允许 EVAL/GOLD。返回 202 和持久化任务，后续通过 `GET /tasks/{id}` 查看执行进度和实际 Token。
+推理提交需提供 `name`、`targetId`、`datasetId`、`datasetVersionId`。可选 `previewPercent` 取 5～10，省略时执行全量。可选 `concurrency` 取 1～32，默认 8。`tokenBudget` 是必填正整数，按被测版本分别预占。版本须已发布且通过评测数据治理检查，仅允许 EVAL/GOLD。返回 202 和持久化任务，后续通过 `GET /tasks/{id}` 查看执行进度和实际 Token。
 
-预检按分区、模态和首标签分层，选量向上取整。批次包含失败样本时完成其余样本并进入 `PAUSED`，可调用 `POST /tasks/{id}/resume` 补跑未成功样本。若已发出请求报告的实际 Token 超过预算，停止新增调用并以 `TOKEN_BUDGET_EXCEEDED` 结束。断点保留实际计量，控制面按预占上界结算。
+预检按分区、模态和首标签分层，选量向上取整。批次包含失败样本时完成其余样本并进入 `PAUSED`，可调用 `POST /tasks/{id}/resume` 补跑未成功样本。已确认用量达到预算后停止分发新样本。刚好用完并完成全部样本时成功，超支或额度耗尽但仍有未完成样本时以 `TOKEN_BUDGET_EXCEEDED` 结束。并发在途请求可能造成超额。控制面 V14 将实际用量全额计入月账，只有绑定推理任务失败或取消后才允许超额结算。任务断点保留 `tokenBudget`、`actualTokens`、`overageTokens`。
 
 ### 适配器和部署
 
@@ -142,7 +142,7 @@ D3 接口、固定训练基线、共享撤回与验收记录见 [防泄漏、血
 | `agent-trace` | 同 REST，规范化 `trace`、`tool_calls` 和 `retrieved_contexts` |
 | `grpc` | 一元 RPC，`method` 格式为 `package.Service/Method`。可选 `descriptorSet` 为含依赖且按依赖顺序导出的 Base64 `FileDescriptorSet`。省略时请求与响应均使用 Protobuf Struct。支持 REST 同款 JSONPath |
 
-运行 `middleware` profile。评测数据库应用 V2–V5 迁移（样本断点、套件/盲测、回流收据、门禁审计），Redis 用于跨实例限流和七天缓存，ClickHouse 复用 `eval_sample_results`。缓存键绑定项目、SUT 版本、规范化配置及凭证修订、样本内容。命中后不取密、不调用下游，并对本次计零 Token。ClickHouse 行使用任务创建月和递增领取代次作为修订，查询逻辑最新结果使用 `FINAL`。
+运行 `middleware` profile。评测数据库应用至 V8，控制面数据库应用至 V15（包括回流样本追踪和排行查询索引），Redis 用于跨实例限流和七天缓存，ClickHouse 复用 `eval_sample_results`。缓存键绑定项目、SUT 版本、规范化配置及凭证修订、样本内容。命中时跳过 SUT 调用，SUT 增量计零。点式裁判独立执行，已报告的调用和格式重试 Token 计入任务结算。预测明细 reporting 中的 `judgeTokens`、`unmeteredJudgments`、`sutUsageUnknown` 分别表示已知裁判用量、未报告用量的裁判响应数、被测端用量是否缺失。未报告部分无法自动结算，需和供应商对账。费用估算只使用 SUT 单价。ClickHouse 行使用任务创建月和递增领取代次作为修订，查询逻辑最新结果使用 `FINAL`。
 
 凭证使用 API_KEY 或 BEARER_TOKEN，注册及提交时校验项目归属和 `CREDENTIAL_USE`。部署为控制面和评测服务分别设置同一专用 `HUB_INFERENCE_SIGNING_KEY`（至少 32 字符），评测服务还需设置 `HUB_INFERENCE_CREDENTIAL_SERVICE` 为控制面的直连 HTTPS origin。签名请求绑定项目、任务、租约、时间及一次性值。TLS 加密取密响应，常规 F2.2 接口保留原元数据语义。
 
@@ -206,14 +206,26 @@ D3 接口、固定训练基线、共享撤回与验收记录见 [防泄漏、血
 - `GET /evaluations/{id}/report/export?format=pdf` 直接下载报告，也支持 `md` 和 `xlsx`。PDF 使用可嵌入的中文 TrueType 字体。可在评测引擎配置 `hub.reporting.pdf-font`，默认查找 Windows 的 Noto Sans SC 或 Linux 常见路径下的 `NotoSansSC-Regular.ttf`。
 - `GET /evaluations/{id}/report/samples/export` 流式下载已成功完成的逐样本 JSONL，可选 `sutId`。每条记录含完整结构化预测、原始及归一化评分、通过标志与归因；预测中原有的正文和引用结构随记录一并导出。
 - `GET /evaluations/{id}/comparison?baselineTaskId=...` 仅支持同项目、同一固定套件下两个成功完成的评测子任务。可用 `baselineSutId`、`candidateSutId` 和 `metric` 指定比较对象。逐样本明细按样本 ID 和内容指纹配对，统计未配对或未评分的样本，分页列出评分差异。
-- `GET /leaderboard?suiteId=...` 在单套件内按归一化评分或单位费用得分排列，使用每个 SUT 最近完成的评测。费用数据缺失时保留评分，费用效率显示未提供。
+- `GET /leaderboard?suiteId=...&samplingPercent=100` 默认全量。指定 1 至 99 的整数查询相应预检榜，例如 `samplingPercent=5`。先按项目、套件、抽样率及可选的名称或版本关键词 `query` 筛选，再按提交时间为每个 SUT 取最近成功运行。单次最多比较 200 个版本，超过时需缩小搜索范围。没有成功推理断点总数、分析明细未写齐或指标未全覆盖的任务不入榜。
+- `sampleCount` 为实际样本量，`scoredSamples` 为全部指定指标都有效的样本量。`sampleFingerprint` 是数据版本与样本 ID 集合的顺序无关指纹，适合核对选样范围。`cost` 按本次 SUT 调用估算，不含裁判，缺少费用或币种混合时为空。`cacheHits`、`cacheObservations` 分别为缓存命中数和有缓存记录的样本量。仅所有样本均有缓存记录且无命中、费用为正且币种符合系统设置时，才用综合分除以总费用计算 `efficiency`。
 - `GET /evaluations/{id}/badcases` 和 `/badcases/clusters` 根据评分、错误码和评判原因归类。默认低分阈值为 0.6，错误类型包含格式错误、拒答、工具参数、无依据陈述和执行失败。使用 `POST /evaluations/{id}/feedback` 和 `Idempotency-Key` 可将最多 40 个选中样本复制到同项目、同模态的数据集。真实导入生成新草稿，保留原始 EVAL/GOLD 分区，并在血缘记录父版本、评测任务和错误标签。草稿通过常规校验与审核后，发布会推进 `hardcases` 分支。
+- 难例行的 `feedback` 返回最新导入任务和目标版本。响应丢失时沿用原幂等键并刷新明细。仅当任务为 `FAILED` 或 `CANCELLED` 时，才可用新键重新回流。导入成功后仍需人工审核发布。历史失败导入若既无样本目录也无旧收据，无法自动恢复归属。
+- 发布后使用新版本创建评测套件，分别全量运行基线和候选。`feedback.retests` 选择该版本最近一次成功全量评测使用的套件，在该套件内按 SUT 返回最近成功任务和源样本的最低有效评分。未产生评分时为空。保留原始难例得分和错误归因，跨套件不计算改善幅度。
 
 报告查询集成测试使用 `HUB_IT_CLICKHOUSE_LOCAL` 指定 ClickHouse Local 可执行文件，中文 PDF 测试使用 `HUB_IT_REPORT_PDF_FONT` 指定 TrueType 字体。R7 新增受环境变量门控的 `ReportQueriesBenchmarkIT`（`HUB_IT_CLICKHOUSE_LOCAL` + `HUB_IT_BENCHMARK=1`，默认 100 万行，行数可用 `HUB_IT_BENCHMARK_ROWS` 调整，断言两个聚合查询各自 `< 1s`）。百万行独立复验的评分指标和工程指标 SQL 耗时分别为 922 ms 和 868 ms。物化列部署步骤见 [中间件与数据库接入](../architecture/中间件与数据库接入.md#clickhouse-初始化)。
 
 ## 盲测与门禁
 
 盲测分配、随机交换与过期时间由后端控制。仅返回匿名左右内容，禁止返回模型 ID、名称与可反推身份的元数据。客户端剥离额外字段不能代替服务端隐私保护。投票校验评审员、过期时间与唯一提交，空队列返回 JSON null。
+
+#### 发布候选与性能验收
+
+1. 发布系统将待部署服务登记为独立 SUT，`version` 使用实际构建的 40 或 64 位小写 Git 提交 SHA。CI 需保证登记端点指向该构建。平台校验登记与执行回执，不会从远程端点提取二进制摘要。
+2. 发起 `POST /evaluations` 时填入正整数 `tokenBudget`。发布候选同时设置 `commitSha` 和 `samplingRate: 1`，所有目标登记版本须相同。普通评测可省略提交号，但不能事后用作发布候选。
+3. 性能验收设置 `performanceMode: true`，适用于套件评测和直接推理。默认关闭。开启后绕过预测缓存读写和填充锁，保留成功样本断点。工程门禁的候选和参与工程回归的基线都应使用该模式。延迟、TTFT、TPOT、单次成本分别校验观测，缓存命中或覆盖不足时无有效证据。
+4. 控制台、SDK、CLI 和 Webhook 门禁均要求传入当前提交的 `commitSha`。服务核对冻结提交与实际执行回执，复核全量样本、数据内容指纹和当前训练基线。历史审计可查，升级前缺少证据的任务需重新运行。自动发布仅接受本次请求成功且 `PASS` 的判定。
+
+升级先应用控制面 V14，再部署配套的评测服务、控制台和客户端。旧任务应在切换前完成或取消。历史已结算记录不会由迁移自动补记超额。
 
 门禁支持绝对阈值、原始指标单位的 `maxRegression`、比例单位的 `maxRegressionRatio`（0.05 表示 5%）与 `hardBlocker` 安全红线。安全红线逐样本检查，任一失败即阻断，不能用平均分掩盖。回归方向由指标 `higherIsBetter` 决定；基线为 0、指标缺失等不可比较情况必须显式告警或阻断。
 
@@ -225,7 +237,7 @@ D3 接口、固定训练基线、共享撤回与验收记录见 [防泄漏、血
 
 #### CI Webhook 与回写
 
-流水线先完成评测，再通过网关向 `/api/v1/projects/{projectId}/gates/{policyId}/webhooks/{provider}/{bindingId}` POST JSON。传入真实的 `taskId`，按需附带 `sutId`、`commitSha`、`mrId`、`pipelineUrl` 和 Jenkins 的 `buildNumber`。每个绑定只接受配置中的项目、策略和提供方。部署在 HTTPS 入口后，使用 CI 的密钥管理功能传入专用密钥。
+流水线先完成评测，再通过网关向 `/api/v1/projects/{projectId}/gates/{policyId}/webhooks/{provider}/{bindingId}` POST JSON。传入真实的 `taskId` 和本次构建的完整 `commitSha`，按需附带 `sutId`、`mrId`、`pipelineUrl` 和 Jenkins 的 `buildNumber`。每个绑定只接受配置中的项目、策略和提供方。部署在 HTTPS 入口后，使用 CI 的密钥管理功能传入专用密钥。
 
 ```yaml
 hub:
@@ -253,7 +265,7 @@ hub:
 
 - GitLab 支持 `whsec_` 签名令牌，按 `webhook-id`、`webhook-timestamp` 和 `webhook-signature` 验证原始正文与五分钟时间窗口。旧版本可使用至少 32 字符的独立 `X-Gitlab-Token`，并发送稳定的 `X-Gitlab-Event-UUID`。配置 GitLab 回写后，需提交该项目的 MR 编号，服务将 Markdown 写到固定仓库。
 - Jenkins 发送 `X-Hub-Delivery`、`X-Hub-Timestamp` 和 `X-Hub-Signature`，时间采用 Unix 秒。使用 UTF-8 密钥对 `时间戳 + "\n" + 事件 ID + "\n" + 请求路径 + "\n" + 原始 JSON 字节` 计算 HMAC-SHA256。签名头使用 `sha256=<小写十六进制>`。配置 Jenkins 回写后，服务将摘要追加到固定作业的指定构建描述。
-- 同一事件和同一命令重试会返回同一判定，重复回写由审计标记与独立收据控制。回写失败返回 HTTP 503，判定审计已保存。重试须保持事件 ID 和命令，过期签名可使用当前时间重新签署。未配置写回目标时，响应仍包含 `markdown` 和 `execution.status`，`published` 为 `false`。CI 根据 `PASS/FAIL/WARN` 执行自身发布策略。HTTP 非 2xx 表示请求或基础设施错误。
+- 数据证据仍有效时，同一事件和同一命令重试会返回同一判定，重复回写由审计标记与独立收据控制。回写失败返回 HTTP 503，判定审计已保存。重试须保持事件 ID 和命令，过期签名可使用当前时间重新签署。未配置写回目标时，响应仍包含 `markdown` 和 `execution.status`，`published` 为 `false`。CI 根据 `PASS/FAIL/WARN` 执行自身发布策略。HTTP 非 2xx 表示请求或基础设施错误。
 
 协议与构建回写参考 [GitLab Webhook](https://docs.gitlab.com/user/project/integrations/webhooks/)、[GitLab Notes API](https://docs.gitlab.com/api/notes/) 和 [Jenkins Remote Access API](https://www.jenkins.io/doc/book/using/remote-access-api/)。
 

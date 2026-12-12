@@ -10,6 +10,7 @@ import com.hub.core.dto.project.QuotaReservationRequest;
 import com.hub.core.dto.project.QuotaSettlementRequest;
 import com.hub.core.dto.sut.InferenceSubmission;
 import com.hub.core.dto.report.EvalFeedbackTransfer;
+import com.hub.core.dto.report.FeedbackLookupRequest;
 import com.hub.core.dto.report.EvalSourceSamplesRequest;
 import com.hub.core.dto.report.ReportTaskScopeRequest;
 import com.hub.core.dto.task.TaskClaimRequest;
@@ -19,6 +20,7 @@ import com.hub.core.vo.auth.SessionVO;
 import com.hub.core.vo.credential.CredentialVO;
 import com.hub.core.vo.dataset.DatasetSampleVO;
 import com.hub.core.vo.dataset.DatasetVersionVO;
+import com.hub.core.vo.report.FeedbackProgressVO;
 import com.hub.core.vo.eval.EvalChildObservation;
 import com.hub.core.vo.pipeline.PipelineInputVO;
 import com.hub.core.vo.project.QuotaReservationVO;
@@ -55,6 +57,21 @@ public interface ControlPlaneClient {
     List<DatasetSampleVO> reportSamples(@RequestHeader("X-Hub-Service-Token") String token,
             @RequestHeader("Cookie") String cookie, @PathVariable String projectId,
             @RequestBody EvalSourceSamplesRequest request);
+
+    /**
+     * 批量读取当前页难例的导入与发布状态。
+     *
+     * @param token 服务凭证。
+     * @param cookie 用户会话。
+     * @param projectId 项目标识。
+     * @param request 源任务与样本范围。
+     * @return 同项目最新回流状态。
+     */
+    @PostMapping("/internal/v1/projects/{projectId}/evaluation-reporting/feedback-progress")
+    List<FeedbackProgressVO> feedbackProgress(
+            @RequestHeader("X-Hub-Service-Token") String token,
+            @RequestHeader("Cookie") String cookie, @PathVariable String projectId,
+            @RequestBody FeedbackLookupRequest request);
 
     /**
      * 核实指定子任务的真实完成状态。

@@ -37,4 +37,7 @@ public class BadcaseVO {
 
     /** 最近一次回流创建的版本标识。 */
     private final String feedbackDatasetVersionId;
+
+    /** 未回流时为空，失败或取消后允许重新选择。 */
+    private final FeedbackProgressVO feedback;
 }

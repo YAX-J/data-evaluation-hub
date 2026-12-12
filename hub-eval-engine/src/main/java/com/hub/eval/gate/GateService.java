@@ -215,8 +215,16 @@ public class GateService {
         }
         validatePipeline(request.getPipelineUrl());
         String fingerprint = SutFingerprint.hash(request);
-        return gates.replay(project, id, actor, key, fingerprint)
-                .orElseGet(() -> execute(project, id, actor, key, fingerprint, request));
+        var previous = gates.replay(project, id, actor, key, fingerprint);
+        if (previous.isPresent()) {
+            // 回放只复用原判定，禁止将旧审计当作绕过新训练基线的凭据。
+            var audit = previous.get();
+            var run = evaluations.run(project, audit.getTaskId());
+            requireRelease(run, request);
+            completedCandidate(project, run.getChildren().get(audit.getSutId()), run);
+            return audit;
+        }
+        return execute(project, id, actor, key, fingerprint, request);
     }
 
     /**
@@ -238,10 +246,9 @@ public class GateService {
         var run = scopedRun(project, policy.getSuiteId(), request.getTaskId());
         String sut = target(run, request.getSutId());
         String child = run.getChildren().get(sut);
-        var actual = state(project, child);
-        if (actual == null || actual.getStatus() != TaskStatus.SUCCEEDED) {
-            throw conflict("候选被测版本的评测须成功完成后才能执行门禁");
-        }
+        requireRelease(run, request);
+        requirePerformanceMode(policy, run);
+        var actual = completedCandidate(project, child, run);
         var repository = analytics.getIfAvailable();
         if (repository == null) {
             throw new HubException(ErrorCode.SERVICE_UNAVAILABLE, "门禁分析库尚未启用");
@@ -286,6 +293,55 @@ public class GateService {
     }
 
     /**
+     * 发布候选必须在提交时冻结提交号，禁止事后补签或提交预检结果。
+     *
+     * @param run 不可变评测运行。
+     * @param request 本次流水线声明的版本。
+     */
+    static void requireRelease(EvalRunSnapshot run, GateRunRequest request) {
+        var frozen = run.getRequest();
+        if (request.getCommitSha() == null || !request.getCommitSha().matches("[0-9a-f]{40}|[0-9a-f]{64}")
+                || !request.getCommitSha().equals(frozen.getCommitSha())
+                || BigDecimal.ONE.compareTo(frozen.getSamplingRate()) != 0) {
+            throw conflict("门禁仅接受与本次完整提交 SHA 一致的全量发布评测");
+        }
+    }
+
+    /**
+     * 工程指标仅允许使用真实调用模式的候选和基线。
+     *
+     * @param policy 当前策略。
+     * @param run 待验证的评测。
+     */
+    static void requirePerformanceMode(GateConfigurationVO policy, EvalRunSnapshot run) {
+        if (!run.getRequest().isPerformanceMode() && policy.getRules().stream()
+                .anyMatch(rule -> GateAnalytics.ENGINEERING.contains(rule.getMetric()))) {
+            throw conflict("工程指标门禁要求性能模式的真实调用结果");
+        }
+    }
+
+    /**
+     * 检查子任务终态，并让控制面重验数据证据。
+     *
+     * @param project 项目。
+     * @param child 候选子任务。
+     * @param run 固定父评测。
+     * @return 仍可用的任务观测。
+     */
+    private TaskRunVO completedCandidate(String project, String child, EvalRunSnapshot run) {
+        var actual = state(project, child);
+        if (actual == null || actual.getStatus() != TaskStatus.SUCCEEDED) {
+            throw conflict("候选被测版本的评测须成功完成后才能执行门禁");
+        }
+        var observed = actual.getCheckpoint();
+        if (observed == null || !run.getRequest().getCommitSha().equals(observed.get("commitSha"))
+                || !Boolean.valueOf(run.getRequest().isPerformanceMode()).equals(observed.get("performanceMode"))) {
+            throw conflict("推理执行回执缺失或与发布提交、性能模式不一致");
+        }
+        return actual;
+    }
+
+    /**
      * 按同套件、同选样口径读取真实完成的基线。
      *
      * @param project 项目。
@@ -305,6 +361,7 @@ public class GateService {
         if (run.getRequest().getSamplingRate().compareTo(candidate.getRequest().getSamplingRate()) != 0) {
             return null;
         }
+        requirePerformanceMode(policy, run);
         String sut = target(run, policy.getBaselineSutId());
         String task = run.getChildren().get(sut);
         if (Objects.equals(task, child)) {
@@ -466,7 +523,7 @@ public class GateService {
      * @param message 固定文案。
      * @return 冲突错误。
      */
-    private HubException conflict(String message) {
+    private static HubException conflict(String message) {
         return new HubException(ErrorCode.CONFLICT, message);
     }
 }

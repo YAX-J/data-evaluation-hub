@@ -89,6 +89,9 @@ class HubClientTest {
         var request = new EvalRunRequest();
         request.setName("Fixture");
         request.setSuiteId("suite");
+        request.setTokenBudget(100);
+        request.setCommitSha("a".repeat(40));
+        request.setPerformanceMode(true);
         request.setSutIds(List.of("sut"));
         assertEquals("run", client.startEvaluation("p", request, "single-request").getId());
         assertEquals(TaskStatus.SUCCEEDED,
@@ -101,7 +104,8 @@ class HubClientTest {
                 .withHeader("Cookie", equalTo("HUB_SESSION=active"))
                 .withHeader("Authorization", absent())
                 .withRequestBody(equalToJson("""
-                        {"name":"Fixture","suiteId":"suite","sutIds":["sut"],"concurrency":8,"samplingRate":1,"tokenBudget":0}
+                        {"name":"Fixture","suiteId":"suite","sutIds":["sut"],"concurrency":8,"samplingRate":1,
+                         "tokenBudget":100,"commitSha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","performanceMode":true}
                         """)));
         gateway.verify(2, getRequestedFor(urlEqualTo(EVAL + "/run")));
     }

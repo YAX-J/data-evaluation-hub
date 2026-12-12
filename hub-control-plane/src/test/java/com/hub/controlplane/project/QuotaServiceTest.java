@@ -11,6 +11,8 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import com.hub.controlplane.converter.project.QuotaConverter;
+import com.hub.controlplane.entity.project.CompletedTaskQuotaProjection;
+import com.hub.controlplane.entity.project.ProjectEntity;
 import com.hub.controlplane.mapper.project.ProjectMapper;
 import com.hub.controlplane.mapper.project.QuotaMapper;
 import com.hub.controlplane.service.auth.AccountService;
@@ -197,6 +199,20 @@ class QuotaServiceTest {
                                 () -> service.settle("p", "r", new QuotaSettlementRequest(3L, 5L)))
                         .getErrorCode());
         verify(quotas, never()).settle(anyString(), anyString(), anyLong(), anyLong());
+    }
+
+    /** 外部结算不得超支，已完成推理的真实超额必须进入月账。 */
+    @Test
+    void settlesOnlyVerifiedTaskOverage() {
+        when(accounts.current()).thenReturn(UserAccount.builder().id("u").build());
+        when(quotas.find("p", "r")).thenReturn(Optional.of(QuotaConverter.entity(reservation(false))));
+        assertThrows(HubException.class, () -> service.settle("p", "r", new QuotaSettlementRequest(0L, 24L)));
+        when(projects.find("p", true)).thenReturn(Optional.of(ProjectEntity.builder().id("p").build()));
+        when(quotas.completedTask("p", "task"))
+                .thenReturn(Optional.of(new CompletedTaskQuotaProjection("r", "u", 0L, 24L)));
+        assertTrue(service.settleCompletedTask("p", "task").isSettled());
+        verify(quotas).settle("p", "r", 0L, 24L);
+        verify(quotas).addMonthlyUsage("p", "2026-12", 24L);
     }
 
     /**

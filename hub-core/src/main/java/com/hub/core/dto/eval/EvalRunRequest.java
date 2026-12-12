@@ -6,6 +6,7 @@ import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import java.math.BigDecimal;
 import java.util.List;
@@ -41,6 +42,13 @@ public class EvalRunRequest {
     private BigDecimal samplingRate = BigDecimal.ONE;
 
     /** 每个被测版本的 Token 预占。 */
-    @Min(0)
+    @Min(1)
     private long tokenBudget;
+
+    /** 发布评测绑定的完整提交摘要，普通评测可省略。 */
+    @Pattern(regexp = "[0-9a-f]{40}|[0-9a-f]{64}")
+    private String commitSha;
+
+    /** 性能验收时只采集本次真实调用，禁止读写预测缓存。 */
+    private boolean performanceMode;
 }

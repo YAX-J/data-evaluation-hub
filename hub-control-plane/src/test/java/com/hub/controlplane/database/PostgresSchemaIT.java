@@ -14,6 +14,7 @@ import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.apache.ibatis.builder.xml.XMLMapperBuilder;
@@ -90,9 +91,9 @@ class PostgresSchemaIT {
                             .validateMigrationNaming(true)
                             .load();
             int expectedMigrations = switch (entry.getKey()) {
-                case "control" -> 13;
+                case "control" -> 15;
                 case "pipeline" -> 3;
-                case "eval" -> 7;
+                case "eval" -> 8;
                 default -> throw new IllegalArgumentException("未知服务迁移目录");
             };
             assertEquals(expectedMigrations, flyway.migrate().migrationsExecuted);
@@ -116,6 +117,46 @@ class PostgresSchemaIT {
                             + " version_id='child'",
                     "23514");
             rejected(connection, "DELETE FROM dataset_versions WHERE version_id='child'", "23514");
+        }
+    }
+
+    /**
+     * 超额真实推理允许失败结算，不能提交成功或突破存储预占。
+     *
+     * @throws SQLException 迁移约束或测试数据异常。
+     */
+    @Test
+    void recordsInferenceOverageWithoutAllowingSuccess() throws SQLException {
+        try (var connection = connection("control")) {
+            controlFixtures(connection);
+            execute(connection, """
+                    INSERT INTO user_accounts(subject_id,username,display_name,email,password_hash)
+                    VALUES ('actor','actor','Actor','actor@example.test','fixture')
+                    """);
+            execute(connection, """
+                    INSERT INTO quota_reservations(reservation_id,project_id,subject_id,request_key,
+                        storage_bytes,tokens,month,permission)
+                    VALUES ('r','p1','actor','key',0,10,'2026-12','EVAL_WRITE')
+                    """);
+            execute(connection, """
+                    INSERT INTO async_tasks(task_id,project_id,created_by,name,type,priority,status,idempotency_key,
+                        request_hash,payload,quota_reservation_id,worker_id,lease_hash,lease_until)
+                    VALUES ('t','p1','actor','task','EVALUATION',0,'RUNNING','key',repeat('a',64),
+                        '{"kind":"sut-inference-v1"}','r','worker',repeat('a',64),now())
+                    """);
+            execute(connection, "UPDATE async_tasks SET actual_tokens=12 WHERE task_id='t'");
+            rejected(connection, "UPDATE async_tasks SET actual_storage_bytes=1 WHERE task_id='t'", "23514");
+            rejected(connection, """
+                    UPDATE async_tasks SET status='SUCCEEDED',progress=100,worker_id=NULL,lease_until=NULL
+                    WHERE task_id='t'
+                    """, "23514");
+            execute(connection, """
+                    UPDATE async_tasks SET status='FAILED',worker_id=NULL,lease_until=NULL WHERE task_id='t'
+                    """);
+            execute(connection, """
+                    UPDATE quota_reservations SET settled=true,actual_tokens=12,actual_storage_bytes=0
+                    WHERE reservation_id='r'
+                    """);
         }
     }
 
@@ -177,7 +218,7 @@ class PostgresSchemaIT {
                                 .createSchemas(false)
                                 .locations(location)
                                 .load();
-                assertEquals(12, upgraded.migrate().migrationsExecuted);
+                assertEquals(14, upgraded.migrate().migrationsExecuted);
                 assertEquals(0, upgraded.migrate().migrationsExecuted);
 
                 try (var published =
@@ -322,7 +363,7 @@ class PostgresSchemaIT {
             DatasetMapper mapper = session.getMapper(DatasetMapper.class);
             mapper.insertFeedbackLineage("p1", new LineageEntity("edge", "p1", "parent", "child", "feedback@1", "eval-a"),
                     "[\"REFUSAL\"]");
-            mapper.insertFeedbackVersion("p1", "d", "child", "eval-a");
+            verifyFeedbackRetry(connection, mapper);
             mapper.insertFeedbackLineage("p1",
                     new LineageEntity("next-edge", "p1", "parent", "later", "feedback@1", "eval-b"),
                     "[\"FORMAT_ERROR\"]");
@@ -331,6 +372,9 @@ class PostgresSchemaIT {
             publish(connection, "later");
             assertEquals(1, mapper.advanceFeedbackBranch("p1", "d", "later"));
             publish(connection, "child");
+            session.clearCache();
+            assertEquals("PUBLISHED", mapper.feedbackProgress("p1", "eval-a", Map.of("example", ""))
+                    .getFirst().getVersionStatus());
             assertEquals(0, mapper.advanceFeedbackBranch("p1", "d", "child"));
             try (var statement = connection.createStatement();
                     var row = statement.executeQuery("""
@@ -347,6 +391,51 @@ class PostgresSchemaIT {
             }
             rejected(connection, "UPDATE lineage_edges SET error_tags='[]' WHERE edge_id='edge'", "23514");
         }
+    }
+
+    /**
+     * 验证未落样本的失败回流可见，新尝试覆盖旧收据，不能跨项目或跨源任务匹配。
+     *
+     * @param connection 本次事务。
+     * @param mapper 实际数据集映射。
+     * @throws SQLException 固件写入失败。
+     */
+    private void verifyFeedbackRetry(Connection connection, DatasetMapper mapper) throws SQLException {
+        execute(connection, """
+                INSERT INTO user_accounts(subject_id,username,display_name,email,password_hash)
+                VALUES ('actor','actor','Actor','actor@example.test','fixture')
+                """);
+        execute(connection, """
+                INSERT INTO quota_reservations(reservation_id,project_id,subject_id,request_key,
+                    storage_bytes,tokens,month,permission)
+                VALUES ('ra','p1','actor','a',1,0,'2026-12','DATASET_WRITE'),
+                       ('rb','p1','actor','b',1,0,'2026-12','DATASET_WRITE')
+                """);
+        execute(connection, """
+                INSERT INTO async_tasks(task_id,project_id,created_by,name,type,priority,status,idempotency_key,
+                    request_hash,payload,quota_reservation_id,progress,error)
+                VALUES ('ta','p1','actor','a','DATASET_IMPORT',0,'FAILED','a',repeat('a',64),'{}','ra',0,'IMPORT_FAILED'),
+                       ('tb','p1','actor','b','DATASET_IMPORT',0,'SUCCEEDED','b',repeat('b',64),'{}','rb',100,NULL)
+                """);
+        execute(connection, """
+                INSERT INTO dataset_versions(version_id,project_id,dataset_id,version,import_task_id)
+                VALUES ('failed','p1','d','failed','ta')
+                """);
+        execute(connection, "UPDATE dataset_versions SET import_task_id='tb' WHERE version_id='child'");
+        mapper.insertFeedbackVersion("p1", "d", "failed", "eval-a");
+        mapper.insertFeedbackSamples("p1", "failed", List.of("example"));
+        var lookup = Map.of("example", "");
+        var failure = mapper.feedbackProgress("p1", "eval-a", lookup).getFirst();
+        assertEquals("FAILED", failure.getImportStatus().name());
+        assertEquals("IMPORT_FAILED", failure.getError());
+        assertTrue(mapper.feedbackProgress("p2", "eval-a", lookup).isEmpty());
+        assertTrue(mapper.feedbackProgress("p1", "eval-b", lookup).isEmpty());
+        mapper.insertFeedbackVersion("p1", "d", "child", "eval-a");
+        mapper.insertFeedbackSamples("p1", "child", List.of("example"));
+        var retry = mapper.feedbackProgress("p1", "eval-a", Map.of("example", "failed")).getFirst();
+        assertEquals("tb", retry.getImportTaskId());
+        assertEquals("SUCCEEDED", retry.getImportStatus().name());
+        assertEquals("DRAFT", retry.getVersionStatus());
     }
 
     /**

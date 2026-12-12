@@ -23,6 +23,7 @@ import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.annotation.Profile;
@@ -203,7 +204,8 @@ public class DatasetImportService {
                                     payload,
                                     budget,
                                     0L),
-                            options);
+                            options,
+                            feedback == null ? List.of() : feedback.getTagsBySample().keySet().stream().sorted().toList());
             retained =
                     TaskConverter.row(tasks.find(project, result.getId(), false))
                             .orElseThrow()

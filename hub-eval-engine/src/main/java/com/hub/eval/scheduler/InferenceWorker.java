@@ -25,6 +25,7 @@ import com.hub.infra.security.AuthorizationProperties;
 import feign.FeignException;
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ExecutionException;
@@ -32,6 +33,7 @@ import java.util.concurrent.ExecutorCompletionService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Consumer;
 import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -134,7 +136,8 @@ public class InferenceWorker {
             adapters.validate(target.getAdapterId(), config);
             adapter = adapters.require(target.getAdapterId());
             String baseHash = adapter.canonicalConfigHash(config);
-            if (!baseHash.equals(payload.get("configHash"))) {
+            if (!baseHash.equals(payload.get("configHash"))
+                    || (payload.get("commitSha") != null && !target.getVersion().equals(payload.get("commitSha")))) {
                 run.finish(TaskStatus.FAILED, "SUT_CONFIG_CHANGED");
                 return;
             }
@@ -173,6 +176,8 @@ public class InferenceWorker {
             long succeeded = run.value(run.summary(), "succeeded");
             if (succeeded == run.total) {
                 run.finish(TaskStatus.SUCCEEDED, null);
+            } else if (run.tokens.get() >= run.budget) {
+                run.finish(TaskStatus.FAILED, "TOKEN_BUDGET_EXCEEDED");
             } else {
                 run.finish(TaskStatus.PAUSED, null);
             }
@@ -194,7 +199,7 @@ public class InferenceWorker {
         try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
             var completion = new ExecutorCompletionService<Void>(pool);
             for (long offset = 0; offset < run.sourceTotal && !run.cancelled; offset += PAGE_SIZE) {
-                if (run.tokens.get() > run.budget) {
+                if (run.tokens.get() >= run.budget) {
                     break;
                 }
                 var page = run.read(offset);
@@ -206,7 +211,7 @@ public class InferenceWorker {
                 var todo = page.stream().filter(sample -> !done.contains(sample.getId())).iterator();
                 int active = 0;
                 while ((todo.hasNext() || active > 0) && !run.cancelled) {
-                    while (active < run.concurrency && todo.hasNext() && run.tokens.get() <= run.budget) {
+                    while (active < run.concurrency && todo.hasNext() && run.tokens.get() < run.budget) {
                         var sample = todo.next();
                         completion.submit(() -> {
                             predict(run, adapter, config, hash, sample);
@@ -260,14 +265,18 @@ public class InferenceWorker {
             return;
         }
         try {
-            cache.execute(adapter, config, hash, input, () -> credentials.consume(run.lease),
-                    result -> {
-                        if (run.scoring != null) {
-                            run.scoring.score(result, evaluated);
-                        }
-                        results.record(run.lease, config, hash, result);
-                        run.tokens.addAndGet(result.getBilledTokens());
-                    });
+            Consumer<InferenceSampleOutcome> completed = result -> {
+                if (run.scoring != null) {
+                    run.scoring.score(result, evaluated);
+                }
+                results.record(run.lease, config, hash, result);
+                run.tokens.addAndGet(result.getBilledTokens());
+            };
+            if (Boolean.TRUE.equals(run.lease.getPayload().get("performanceMode"))) {
+                cache.predictFresh(adapter, config, input, () -> credentials.consume(run.lease), completed);
+            } else {
+                cache.execute(adapter, config, hash, input, () -> credentials.consume(run.lease), completed);
+            }
         } catch (SutInvocationException exception) {
             results.record(run.lease, config, hash, new InferenceSampleOutcome(
                     evaluated, SutFingerprint.sample(input), null, exception.getReason(), 0L));
@@ -399,10 +408,19 @@ public class InferenceWorker {
             long tokens = value(snapshot, "tokens");
             int computed = total == 0 ? 0 : (int) Math.min(99, succeeded * 100 / total);
             progress = status == TaskStatus.SUCCEEDED ? 100 : Math.max(progress, computed);
-            var checkpoint = Map.<String, Object>of("total", total, "completed", succeeded,
-                    "failed", observed - succeeded, "actualTokens", tokens);
+            var checkpoint = new LinkedHashMap<String, Object>();
+            checkpoint.put("total", total);
+            checkpoint.put("completed", succeeded);
+            checkpoint.put("failed", observed - succeeded);
+            checkpoint.put("actualTokens", tokens);
+            checkpoint.put("tokenBudget", budget);
+            checkpoint.put("overageTokens", Math.max(0L, tokens - budget));
+            checkpoint.put("performanceMode", Boolean.TRUE.equals(lease.getPayload().get("performanceMode")));
+            if (lease.getPayload().get("commitSha") instanceof String sha) {
+                checkpoint.put("commitSha", sha);
+            }
             var request = new TaskUpdateRequest(lease.getLeaseToken(), status, progress, checkpoint, 0L,
-                    Math.min(tokens, budget), BigDecimal.ZERO, error);
+                    tokens, BigDecimal.ZERO, error);
             var state = control.observeTask(authorization.getInternalToken(), lease.getProjectId(),
                     lease.getTask().getId(), request);
             lastHeartbeat = System.nanoTime();

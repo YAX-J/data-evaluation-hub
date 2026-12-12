@@ -108,21 +108,26 @@ public class ReportQueries {
     /** 完整样本集上的同一套件排行指标。 */
     private static final String RANKS = """
             WITH observations AS (
-                SELECT target_id, eval_task_id, scores, observed_at,
+                SELECT target_id, eval_task_id, dataset_version_id, sample_id, scores, observed_at,
+                    JSONExtract(prediction_json, 'reporting', 'cacheHit', 'Nullable(UInt8)') AS cache_hit,
                     JSONExtract(prediction_json, 'reporting', 'cost', 'Nullable(Decimal(38, 18))') AS cost,
                     JSONExtractString(prediction_json, 'reporting', 'currency') AS billed_currency
                 """ + SCOPE + """
             ), runs AS (
                 SELECT eval_task_id, target_id, max(observed_at) AS evaluated_at,
+                    count() AS sample_count, count(cache_hit) AS cached_observations, countIf(cache_hit = 1) AS hits,
+                    countIf(hasAll(mapKeys(scores), splitByChar(',', {metrics:String}))) AS scored_samples,
+                    hex(groupBitXor(cityHash64(dataset_version_id, sample_id))) AS sample_fingerprint,
                     avg(arrayAvg(arrayMap(metric -> scores[metric], splitByChar(',', {metrics:String})))) AS score,
                     if(count(cost) = count() AND uniqExact(billed_currency) = 1, sumOrNull(cost), NULL) AS total_cost,
                     if(uniqExact(billed_currency) = 1, any(billed_currency), '') AS currency
                 FROM observations
                 GROUP BY eval_task_id, target_id
-                HAVING count() = countIf(hasAll(mapKeys(scores), splitByChar(',', {metrics:String})))
+                HAVING sample_count = {expected:UInt64} AND scored_samples = sample_count
             ), latest AS (
                 SELECT *,
-                    if(total_cost > 0 AND currency = {currency:String}, score / toFloat64(total_cost), NULL) AS efficiency
+                    if(total_cost > 0 AND currency = {currency:String} AND cached_observations = sample_count
+                        AND hits = 0, score / toFloat64(total_cost), NULL) AS efficiency
                 FROM runs ORDER BY evaluated_at DESC, eval_task_id DESC
                 LIMIT 1 BY target_id
             )
@@ -163,6 +168,8 @@ public class ReportQueries {
                     if(count(latency_ms) > 0, quantilesTDigest(0.95, 0.99)(latency_ms)[2], NULL) AS p99,
                     if(count() = count(billed_in), sumOrNull(billed_in), NULL) AS input_tokens,
                     if(count() = count(billed_out), sumOrNull(billed_out), NULL) AS output_tokens,
+                    count() AS observation_count, count(ttft_ms) AS ttft_count,
+                    count(tpot) AS tpot_count, count(latency_ms) AS latency_count,
                     count(cache_hit) AS cached_observations, countIf(cache_hit = 1) AS hits,
                     if(count() = count(cost) AND uniqExactIf(billed_currency, isNotNull(cost)) = 1,
                         sumOrNull(cost), NULL) AS total_cost,
@@ -291,7 +298,7 @@ public class ReportQueries {
     public List<JsonNode> leaderboard(Map<String, String> params) {
         return rows(RANKS + """
                 SELECT *, count() OVER () AS total, row_number() OVER rank_order AS rank
-                FROM latest WHERE {target_filter:String} = '' OR target_id IN splitByChar(',', {target_filter:String})
+                FROM latest
                 WINDOW rank_order AS (
                     ORDER BY if({order:String} = 'efficiency', efficiency, score) DESC NULLS LAST, target_id
                 )
@@ -308,7 +315,6 @@ public class ReportQueries {
     public long leaderboardCount(Map<String, String> params) {
         return rows(RANKS + """
                 SELECT count() AS total FROM latest
-                WHERE {target_filter:String} = '' OR target_id IN splitByChar(',', {target_filter:String})
                 """, params).getFirst().path("total").asLong();
     }
 

@@ -214,6 +214,7 @@ test('登记 SUT 与评测套件并发起评测', async ({ page }) => {
   await selectByLabel(page, '被测对象版本（可多选）', new RegExp(sutName), wizard);
   await wizard.getByRole('combobox', { name: /被测对象版本/ }).press('Escape');
   await next.click();
+  await wizard.getByLabel('每个被测版本的 Token 预算').fill('1000');
   await next.click();
   await wizard.getByRole('button', { name: '发起评测', exact: true }).click();
   await expect(page.getByRole('heading', { name: evaluationName })).toBeVisible();

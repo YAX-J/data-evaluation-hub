@@ -23,6 +23,8 @@ import java.sql.DriverManager;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.math.BigDecimal;
+import com.hub.eval.mapper.report.ReportScopeStore;
 import java.util.UUID;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
@@ -113,10 +115,63 @@ class EvaluationRecoveryIT {
                 assertThat(page.getItems().getFirst().getId()).isEqualTo(parent);
                 assertThat(store.succeeded("project", "验收", 2, 1).getItems()).isEmpty();
                 assertThat(store.succeeded("other", "", 1, 1).getTotal()).isZero();
+                verifyScopes(jdbc, store, body, parent);
             } finally {
                 statement.execute("DROP SCHEMA " + schema + " CASCADE");
             }
         }
+    }
+
+    /**
+     * 全量任务恢复后再提交预检，验证正式榜和单样本复评均保留全量结果。
+     *
+     * @param jdbc 测试库。
+     * @param store 评测存储。
+     * @param body 原始请求。
+     * @param parent 全量任务。
+     */
+    private void verifyScopes(NamedParameterJdbcTemplate jdbc, EvaluationStore store, EvalRunRequest body, String parent) {
+        body.setSamplingRate(new BigDecimal("0.05"));
+        body.setSutIds(List.of("first"));
+        String preview = store.reserve("project", "author", "preview", body, "d".repeat(64)).getId();
+        store.link("project", preview, "first", "preview-task");
+        store.markSucceeded("project", preview);
+        // 超过旧上限的历史记录由数据库折叠，避免把所有子任务传给控制面。
+        jdbc.update("""
+                WITH history AS (
+                    INSERT INTO eval_tasks(task_id, project_id, suite_id, name, requested_by, idempotency_key,
+                            request_hash, config_snapshot, status, created_at)
+                    SELECT 'old-' || n, project_id, suite_id, name, requested_by, 'old-' || n,
+                        request_hash, config_snapshot, status, created_at - interval '1 day'
+                    FROM eval_tasks CROSS JOIN generate_series(1,20001) n WHERE task_id=:parent
+                    RETURNING task_id
+                )
+                INSERT INTO evaluation_inference_runs(project_id,eval_task_id,target_id,inference_task_id)
+                SELECT 'project', task_id, 'first', 'child-' || task_id FROM history
+                """, Map.of("parent", parent));
+        var scope = new ReportScopeStore(jdbc);
+        String suite = body.getSuiteId();
+        assertThat(scope.children("project", suite, 100, "")).containsExactlyInAnyOrderEntriesOf(
+                Map.of("first-task", "first", "second-task", "second"));
+        assertThat(scope.children("project", suite, 5, "FIRST")).isEqualTo(Map.of("preview-task", "first"));
+        assertThat(scope.children("project", suite, 5, "second")).isEmpty();
+        assertThat(scope.children("other", suite, 100, "")).isEmpty();
+        jdbc.update("INSERT INTO inference_run_epochs VALUES ('project','first-task',1)", Map.of());
+        jdbc.update("""
+                INSERT INTO inference_sample_checkpoints(project_id,task_id,sample_id,revision,succeeded,billed_tokens,result_json)
+                VALUES ('project','first-task','case',1,true,0,'{"scores":{"quality":0.8,"accuracy":1}}'),
+                       ('project','first-task','failed',1,false,0,'{}')
+                """, Map.of());
+        var samples = List.of("case", "failed");
+        var versions = List.of("version");
+        var result = scope.retests("project", versions, samples).get("version");
+        assertThat(result).containsOnlyKeys("case");
+        assertThat(result.get("case")).singleElement().satisfies(item -> {
+            assertThat(item.getTaskId()).isEqualTo(parent);
+            assertThat(item.getSuiteId()).isEqualTo(suite);
+            assertThat(item.getScore()).isEqualTo(0.8);
+        });
+        assertThat(scope.retests("other", versions, samples)).isEmpty();
     }
 
     /**

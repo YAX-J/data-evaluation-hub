@@ -29,6 +29,7 @@ import com.hub.core.model.LineageEdge;
 import com.hub.core.vo.task.TaskLeaseVO;
 import com.hub.core.vo.task.TaskRunVO;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -79,6 +80,7 @@ public class DatasetImportTransactions {
      * @param key 提交键。
      * @param request 真实源对象与预算。
      * @param options 导入选项。
+     * @param feedbackSamples 回流来源样本，普通导入为空。
      * @return 原始或新任务。
      */
     @Transactional
@@ -87,7 +89,8 @@ public class DatasetImportTransactions {
             String dataset,
             String key,
             TaskSubmitRequest request,
-            DatasetImportRequest options) {
+            DatasetImportRequest options,
+            List<String> feedbackSamples) {
         access.require(project, Permission.DATASET_WRITE, true);
         DatasetConverter.view(datasets.find(project, dataset))
                 .orElseThrow(() -> new HubException(ErrorCode.NOT_FOUND, "数据集不存在"));
@@ -153,7 +156,19 @@ public class DatasetImportTransactions {
                     throw new HubException(ErrorCode.CONFLICT, "回流来源必须已发布");
                 }
                 String evalTask = (String) request.getPayload().get("feedbackRunId");
+                // 项目锁内只对新请求查重。相同幂等键已在上方恢复原任务，不会被误拒绝。
+                var selection = new LinkedHashMap<String, String>();
+                feedbackSamples.forEach(sample -> selection.put(sample, ""));
+                if (selection.isEmpty()) {
+                    throw new HubException(ErrorCode.INVALID_ARGUMENT, "回流样本不能为空");
+                }
+                var prior = datasets.feedbackProgress(project, evalTask, selection);
+                if (prior.stream().anyMatch(attempt -> attempt.getImportStatus() != TaskStatus.FAILED
+                        && attempt.getImportStatus() != TaskStatus.CANCELLED)) {
+                    throw new HubException(ErrorCode.CONFLICT, "存在已回流或正在导入的样本，请刷新后重试");
+                }
                 datasets.insertFeedbackVersion(project, dataset, version, evalTask);
+                datasets.insertFeedbackSamples(project, version, feedbackSamples);
                 datasets.insertFeedbackLineage(project, LineageEntity.builder()
                         .id(UUID.randomUUID().toString()).projectId(project)
                         .parentVersionId(sourceVersion).childVersionId(version).operatorVersion("feedback@1")

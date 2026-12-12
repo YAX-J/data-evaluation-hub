@@ -249,6 +249,37 @@
         ORDER BY ordinal
     </select>
 
+    <insert id="insertFeedbackSamples">
+        INSERT INTO dataset_feedback_samples(project_id,version_id,sample_id) VALUES
+        <foreach collection="samples" item="sample" separator=",">
+            (#{project},#{version},#{sample})
+        </foreach>
+    </insert>
+
+    <!-- 旧收据也必须匹配同项目、同源评测的真实版本。按草稿创建时间选择，避免迟到回执倒退状态。 -->
+    <select id="feedbackProgress" resultType="com.hub.core.vo.report.FeedbackProgressVO">
+        WITH requested AS (
+            SELECT * FROM (VALUES
+                <foreach collection="samples" index="sample" item="legacy" separator=",">
+                    (#{sample}, #{legacy})
+                </foreach>
+            ) AS selection(sample_id, legacy_id)
+        ), attempts AS (
+            SELECT r.sample_id,s.version_id FROM requested r
+            JOIN dataset_feedback_samples s ON s.project_id=#{project} AND s.sample_id=r.sample_id
+            UNION ALL
+            SELECT sample_id,legacy_id FROM requested WHERE legacy_id != ''
+        )
+        SELECT DISTINCT ON (a.sample_id) a.sample_id AS "sampleId", f.dataset_id AS "datasetId",
+            f.version_id AS "versionId", v.version, v.status AS "versionStatus",
+            t.task_id AS "importTaskId", t.status AS "importStatus", t.error
+        FROM attempts a
+        JOIN dataset_feedback_versions f ON f.project_id=#{project} AND f.eval_task_id=#{task} AND f.version_id=a.version_id
+        JOIN dataset_versions v ON v.project_id=f.project_id AND v.dataset_id=f.dataset_id AND v.version_id=f.version_id
+        JOIN async_tasks t ON t.project_id=f.project_id AND t.task_id=v.import_task_id AND t.type='DATASET_IMPORT'
+        ORDER BY a.sample_id, f.created_at DESC, f.version_id DESC
+    </select>
+
     <insert id="insertFeedbackVersion">
         INSERT INTO dataset_feedback_versions(project_id,dataset_id,version_id,eval_task_id)
         VALUES (#{projectId},#{datasetId},#{versionId},#{runId})

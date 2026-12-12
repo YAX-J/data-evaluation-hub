@@ -412,16 +412,28 @@ export const api = {
       c.page(c.badcaseSchema),
       { signal },
     ),
-  feedback: (p: string, id: string, sampleIds: string[], datasetId: string) =>
-    request(projectPath(p, `/evaluations/${segment(id)}/feedback`), c.versionSchema, {
-      ...json(
-        c.feedbackWriteSchema.parse({
-          sampleIds: [...new Set(sampleIds)].sort(),
-          datasetId,
-        }),
-      ),
-      headers: { 'Idempotency-Key': crypto.randomUUID() },
-    }),
+  feedback: (
+    p: string,
+    id: string,
+    sampleIds: string[],
+    datasetId: string,
+    retryOf: string[] = [],
+  ) =>
+    request(
+      projectPath(p, `/evaluations/${segment(id)}/feedback`),
+      c.versionSchema,
+      {
+        ...json(
+          c.feedbackWriteSchema.parse({
+            sampleIds: [...new Set(sampleIds)].sort(),
+            datasetId,
+          }),
+        ),
+        headers: { 'Idempotency-Key': crypto.randomUUID() },
+      },
+      'json',
+      JSON.stringify([...new Set(retryOf)].sort()),
+    ),
   compare: (
     p: string,
     id: string,
@@ -447,9 +459,13 @@ export const api = {
     suiteId?: string,
     order?: string,
     signal?: AbortSignal,
+    samplingPercent = 100,
   ) =>
     request(
-      projectPath(p, `/leaderboard${search({ page, pageSize: 20, query, suiteId, order })}`),
+      projectPath(
+        p,
+        `/leaderboard${search({ page, pageSize: 20, query, suiteId, order, samplingPercent })}`,
+      ),
       c.page(c.leaderboardSchema),
       { signal },
     ),
@@ -471,9 +487,9 @@ export const api = {
       c.page(c.gateResultSchema),
       { signal },
     ),
-  runGate: (p: string, policyId: string, taskId: string, sutId?: string) =>
+  runGate: (p: string, policyId: string, taskId: string, commitSha: string, sutId?: string) =>
     request(projectPath(p, `/gates/${segment(policyId)}/evaluate`), c.gateResultSchema, {
-      ...json({ taskId, sutId }),
+      ...json({ taskId, sutId, commitSha }),
       headers: { 'Idempotency-Key': crypto.randomUUID() },
     }),
   arena: (p: string, signal?: AbortSignal) =>

@@ -35,6 +35,7 @@ import com.hub.infra.security.AuthorizationProperties;
 import java.net.URI;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -121,6 +122,44 @@ class InferenceWorkerTest {
         assertThat(invocations.get("broken").get()).isEqualTo(2);
         assertThat(invocations.get("first").get()).isOne();
         assertThat(invocations.get("third").get()).isOne();
+
+        // 性能模式直接走真实调用路径，不能落入上方普通缓存分支。
+        journal.clear();
+        doAnswer(call -> {
+            DataSample input = call.getArgument(2);
+            Consumer<InferenceSampleOutcome> accept = call.getArgument(4);
+            var prediction = new PredictionResult(input.getSampleId(), "v1", Map.of("text", "ok"), 1L,
+                    null, 2L, 1L, List.of());
+            accept.accept(new InferenceSampleOutcome(input, SutFingerprint.sample(input), prediction, null, 3L));
+            return prediction;
+        }).when(cache).predictFresh(any(), any(), any(), any(), any());
+        var performance = lease(1, 0);
+        var live = new LinkedHashMap<>(performance.getPayload());
+        live.put("performanceMode", true);
+        worker.execute(new TaskLeaseVO(performance.getTask(), "project", "current-lease", live, 1));
+        assertThat(observations.getLast().getTokens()).isEqualTo(9);
+        assertThat(observations.getLast().getCheckpoint()).containsEntry("performanceMode", true);
+
+        // 固定单路分发，验证刚好耗尽时不再发起下一条，且超额不会在上报时截断。
+        for (long budget : List.of(1L, 2L, 6L)) {
+            journal.clear();
+            var original = lease(1, 0);
+            var payload = new LinkedHashMap<>(original.getPayload());
+            payload.put("tokenBudget", budget);
+            payload.put("concurrency", 1);
+            worker.execute(new TaskLeaseVO(original.getTask(), "project", "current-lease", payload, 1));
+            var last = observations.getLast();
+            if (budget == 6) {
+                assertThat(last.getStatus()).isEqualTo(TaskStatus.SUCCEEDED);
+                assertThat(last.getTokens()).isEqualTo(6);
+            } else {
+                assertThat(last.getStatus()).isEqualTo(TaskStatus.FAILED);
+                assertThat(last.getError()).isEqualTo("TOKEN_BUDGET_EXCEEDED");
+                assertThat(journal).hasSize(1);
+                assertThat(last.getTokens()).isEqualTo(2);
+                assertThat(last.getCheckpoint()).containsEntry("overageTokens", 2L - budget);
+            }
+        }
     }
 
     /** 快速预检比例和分层名额精确，重放保持相同样本。 */

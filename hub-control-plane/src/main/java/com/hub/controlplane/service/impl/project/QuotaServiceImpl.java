@@ -121,11 +121,14 @@ public class QuotaServiceImpl implements QuotaService {
                 usage.getStorageReservedBytes(),
                 request.getStorageBytes(),
                 usage.getStorageLimitBytes());
-        ensure(
-                usage.getMonthlyTokensUsed(),
-                usage.getMonthlyTokensReserved(),
-                request.getTokens(),
-                usage.getMonthlyTokenLimit());
+        // 超支后只阻止新增 Token 消耗，存储类任务仍可申请独立配额。
+        if (request.getTokens() > 0) {
+            ensure(
+                    usage.getMonthlyTokensUsed(),
+                    usage.getMonthlyTokensReserved(),
+                    request.getTokens(),
+                    usage.getMonthlyTokenLimit());
+        }
         var value =
                 new QuotaReservation(
                         UUID.randomUUID().toString(),
@@ -159,7 +162,7 @@ public class QuotaServiceImpl implements QuotaService {
                         .orElseThrow(() -> new HubException(ErrorCode.NOT_FOUND, "预占记录不存在"));
         var subject = accounts.current().getId();
 
-        return complete(value, request, subject);
+        return complete(value, request, subject, false);
     }
 
     /** {@inheritDoc} */
@@ -178,7 +181,7 @@ public class QuotaServiceImpl implements QuotaService {
         return complete(
                 value,
                 new QuotaSettlementRequest(usage.getStorageBytes(), usage.getTokens()),
-                usage.getSubjectId());
+                usage.getSubjectId(), true);
     }
 
     /**
@@ -187,12 +190,14 @@ public class QuotaServiceImpl implements QuotaService {
      * @param value 已锁项目下的预占。
      * @param request 实际用量。
      * @param subject 经过会话或任务绑定验证的主体。
+     * @param fromTask 用量是否来自数据库中已终止任务。
      * @return 已结算视图。
      */
     private QuotaReservationVO complete(
             QuotaReservation value,
             QuotaSettlementRequest request,
-            String subject) {
+            String subject,
+            boolean fromTask) {
         if (!value.getSubjectId().equals(subject)) {
             throw new HubException(ErrorCode.FORBIDDEN, "不能结算其他主体的预占");
         }
@@ -204,7 +209,7 @@ public class QuotaServiceImpl implements QuotaService {
             return view(value);
         }
         if (request.getStorageBytes() > value.getStorageBytes()
-                || request.getTokens() > value.getTokens()) {
+                || (request.getTokens() > value.getTokens() && (!fromTask || value.getPermission() != Permission.EVAL_WRITE))) {
             throw new HubException(ErrorCode.QUOTA_EXCEEDED, "实际用量不能突破预占上界");
         }
         quotas.settle(

@@ -62,7 +62,7 @@ class GateWebhookHttpTest {
             var mvc = MockMvcBuilders.standaloneSetup(new GateWebhookController(accept), new GateController(gates))
                     .setControllerAdvice(new SutExceptionHandler()).addFilters(filter).build();
             String endpoint = "/api/v1/projects/project/gates/policy/webhooks/gitlab/binding";
-            String fixture = "{\"taskId\":\"task\"}";
+            String fixture = "{\"taskId\":\"task\",\"commitSha\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}";
             mvc.perform(post(endpoint).contentType(MediaType.APPLICATION_JSON).content(fixture)
                             .header("X-Gitlab-Token", "wrong").header("X-Gitlab-Event-UUID", "event"))
                     .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("FORBIDDEN"));

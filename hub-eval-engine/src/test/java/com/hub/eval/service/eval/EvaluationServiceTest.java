@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -28,6 +29,7 @@ import com.hub.eval.service.registry.RuntimePluginCatalog;
 import com.hub.eval.service.sut.SutRegistryService;
 import com.hub.eval.sut.SutFingerprint;
 import com.hub.infra.security.AuthorizationProperties;
+import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
@@ -70,6 +72,21 @@ class EvaluationServiceTest {
                 argThat(scope -> scope.getTaskIds().containsAll(List.of("a3", "b3")) && scope.getTaskIds().size() == 2));
         verify(store, never()).runs(eq("p"), eq("query"), eq(32), eq(0L));
         verify(control, never()).taskState(any(), any(), any());
+    }
+
+    /** 非全量候选或登记版本不符时禁止预占父任务。 */
+    @Test
+    void rejectsUnboundReleaseBeforeDispatch() {
+        var body = input();
+        var http = request(Permission.EVAL_WRITE);
+        body.setCommitSha("a".repeat(40));
+        body.setSamplingRate(new BigDecimal("0.05"));
+        assertThrows(HubException.class, () -> service.submit("p", "key", body, http));
+        body.setSamplingRate(BigDecimal.ONE);
+        doThrow(new HubException(ErrorCode.CONFLICT, "版本不符"))
+                .when(suts).requireReleaseVersion("p", "b", body.getCommitSha(), http);
+        assertThrows(HubException.class, () -> service.submit("p", "key", body, http));
+        verify(store, never()).reserve(any(), any(), any(), any(), any());
     }
 
     /** 证据缺失在写入父任务前拦截，原始领域错误继续向上返回。 */

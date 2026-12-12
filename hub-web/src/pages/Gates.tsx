@@ -79,6 +79,16 @@ function GateTaskFields({ suiteId, baseline = false }: { suiteId?: string; basel
           onChange={() => form.setFieldValue(sutField, undefined)}
         />
       </Form.Item>
+      {!baseline && task.data && (
+        <Alert
+          type={task.data.commitSha ? 'info' : 'warning'}
+          message={
+            task.data.commitSha
+              ? '评测绑定提交 ' + task.data.commitSha
+              : '该任务未绑定发布提交，请重新发起全量发布评测。'
+          }
+        />
+      )}
       {choices.length > 1 && (
         <Form.Item
           name={sutField}
@@ -669,7 +679,10 @@ export default function Gates() {
           message="阈值与绝对回归使用指标原始单位。安全红线要求全量评测。"
         />
       </CreateModal>
-      <CreateModal<{ taskId: string; sutId?: string }, Awaited<ReturnType<typeof api.runGate>>>
+      <CreateModal<
+        { taskId: string; sutId?: string; commitSha: string },
+        Awaited<ReturnType<typeof api.runGate>>
+      >
         open={!!evaluate}
         onClose={() => setEvaluate(undefined)}
         title={`执行门禁：${evaluate?.name || ''}`}
@@ -680,9 +693,24 @@ export default function Gates() {
           setHighlightResult(result.id);
           window.setTimeout(() => setHighlightResult(undefined), 5000);
         }}
-        mutation={(values) => api.runGate(projectId, evaluate!.id, values.taskId, values.sutId)}
+        mutation={(values) =>
+          api.runGate(projectId, evaluate!.id, values.taskId, values.commitSha, values.sutId)
+        }
       >
         <GateTaskFields suiteId={evaluate?.suiteId} />
+        <Form.Item
+          name="commitSha"
+          label="当前发布提交 SHA"
+          rules={[
+            {
+              required: true,
+              pattern: /^([a-f0-9]{40}|[a-f0-9]{64})$/,
+              message: '请输入与全量发布评测一致的完整小写提交 SHA',
+            },
+          ]}
+        >
+          <Input maxLength={64} />
+        </Form.Item>
         <Alert
           type="info"
           message="后端校验套件与策略是否匹配；任一安全红线样本失败即阻断，基线缺失按策略处理。"

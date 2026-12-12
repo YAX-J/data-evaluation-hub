@@ -378,7 +378,20 @@ public class TaskServiceImpl implements TaskService {
             throw invalid();
         }
         TaskRules.json(request.getCheckpoint());
-        ensureBudget(value, request.getStorageBytes(), request.getTokens());
+        // 已发出的并发调用可能超支。仅真实推理可按实上报，不允许超额任务成功或暂停。
+        boolean inference = view.getType() == TaskType.EVALUATION
+                && "sut-inference-v1".equals(value.getPayload().get("kind"));
+        long reserved = inference ? ((Number) value.getPayload().get("tokenBudget")).longValue() : request.getTokens();
+        if (request.getTokens() > reserved) {
+            if (status != TaskStatus.RUNNING && status != TaskStatus.FAILED && status != TaskStatus.CANCELLED) {
+                throw conflict("超额推理必须失败或取消");
+            }
+            if (!tasks.withinBudget(project, value.getQuotaReservationId(), request.getStorageBytes(), reserved)) {
+                throw conflict("推理预占不匹配");
+            }
+        } else {
+            ensureBudget(value, request.getStorageBytes(), request.getTokens());
+        }
 
         if (request.getCost().compareTo(new BigDecimal("99999999999999.999999")) > 0
                 || request.getCost().scale() > 6) {

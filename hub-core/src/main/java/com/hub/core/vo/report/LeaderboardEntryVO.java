@@ -39,4 +39,22 @@ public class LeaderboardEntryVO {
 
     /** 该版本的最新完整评测时间。 */
     private final OffsetDateTime evaluatedAt;
+
+    /** 本榜固定抽样百分比。 */
+    private final int samplingPercent;
+
+    /** 实际样本量。 */
+    private final long sampleCount;
+
+    /** 全部指定指标均有分数的样本量。 */
+    private final long scoredSamples;
+
+    /** 数据版本与选样集合的顺序无关指纹。 */
+    private final String sampleFingerprint;
+
+    /** 已知缓存命中数。 */
+    private final long cacheHits;
+
+    /** 具有缓存观测的样本数。 */
+    private final long cacheObservations;
 }

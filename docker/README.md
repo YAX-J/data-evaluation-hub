@@ -1,6 +1,6 @@
 # 本地微服务环境
 
-在仓库根目录执行 `mvn -B -Pisolated-build clean package`（`isolated-build` 避免本机已运行服务占用默认 JAR），再运行 `docker compose -f docker/docker-compose.yml up --build -d`，启动四个后端应用与控制台。仅网关 8080、控制台 8085 映射至本机回环地址，业务应用在容器网络内通信。
+在仓库根目录执行 `mvn -B -Pisolated-build clean package`（`isolated-build` 避免本机已运行服务占用默认 JAR），再运行 `docker compose -f docker/docker-compose.yml up --build -d`，启动四个后端应用与控制台。四个镜像只复制根目录 `target/isolated-build/<模块>/` 的单一可执行包。默认 local 仅供启动检查，完整业务需另外启用 middleware 并提供中间件、凭证与数据源配置。仅网关 8080、控制台 8085 映射至本机回环地址，业务应用在容器网络内通信。
 
 | 容器 | 端口 | 说明 |
 | :--- | :--- | :--- |

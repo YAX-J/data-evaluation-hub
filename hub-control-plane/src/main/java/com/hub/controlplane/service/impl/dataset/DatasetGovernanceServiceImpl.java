@@ -15,6 +15,7 @@ import com.hub.controlplane.service.dataset.LeakageScanService;
 import com.hub.controlplane.service.project.ProjectAccessService;
 import com.hub.controlplane.service.task.TaskRules;
 import com.hub.core.bo.dataset.DatasetVersionRow;
+import com.hub.core.bo.task.TaskRow;
 import com.hub.core.dto.dataset.DatasetReferenceRequest;
 import com.hub.core.dto.dataset.SharingDecisionRequest;
 import com.hub.core.dto.dataset.SharingRequest;
@@ -407,6 +408,38 @@ public class DatasetGovernanceServiceImpl implements DatasetGovernanceService {
             throw new HubException(ErrorCode.INVALID_ARGUMENT, "只能校验评测或门禁引用");
         }
         access.require(project, permission);
+        return verifiedVersion(project, dataset, version);
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    @Transactional(readOnly = true)
+    public void verifyGateDataset(String project, TaskRow task) {
+        var payload = task.getPayload();
+        if (!project.equals(task.getProjectId()) || !"sut-inference-v1".equals(payload.get("kind"))
+                || !(payload.get("datasetId") instanceof String dataset)
+                || !(payload.get("datasetVersionId") instanceof String version)
+                || payload.containsKey("previewPercent")) {
+            throw conflict("门禁需要同项目全量评测的数据版本证据");
+        }
+        var snapshot = verifiedVersion(project, dataset, version);
+        var checkpoint = task.getView().getCheckpoint();
+        if (!snapshot.getContentHash().equals(payload.get("contentHash"))
+                || checkpoint == null || !(checkpoint.get("total") instanceof Number total)
+                || total.longValue() != snapshot.getSampleCount()) {
+            throw conflict("全量评测样本数或数据指纹与发布快照不一致");
+        }
+    }
+
+    /**
+     * 发起评测和门禁判定使用同一套发布与扫描规则。
+     *
+     * @param project 已授权项目。
+     * @param dataset 数据集。
+     * @param version 不可变版本。
+     * @return 当前仍合格的数据快照。
+     */
+    private DatasetVersionVO verifiedVersion(String project, String dataset, String version) {
         var snapshot = requiredVersion(project, dataset, version);
         LeakageScanServiceImpl.requireEvaluationOnly(snapshot);
         requireShareable(snapshot);

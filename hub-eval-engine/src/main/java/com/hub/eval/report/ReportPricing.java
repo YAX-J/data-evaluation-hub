@@ -41,6 +41,10 @@ public class ReportPricing {
         Long output = hit ? Long.valueOf(0) : original.getOutputTokens();
         BigDecimal cost = cost(target, input, output, hit);
         var previous = prior.path("reporting");
+        // 裁判单价和被测版本单价独立，真实 Token 单列，不套用被测模型价格。
+        usage.put("judgeTokens", Math.addExact(previous.path("judgeTokens").asLong(), outcome.getJudgeTokens()));
+        usage.put("unmeteredJudgments", previous.path("unmeteredJudgments").asLong() + outcome.getUnmeteredJudgments());
+        usage.put("sutUsageUnknown", previous.path("sutUsageUnknown").asBoolean() || input == null || output == null);
         if (!prior.isMissingNode()) {
             input = add(input, previous.path("billedInputTokens"));
             output = add(output, previous.path("billedOutputTokens"));

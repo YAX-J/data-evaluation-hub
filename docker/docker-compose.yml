@@ -1,4 +1,4 @@
-# 本地微服务环境：先在仓库根目录执行 mvn package，再构建各服务镜像。
+# 本地微服务环境：先在仓库根目录执行 mvn -B -Pisolated-build clean package，再构建各服务镜像。
 name: data-evaluation-hub
 services:
   nacos:

@@ -2,6 +2,8 @@ package com.hub.eval.mapper.report;
 
 import com.hub.core.enums.ErrorCode;
 import com.hub.core.exception.HubException;
+import com.hub.core.vo.report.FeedbackRetestVO;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -9,7 +11,6 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.context.annotation.Profile;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
-import org.springframework.transaction.annotation.Transactional;
 
 /** 只读评测任务范围与已返回的控制面回流版本引用。 */
 @Repository
@@ -21,22 +22,28 @@ public class ReportScopeStore {
     private final NamedParameterJdbcTemplate jdbc;
 
     /**
-     * 按最新优先列出同套件子任务，超过查询容量时显式拒绝。
+     * 在数据库按实际抽样比例筛选已成功的父任务，再取各登记版本最近一次运行。
      *
      * @param project 项目。
-     * @param suite 套件标识。
-     * @return 子任务到被测版本的顺序映射。
+     * @param suite 套件。
+     * @param percent 抽样百分比，100 为正式榜。
+     * @param search 名称或版本搜索。
+     * @return 子任务到被测版本的映射。
      */
-    public Map<String, String> children(String project, String suite) {
+    public Map<String, String> children(String project, String suite, int percent, String search) {
         var rows = jdbc.queryForList("""
-                SELECT child.inference_task_id, child.target_id
+                SELECT DISTINCT ON (child.target_id) child.inference_task_id, child.target_id
                 FROM evaluation_inference_runs child JOIN eval_tasks run
                     ON child.project_id = run.project_id AND child.eval_task_id = run.task_id
-                WHERE child.project_id = :project AND run.suite_id = :suite
-                ORDER BY run.created_at DESC, run.task_id DESC, child.target_id LIMIT 20001
-                """, Map.of("project", project, "suite", suite));
-        if (rows.size() > 20000) {
-            throw new HubException(ErrorCode.CONFLICT, "该套件历史任务数超过实时排行榜查询上界");
+                JOIN eval_targets target ON target.project_id=child.project_id AND target.target_id=child.target_id
+                WHERE child.project_id = :project AND run.suite_id = :suite AND run.status='SUCCEEDED'
+                    AND run.config_snapshot->'samplingRate' = to_jsonb(:percent / 100.0)
+                    AND (:search='' OR strpos(lower(target.name),lower(:search))>0
+                        OR strpos(lower(target.sut_version),lower(:search))>0)
+                ORDER BY child.target_id, run.created_at DESC, run.task_id DESC LIMIT 201
+                """, Map.of("project", project, "suite", suite, "percent", percent, "search", search.strip()));
+        if (rows.size() > 200) {
+            throw new HubException(ErrorCode.CONFLICT, "符合条件的版本超过 200 个，请按名称或版本缩小范围");
         }
         Map<String, String> result = new LinkedHashMap<>();
         rows.forEach(row -> result.put((String) row.get("inference_task_id"), (String) row.get("target_id")));
@@ -44,22 +51,46 @@ public class ReportScopeStore {
     }
 
     /**
-     * 确认控制面返回的版本已与本次选择关联。
+     * 按发布版本选最近一次成功全量复评，限当前页样本且必须存在成功断点。
      *
-     * @param project 项目。
-     * @param task 评测任务。
-     * @param samples 选择的样本。
-     * @param version 真实版本。
+     * @param project 当前项目。
+     * @param versions 本页已发布回流版本。
+     * @param samples 当前页样本。
+     * @return 回流版本、原始样本到各被测版本复评结果的映射。
      */
-    @Transactional
-    public void saveFeedback(String project, String task, List<String> samples, String version) {
-        for (String sample : samples) {
-            jdbc.update("""
-                    INSERT INTO evaluation_feedback_receipts(project_id, eval_task_id, sample_id, version_id)
-                    VALUES (:project, :task, :sample, :version)
-                    ON CONFLICT DO NOTHING
-                    """, Map.of("project", project, "task", task, "sample", sample, "version", version));
+    public Map<String, Map<String, List<FeedbackRetestVO>>> retests(
+            String project, List<String> versions, List<String> samples) {
+        Map<String, Map<String, List<FeedbackRetestVO>>> results = new LinkedHashMap<>();
+        if (versions.isEmpty() || samples.isEmpty()) {
+            return results;
         }
+        jdbc.query("""
+                WITH latest AS (
+                    SELECT DISTINCT ON (s.dataset_version_id) s.dataset_version_id, s.suite_id
+                    FROM eval_suites s JOIN eval_tasks r ON r.project_id=s.project_id AND r.suite_id=s.suite_id
+                    WHERE s.project_id=:project AND s.dataset_version_id IN (:versions) AND r.status='SUCCEEDED'
+                        AND r.config_snapshot->'samplingRate'='1'::jsonb
+                    ORDER BY s.dataset_version_id, r.created_at DESC, r.task_id DESC
+                ), candidates AS (
+                    SELECT DISTINCT ON (l.dataset_version_id, child.target_id)
+                        l.*, r.task_id, child.target_id, child.inference_task_id
+                    FROM latest l JOIN eval_tasks r ON r.project_id=:project AND r.suite_id=l.suite_id
+                    JOIN evaluation_inference_runs child ON child.project_id=r.project_id AND child.eval_task_id=r.task_id
+                    WHERE r.status='SUCCEEDED' AND r.config_snapshot->'samplingRate'='1'::jsonb
+                    ORDER BY l.dataset_version_id, child.target_id, r.created_at DESC, r.task_id DESC
+                )
+                SELECT c.*, p.sample_id,
+                    (SELECT min(CAST(value AS double precision)) FROM jsonb_each_text(p.result_json->'scores')) AS score
+                FROM candidates c JOIN inference_sample_checkpoints p
+                    ON p.project_id=:project AND p.task_id=c.inference_task_id
+                WHERE p.sample_id IN (:samples) AND p.succeeded ORDER BY c.target_id
+                """, Map.of("project", project, "versions", versions, "samples", samples), row -> {
+            var result = new FeedbackRetestVO(row.getString("task_id"), row.getString("suite_id"),
+                    row.getString("target_id"), row.getObject("score", Double.class));
+            results.computeIfAbsent(row.getString("dataset_version_id"), key -> new LinkedHashMap<>())
+                    .computeIfAbsent(row.getString("sample_id"), key -> new ArrayList<>()).add(result);
+        });
+        return results;
     }
 
     /**

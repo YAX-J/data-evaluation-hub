@@ -111,9 +111,16 @@ class ReportQueriesClickHouseIT {
         assertEquals("paired", reports.badcases(params, false).getFirst().path("sample_id").asText());
         assertEquals(1, reports.badcases(params, true).size());
 
-        params.putAll(Map.of("metrics", "score", "order", "score", "currency", "USD", "target_filter", ""));
-        assertEquals("target-a", reports.leaderboard(params).getFirst().path("target_id").asText());
+        params.putAll(Map.of("metrics", "score", "order", "score", "currency", "USD", "expected", "2"));
+        var ranks = reports.leaderboard(params);
+        assertEquals("target-a", ranks.getFirst().path("target_id").asText());
+        assertEquals(2, ranks.getFirst().path("sample_count").asLong());
+        assertEquals(2, ranks.getFirst().path("scored_samples").asLong());
+        assertEquals(2, ranks.getFirst().path("cached_observations").asLong());
+        assertEquals(16, ranks.getFirst().path("sample_fingerprint").asText().length());
         assertEquals(2, reports.leaderboardCount(params));
+        params.put("expected", "3");
+        assertEquals(0, reports.leaderboardCount(params));
     }
 
     /**

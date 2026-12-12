@@ -5,9 +5,11 @@ import com.hub.controlplane.mapper.task.TaskMapper;
 import com.hub.controlplane.service.auth.InternalScope;
 import com.hub.controlplane.service.auth.InternalServiceGuard;
 import com.hub.controlplane.service.auth.SessionCsrfService;
+import com.hub.controlplane.service.dataset.DatasetGovernanceService;
 import com.hub.controlplane.service.dataset.EvaluationFeedbackService;
 import com.hub.controlplane.service.project.ProjectAccessService;
 import com.hub.core.dto.report.EvalFeedbackTransfer;
+import com.hub.core.dto.report.FeedbackLookupRequest;
 import com.hub.core.dto.report.EvalSourceSamplesRequest;
 import com.hub.core.dto.report.ReportTaskScopeRequest;
 import com.hub.core.enums.ErrorCode;
@@ -16,6 +18,7 @@ import com.hub.core.enums.TaskType;
 import com.hub.core.exception.HubException;
 import com.hub.core.vo.dataset.DatasetSampleVO;
 import com.hub.core.vo.dataset.DatasetVersionVO;
+import com.hub.core.vo.report.FeedbackProgressVO;
 import com.hub.core.vo.eval.EvalChildObservation;
 import com.hub.core.vo.task.TaskRunVO;
 import io.swagger.v3.oas.annotations.Hidden;
@@ -52,6 +55,9 @@ public class InternalEvaluationFeedbackController {
     /** 项目授权。 */
     private final ProjectAccessService access;
 
+    /** 判定前重验冻结的发布版本。 */
+    private final DatasetGovernanceService governance;
+
     /** 控制面任务目录。 */
     private final TaskMapper tasks;
 
@@ -72,6 +78,25 @@ public class InternalEvaluationFeedbackController {
             @Valid @RequestBody EvalSourceSamplesRequest request) {
         guard.require(InternalScope.EVALUATION_REPORTING, caller, token);
         return feedback.sourceSamples(projectId, request);
+    }
+
+    /**
+     * 按源评测和有界样本列表查询控制面最新回流状态。
+     *
+     * @param projectId 当前项目。
+     * @param caller 内部服务标识。
+     * @param token 服务凭证。
+     * @param request 来源和历史收据。
+     * @return 同项目的实际导入状态。
+     */
+    @PostMapping("/feedback-progress")
+    public List<FeedbackProgressVO> progress(
+            @PathVariable String projectId,
+            @RequestHeader(value = "X-Hub-Service", required = false) String caller,
+            @RequestHeader(value = "X-Hub-Service-Token", required = false) String token,
+            @Valid @RequestBody FeedbackLookupRequest request) {
+        guard.require(InternalScope.EVALUATION_REPORTING, caller, token);
+        return feedback.progress(projectId, request);
     }
 
     /**
@@ -151,11 +176,11 @@ public class InternalEvaluationFeedbackController {
             @RequestHeader(value = "X-Hub-Service", required = false) String caller,
             @RequestHeader(value = "X-Hub-Service-Token", required = false) String token) {
         guard.require(InternalScope.EVALUATION_REPORTING, caller, token);
-        return TaskConverter.row(tasks.find(projectId, taskId, false))
-                .filter(row -> row.getView().getType() == TaskType.EVALUATION
-                        && "sut-inference-v1".equals(row.getPayload().get("kind")))
-                .orElseThrow(() -> new HubException(ErrorCode.NOT_FOUND, "同项目评测子任务不存在"))
-                .getView();
+        var task = TaskConverter.row(tasks.find(projectId, taskId, false))
+                .filter(row -> row.getView().getType() == TaskType.EVALUATION)
+                .orElseThrow(() -> new HubException(ErrorCode.NOT_FOUND, "同项目评测子任务不存在"));
+        governance.verifyGateDataset(projectId, task);
+        return task.getView();
     }
 
     /**

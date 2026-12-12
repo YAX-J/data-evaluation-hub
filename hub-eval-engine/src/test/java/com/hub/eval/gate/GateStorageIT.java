@@ -87,7 +87,8 @@ class GateStorageIT {
                 var store = new GateStore(jdbc, json);
                 var reports = mock(GateAnalytics.class);
                 var control = mock(ControlPlaneClient.class);
-                var completion = TaskRunVO.builder().status(TaskStatus.SUCCEEDED).checkpoint(Map.of("total", 2)).build();
+                var completion = TaskRunVO.builder().status(TaskStatus.SUCCEEDED).checkpoint(Map.of(
+                        "total", 2, "commitSha", "a".repeat(40), "performanceMode", false)).build();
                 when(control.gateEvidence("test-token", "project", "candidate-child")).thenReturn(completion);
                 when(control.gateEvidence("test-token", "project", "baseline-child")).thenReturn(completion);
                 when(reports.find(eq("project"), eq("candidate-child"), eq("sut"), eq(2L), anyList()))
@@ -114,7 +115,14 @@ class GateStorageIT {
                 request.setTaskId(foreignSuite);
                 assertThrows(HubException.class, () -> service.run("project", saved.getId(), "bad", request, write));
                 request.setTaskId(candidate);
-                request.setCommitSha("abcdef0");
+                request.setCommitSha("b".repeat(40));
+                assertThrows(HubException.class, () -> service.run("project", saved.getId(), "wrong", request, write));
+                request.setCommitSha("a".repeat(40));
+                when(control.gateEvidence("test-token", "project", "candidate-child"))
+                        .thenReturn(TaskRunVO.builder().status(TaskStatus.SUCCEEDED)
+                                .checkpoint(Map.of("total", 2)).build())
+                        .thenReturn(completion);
+                assertThrows(HubException.class, () -> service.run("project", saved.getId(), "old", request, write));
                 request.setMrId("25");
                 request.setPipelineUrl("https://ci.example.test/jobs/123");
                 var audit = service.run("project", saved.getId(), "request", request, write);
@@ -122,7 +130,7 @@ class GateStorageIT {
                 assertEquals(baseline, audit.getBaselineTaskId());
                 assertEquals(4, audit.getRuleResults().size());
                 assertEquals(List.of("flagged"), audit.getBadcaseSampleIds());
-                assertEquals("abcdef0", service.audit("project", audit.getId(), read).getCommitSha());
+                assertEquals("a".repeat(40), service.audit("project", audit.getId(), read).getCommitSha());
                 var summary = service.summary("project", read);
                 assertEquals(0, summary.getPassed());
                 assertEquals(1, summary.getTotal());
@@ -184,6 +192,7 @@ class GateStorageIT {
     private String evaluation(EvaluationStore store, String suite, String name) {
         var task = new EvalRunRequest();
         task.setName(name);
+        task.setCommitSha("a".repeat(40));
         task.setSuiteId(suite);
         task.setSutIds(List.of("sut"));
         var run = store.reserve("project", "author", name, task, "a".repeat(64));

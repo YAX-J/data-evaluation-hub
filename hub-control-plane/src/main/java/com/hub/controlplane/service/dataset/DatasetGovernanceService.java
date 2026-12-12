@@ -1,5 +1,6 @@
 package com.hub.controlplane.service.dataset;
 
+import com.hub.core.bo.task.TaskRow;
 import com.hub.core.dto.dataset.DatasetReferenceRequest;
 import com.hub.core.dto.dataset.SharingDecisionRequest;
 import com.hub.core.dto.dataset.SharingRequest;
@@ -162,4 +163,12 @@ public interface DatasetGovernanceService {
             @NotBlank String dataset,
             @NotBlank String version,
             @NotNull Permission permission);
+
+    /**
+     * 仅供已认证评测服务核对不可变任务中绑定的数据和当前训练基线。
+     *
+     * @param project 当前项目。
+     * @param task 内部按项目读取的推理任务。
+     */
+    void verifyGateDataset(@NotBlank String project, @NotNull TaskRow task);
 }

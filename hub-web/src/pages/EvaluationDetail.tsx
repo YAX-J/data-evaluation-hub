@@ -18,6 +18,7 @@ import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Download, Pause, Play, RefreshCw } from 'lucide-react';
 import type { EChartsOption } from 'echarts';
+import { canFeedback, feedbackLabel } from '../lib/feedback';
 import { api } from '../services/api';
 import { useProjectQuery, useWorkspace, errorMessage, useBreadcrumbTitle } from '../context';
 import {
@@ -298,22 +299,34 @@ function Badcases({ taskId }: { taskId: string }) {
   const clusters = useProjectQuery(['badcase-clusters', taskId], (p, signal) =>
     api.badcaseClusters(p, taskId, signal),
   );
-  const query = useProjectQuery(['badcases', taskId, page, category], (p, signal) =>
-    api.badcases(p, taskId, page, category, signal),
+  const query = useProjectQuery(
+    ['badcases', taskId, page, category],
+    (p, signal) => api.badcases(p, taskId, page, category, signal),
+    {
+      poll: true,
+      pollWhile: (data) =>
+        data?.items.some((row) => !!row.feedback && !isTerminalStatus(row.feedback.importStatus)) ??
+        false,
+    },
   );
+  const rows =
+    query.data?.items.filter((row) => selected.includes(row.id) && canFeedback(row)) ?? [];
+  const samples = [...new Set(rows.map((row) => row.sampleId))];
   return (
     <>
       <div className="section-heading">
         <div>
           <h2>难例明细</h2>
-          <p>选择真实样本，回流为目标数据集的新版本。</p>
+          <p>
+            导入失败或取消后可重新勾选回流。审核发布后，用新版本创建套件，在同一套件上全量复评基线和候选。
+          </p>
         </div>
         <PermissionButton
           permission="DATASET_WRITE"
-          disabled={!selected.length}
+          disabled={!samples.length}
           onClick={() => setOpen(true)}
         >
-          回流所选难例（{selected.length}）
+          回流所选难例（{samples.length}）
         </PermissionButton>
       </div>
       <div className="chart-toolbar">
@@ -332,6 +345,9 @@ function Badcases({ taskId }: { taskId: string }) {
           }}
           style={{ minWidth: 190 }}
         />
+        <Button loading={query.isFetching} onClick={() => void query.refetch()}>
+          刷新回流进度
+        </Button>
       </div>
       <DataTable
         query={query}
@@ -341,20 +357,49 @@ function Badcases({ taskId }: { taskId: string }) {
           setSelected([]);
         }}
         rowSelection={{
-          selectedRowKeys: selected,
+          selectedRowKeys: rows.map((row) => row.id),
           onChange: setSelected,
           getCheckboxProps: (row) => ({
-            disabled: !can('DATASET_WRITE') || !!row.feedbackDatasetVersionId,
+            disabled: !can('DATASET_WRITE') || !canFeedback(row),
           }),
         }}
         columns={[
           { title: '样本 ID', dataIndex: 'sampleId' },
+          { title: '原被测版本', dataIndex: 'sutId', ellipsis: true },
           { title: '错误归因', dataIndex: 'reason' },
           { title: '得分', dataIndex: 'score', render: (value) => value ?? '—' },
           {
-            title: '回流版本',
-            dataIndex: 'feedbackDatasetVersionId',
-            render: (value) => value || '未回流',
+            title: '回流进度',
+            render: (_, row) => {
+              const progress = row.feedback;
+              if (!progress) {
+                return feedbackLabel(row);
+              }
+              return (
+                <div>
+                  <Tag>{feedbackLabel(row)}</Tag>
+                  <Link to={`/datasets/${encodeURIComponent(progress.datasetId)}`}>
+                    {progress.version}
+                  </Link>
+                  <div>
+                    导入任务 <code>{progress.importTaskId}</code>
+                  </div>
+                  {progress.error && <div>{progress.error}</div>}
+                  {progress.retests.length > 0 && (
+                    <div>
+                      复评套件 <code>{progress.retests[0].suiteId}</code>
+                    </div>
+                  )}
+                  {progress.retests.map((result) => (
+                    <div key={result.sutId}>
+                      <Link to={`/evaluations/${encodeURIComponent(result.taskId)}?tab=report`}>
+                        {result.sutId} · 复评最低分 {result.score ?? '未评分'}
+                      </Link>
+                    </div>
+                  ))}
+                </div>
+              );
+            },
           },
         ]}
         expandable={{
@@ -385,10 +430,9 @@ function Badcases({ taskId }: { taskId: string }) {
           api.feedback(
             projectId,
             taskId,
-            query
-              .data!.items.filter((item) => selected.includes(item.id))
-              .map((item) => item.sampleId),
+            samples,
             values.datasetId,
+            rows.flatMap((row) => (row.feedback ? [row.feedback.importTaskId] : [])),
           )
         }
         onSuccess={(version) => {
@@ -703,6 +747,34 @@ export default function EvaluationDetail() {
                   size="small"
                   items={[
                     { key: 'suite', label: '评测套件', children: task.suiteId },
+                    {
+                      key: 'commit',
+                      label: '发布提交',
+                      children: task.commitSha ? <code>{task.commitSha}</code> : '普通评测',
+                    },
+                    {
+                      key: 'cache',
+                      label: '预测缓存',
+                      children: task.performanceMode ? '绕过' : '允许复用',
+                    },
+                    {
+                      key: 'tokens',
+                      label: '已计量 Token',
+                      children:
+                        task.actualTokens == null ? '未提供' : formatNumber(task.actualTokens),
+                    },
+                    {
+                      key: 'budget',
+                      label: '单版本预占',
+                      children:
+                        task.tokenBudget == null ? '未提供' : formatNumber(task.tokenBudget),
+                    },
+                    {
+                      key: 'overage',
+                      label: '累计超额',
+                      children:
+                        task.overageTokens == null ? '未提供' : formatNumber(task.overageTokens),
+                    },
                     { key: 'suts', label: '被测版本', children: `${task.sutIds.length} 个` },
                     {
                       key: 'samples',

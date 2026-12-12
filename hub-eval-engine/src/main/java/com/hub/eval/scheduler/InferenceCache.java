@@ -69,14 +69,7 @@ public class InferenceCache {
                 return;
             }
 
-            var result = adapter.predict(sample, config, credential);
-            if (!sample.getSampleId().equals(result.getSampleId())
-                    || !config.getSutVersion().equals(result.getSutVersion())) {
-                throw new IllegalStateException("适配器返回的推理绑定不一致");
-            }
-            long input = result.getInputTokens() == null ? 0L : result.getInputTokens();
-            long output = result.getOutputTokens() == null ? 0L : result.getOutputTokens();
-            completed.accept(new InferenceSampleOutcome(sample, sampleHash, result, null, Math.addExact(input, output)));
+            var result = predictFresh(adapter, config, sample, credential, completed);
             try {
                 redis.opsForValue().set(key, json.writeValueAsString(result), Duration.ofDays(7));
             } catch (JsonProcessingException | org.springframework.dao.DataAccessException exception) {
@@ -89,6 +82,31 @@ public class InferenceCache {
                 // Redis 锁看门狗在连接失效后释放；不要丢弃已完成调用的用量。
             }
         }
+    }
+
+    /**
+     * 执行真实预测并保存计量。性能模式直接调用，不读写预测缓存或等待填充锁。
+     *
+     * @param adapter 运行时适配器。
+     * @param config 固定配置。
+     * @param sample 待测样本。
+     * @param credential 按需读取凭证。
+     * @param completed 持久化预测及计量。
+     * @return 经过绑定检查的真实结果。
+     */
+    PredictionResult predictFresh(
+            SutAdapter adapter, SutConfig config, DataSample sample, Supplier<byte[]> credential,
+            Consumer<InferenceSampleOutcome> completed) {
+        String sampleHash = SutFingerprint.sample(sample);
+        var result = adapter.predict(sample, config, credential);
+        if (!sample.getSampleId().equals(result.getSampleId())
+                || !config.getSutVersion().equals(result.getSutVersion())) {
+            throw new IllegalStateException("适配器返回的推理绑定不一致");
+        }
+        long input = result.getInputTokens() == null ? 0L : result.getInputTokens();
+        long output = result.getOutputTokens() == null ? 0L : result.getOutputTokens();
+        completed.accept(new InferenceSampleOutcome(sample, sampleHash, result, null, Math.addExact(input, output)));
+        return result;
     }
 
     /**

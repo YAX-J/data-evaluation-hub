@@ -19,7 +19,7 @@ public class QuotaSettlementRequest {
     @Min(0)
     private Long storageBytes;
 
-    /** 实际消耗 Token 数，不得超过预占。 */
+    /** 实际消耗 Token 数，仅已终止推理任务允许如实结算超额。 */
     @NotNull
     @Min(0)
     private Long tokens;

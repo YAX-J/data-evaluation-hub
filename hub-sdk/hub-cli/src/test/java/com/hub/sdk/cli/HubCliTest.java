@@ -60,18 +60,31 @@ class HubCliTest {
     @CsvSource({"PASS,0", "FAIL,1", "WARN,2"})
     void mapsGateStatusToExitCode(String verdict, int expected) {
         gateway.stubFor(post(urlEqualTo(GATE)).willReturn(okJson("""
-                {"id":"run","policyId":"policy","taskId":"eval","status":"%s","evaluatedAt":"2026-12-08T00:00:00Z",
+                {"id":"run","policyId":"policy","taskId":"eval",
+                 "commitSha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","status":"%s","evaluatedAt":"2026-12-08T00:00:00Z",
                  "reasons":[],"badcaseSampleIds":[],"ruleResults":[{"ruleId":"one","metric":"metric|fixed",
                   "status":"%s","reason":"RESULT","currentValue":0.2,"baselineValue":0.8}]}
                 """.formatted(verdict, verdict))));
         assertEquals(expected, run("gate", "check", "--project", "p", "--policy", "policy", "--task", "eval",
-                "--commit-sha", "abcdef0", "--idempotency-key", "fixture"));
+                "--commit-sha", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "--idempotency-key", "fixture"));
         assertTrue(stdout.toString().contains("| metric\\|fixed | " + verdict + " |"));
         gateway.verify(postRequestedFor(urlEqualTo(GATE))
                 .withHeader("Cookie", equalTo("HUB_SESSION=fixture-session"))
                 .withHeader("X-XSRF-TOKEN", equalTo("fixture-csrf"))
                 .withHeader("Idempotency-Key", equalTo("fixture"))
-                .withRequestBody(containing("\"commitSha\":\"abcdef0\"")));
+                .withRequestBody(containing("\"commitSha\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"")));
+    }
+
+    /** 缺少提交或收到其他提交的历史 PASS 时不能放行。 */
+    @Test
+    void rejectsMissingOrMismatchedRelease() {
+        gateway.stubFor(post(urlEqualTo(GATE)).willReturn(okJson("""
+                {"id":"run","policyId":"policy","taskId":"eval","status":"PASS",
+                 "commitSha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}
+                """)));
+        assertEquals(2, run("gate", "check", "--project", "p", "--policy", "policy", "--task", "eval"));
+        assertEquals(2, run("gate", "check", "--project", "p", "--policy", "policy",
+                "--task", "eval", "--commit-sha", "a".repeat(40)));
     }
 
     /** 远程失败及非法参数都产生错误退出而不把远程正文写入诊断。 */
@@ -80,10 +93,10 @@ class HubCliTest {
         gateway.stubFor(post(urlEqualTo(GATE)).willReturn(aResponse().withStatus(503).withBody("""
                 {"code":"SERVICE_UNAVAILABLE","message":"private response content"}
                 """)));
-        assertEquals(2, run("--project", "p", "gate", "check", "--policy", "policy", "--task", "eval"));
+        assertEquals(2, run("--project", "p", "gate", "check", "--policy", "policy", "--task", "eval", "--commit-sha", "a".repeat(40)));
         assertTrue(stderr.toString().contains("SERVICE_UNAVAILABLE"));
         assertFalse(stderr.toString().contains("private response content"));
-        assertEquals(2, run("gate", "check", "--task", "eval"));
+        assertEquals(2, run("gate", "check", "--task", "eval", "--commit-sha", "a".repeat(40)));
     }
 
     /**

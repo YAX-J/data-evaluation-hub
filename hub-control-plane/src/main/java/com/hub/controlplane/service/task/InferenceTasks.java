@@ -101,6 +101,14 @@ public class InferenceTasks {
             payload.put("credentialRef", credential.getId());
             payload.put("credentialRevision", credential.getRevision());
         }
+        if (submission.getSuiteId() != null || run.getCommitSha() != null || run.isPerformanceMode()) {
+            payload.put("datasetId", run.getDatasetId());
+            payload.put("contentHash", dataset.getContentHash());
+            payload.put("performanceMode", run.isPerformanceMode());
+        }
+        if (run.getCommitSha() != null) {
+            payload.put("commitSha", run.getCommitSha());
+        }
         payload.put("tokenBudget", run.getTokenBudget());
 
         return tasks.submit(project, key, new TaskSubmitRequest(

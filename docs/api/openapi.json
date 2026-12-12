@@ -15701,7 +15701,7 @@
     },
     "/projects/{projectId}/leaderboard": {
       "get": {
-        "summary": "按同套件排名、按综合分降序返回；跨套件不计算总名次",
+        "summary": "按同一套件和抽样比例排名，默认全量，预检按比例独立展示",
         "operationId": "get__projects_projectId_leaderboard",
         "tags": [
           "leaderboard"
@@ -15761,6 +15761,16 @@
             "name": "order",
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "samplingPercent",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 100
             }
           }
         ],
@@ -21178,6 +21188,30 @@
               }
             ]
           },
+          "commitSha": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "performanceMode": {
+            "type": "boolean"
+          },
+          "tokenBudget": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "actualTokens": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "overageTokens": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
           "suiteId": {
             "type": "string",
             "minLength": 1
@@ -21488,6 +21522,112 @@
                 "type": "null"
               }
             ]
+          },
+          "feedback": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "sampleId": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "datasetId": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "versionId": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "version": {
+                    "type": "string"
+                  },
+                  "importTaskId": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "importStatus": {
+                    "type": "string",
+                    "enum": [
+                      "DRAFT",
+                      "PENDING",
+                      "QUEUED",
+                      "RUNNING",
+                      "PAUSED",
+                      "SUCCEEDED",
+                      "FAILED",
+                      "CANCELLED",
+                      "PUBLISHED",
+                      "PASSED",
+                      "BLOCKED",
+                      "ACTIVE",
+                      "DISABLED",
+                      "APPROVED",
+                      "REJECTED"
+                    ]
+                  },
+                  "error": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "versionStatus": {
+                    "type": "string",
+                    "enum": [
+                      "DRAFT",
+                      "PUBLISHED"
+                    ]
+                  },
+                  "retests": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "taskId": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "suiteId": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "sutId": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "score": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "taskId",
+                        "suiteId",
+                        "sutId",
+                        "score"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "sampleId",
+                  "datasetId",
+                  "versionId",
+                  "version",
+                  "importTaskId",
+                  "importStatus",
+                  "versionStatus",
+                  "retests"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -21688,6 +21828,35 @@
             "type": "string",
             "format": "date-time",
             "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+          },
+          "samplingPercent": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "sampleCount": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "scoredSamples": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "sampleFingerprint": {
+            "type": "string",
+            "minLength": 1
+          },
+          "cacheHits": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "cacheObservations": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
           }
         },
         "required": [
@@ -21700,7 +21869,13 @@
           "cost",
           "currency",
           "efficiency",
-          "evaluatedAt"
+          "evaluatedAt",
+          "samplingPercent",
+          "sampleCount",
+          "scoredSamples",
+          "sampleFingerprint",
+          "cacheHits",
+          "cacheObservations"
         ]
       },
       "Gate": {
@@ -23116,8 +23291,15 @@
           },
           "tokenBudget": {
             "type": "integer",
-            "minimum": 0,
+            "exclusiveMinimum": 0,
             "maximum": 9007199254740991
+          },
+          "performanceMode": {
+            "type": "boolean"
+          },
+          "commitSha": {
+            "type": "string",
+            "pattern": "^([a-f0-9]{40}|[a-f0-9]{64})$"
           }
         },
         "required": [
@@ -23125,7 +23307,8 @@
           "suiteId",
           "sutIds",
           "concurrency",
-          "samplingRate"
+          "samplingRate",
+          "tokenBudget"
         ]
       },
       "ArenaVote": {
@@ -23235,17 +23418,24 @@
             "maximum": 32
           },
           "tokenBudget": {
-            "default": 0,
             "type": "integer",
-            "minimum": 0,
+            "exclusiveMinimum": 0,
             "maximum": 9007199254740991
+          },
+          "performanceMode": {
+            "type": "boolean"
+          },
+          "commitSha": {
+            "type": "string",
+            "pattern": "^([a-f0-9]{40}|[a-f0-9]{64})$"
           }
         },
         "required": [
           "name",
           "targetId",
           "datasetId",
-          "datasetVersionId"
+          "datasetVersionId",
+          "tokenBudget"
         ]
       },
       "EvaluateGate": {
@@ -23261,7 +23451,7 @@
           },
           "commitSha": {
             "type": "string",
-            "pattern": "^[a-fA-F0-9]{7,128}$"
+            "pattern": "^([a-f0-9]{40}|[a-f0-9]{64})$"
           },
           "mrId": {
             "type": "string",
@@ -23277,7 +23467,8 @@
           }
         },
         "required": [
-          "taskId"
+          "taskId",
+          "commitSha"
         ]
       },
       "GateWebhook": {

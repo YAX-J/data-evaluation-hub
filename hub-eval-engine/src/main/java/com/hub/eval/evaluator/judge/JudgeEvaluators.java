@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.hub.core.bo.eval.EvaluationContext;
+import com.hub.core.bo.eval.InferenceSampleOutcome;
 import com.hub.core.bo.eval.JudgeVote;
 import com.hub.core.contract.registry.PluginDescriptor;
 import com.hub.core.enums.ErrorCode;
@@ -104,9 +105,12 @@ public class JudgeEvaluators {
      * @param context 评测任务。
      * @param input 分离的候选与上下文 JSON。
      * @param pair 是否成对比较。
+     * @param billing 本次任务计量，独立盲测调用为空。
      * @return 验证后的结构化裁判结果。
      */
-    private JudgeVote ask(String alias, EvaluationContext context, Map<String, Object> input, boolean pair) {
+    private JudgeVote ask(
+            String alias, EvaluationContext context, Map<String, Object> input,
+            boolean pair, InferenceSampleOutcome billing) {
         var parameters = context.getParameters();
         String rubricId = String.valueOf(parameters.getOrDefault("rubricId", "answer-completeness"));
         String version = String.valueOf(parameters.getOrDefault("rubricVersion", "1"));
@@ -127,8 +131,23 @@ public class JudgeEvaluators {
         var client = ChatClient.builder(models.model(context.getProjectId(), alias)).build();
         for (int attempt = 0; attempt < 3; attempt++) {
             String repair = attempt == 0 ? "" : "\n上次响应格式不合法。现在只返回单个 JSON 对象，完整填写四个字段。";
-            String content = client.prompt().system(system).user(request + repair).options(models.options(alias))
-                    .call().content();
+            var response = client.prompt().system(system).user(request + repair).options(models.options(alias))
+                    .call().chatResponse();
+            if (response == null) {
+                continue;
+            }
+            // 先记账再校验返回格式，避免漏记无效回答和重试。
+            if (billing != null) {
+                var usage = response.getMetadata().getUsage();
+                Integer tokens = usage == null ? null : usage.getTotalTokens();
+                if (tokens == null || tokens <= 0) {
+                    billing.setUnmeteredJudgments(billing.getUnmeteredJudgments() + 1);
+                } else {
+                    billing.setJudgeTokens(Math.addExact(billing.getJudgeTokens(), tokens));
+                    billing.setBilledTokens(Math.addExact(billing.getBilledTokens(), tokens));
+                }
+            }
+            String content = response.getResult() == null ? null : response.getResult().getOutput().getText();
             try {
                 if (content == null || content.length() > 8192) {
                     continue;
@@ -289,8 +308,24 @@ public class JudgeEvaluators {
         }
     }
 
+    /** 支持按样本回传真实调用消耗的点式裁判。 */
+    public interface MeteredJudge extends PointwiseEvaluator {
+
+        /**
+         * 逐次记录裁判返回的用量。
+         *
+         * @param sample 被评样本。
+         * @param prediction 被评输出。
+         * @param context 评分上下文。
+         * @param billing 可选任务计量。
+         * @return 裁判评分。
+         */
+        MetricScore evaluateMetered(
+                DataSample sample, PredictionResult prediction, EvaluationContext context, InferenceSampleOutcome billing);
+    }
+
     /** 多模型加权单点评分。 */
-    private final class Pointwise extends Judge implements PointwiseEvaluator {
+    private final class Pointwise extends Judge implements MeteredJudge {
 
         /** {@inheritDoc} */
         @Override
@@ -313,11 +348,18 @@ public class JudgeEvaluators {
         /** {@inheritDoc} */
         @Override
         public MetricScore evaluate(DataSample sample, PredictionResult prediction, EvaluationContext context) {
+            return evaluateMetered(sample, prediction, context, null);
+        }
+
+        /** {@inheritDoc} */
+        @Override
+        public MetricScore evaluateMetered(
+                DataSample sample, PredictionResult prediction, EvaluationContext context, InferenceSampleOutcome billing) {
             double total = 0;
             double weighted = 0;
             var reasons = new java.util.ArrayList<String>();
             for (var judge : weights(context.getParameters()).entrySet()) {
-                var vote = ask(judge.getKey(), context, input(sample, prediction, null), false);
+                var vote = ask(judge.getKey(), context, input(sample, prediction, null), false, billing);
                 weighted += judge.getValue() * vote.getLeftScore();
                 total += judge.getValue();
                 reasons.add(vote.getReason());
@@ -357,8 +399,8 @@ public class JudgeEvaluators {
             var votes = new EnumMap<PairwiseOutcome, Double>(PairwiseOutcome.class);
             var reasons = new java.util.ArrayList<String>();
             for (var judge : weights(context.getParameters()).entrySet()) {
-                var forward = ask(judge.getKey(), context, input(sample, left, right), true);
-                var reverse = ask(judge.getKey(), context, input(sample, right, left), true);
+                var forward = ask(judge.getKey(), context, input(sample, left, right), true, null);
+                var reverse = ask(judge.getKey(), context, input(sample, right, left), true, null);
                 var mirrored = switch (winner(reverse.getWinner())) {
                     case LEFT_WIN -> PairwiseOutcome.RIGHT_WIN;
                     case RIGHT_WIN -> PairwiseOutcome.LEFT_WIN;

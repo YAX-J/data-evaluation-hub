@@ -87,6 +87,22 @@ public class SutRegistryService {
     }
 
     /**
+     * 在创建父任务之前验证同项目登记的版本。
+     *
+     * @param project 当前项目。
+     * @param id 被测版本标识。
+     * @param commitSha 本次发布提交。
+     * @param http 已授权的评测请求。
+     */
+    public void requireReleaseVersion(String project, String id, String commitSha, HttpServletRequest http) {
+        ProjectAuthorizationFilter.require(http, project, Permission.EVAL_WRITE);
+        var target = registry.find(project, id).orElseThrow(this::missing);
+        if (!commitSha.equals(target.getVersion()) || target.getStatus() != ManagedStatus.ACTIVE) {
+            throw new HubException(ErrorCode.CONFLICT, "发布提交必须与已启用的被测服务版本一致");
+        }
+    }
+
+    /**
      * 校验网络范围、项目凭证和适配器后创建不可变版本。
      *
      * @param project 项目。
@@ -199,6 +215,9 @@ public class SutRegistryService {
         }
         var config = config(project, target);
         adapters.validate(target.getAdapterId(), config);
+        if (request.getCommitSha() != null && !request.getCommitSha().equals(target.getVersion())) {
+            throw new HubException(ErrorCode.CONFLICT, "发布提交必须与登记的被测服务版本一致");
+        }
         String hash = adapters.require(target.getAdapterId()).canonicalConfigHash(config);
         return control.submitInference(authorization.getInternalToken(), project, http.getHeader("Cookie"),
                 http.getHeader("X-XSRF-TOKEN"), inferenceKey(key),

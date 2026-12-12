@@ -11,6 +11,7 @@ import com.hub.controlplane.service.task.TaskRules;
 import com.hub.core.bo.dataset.DatasetVersionRow;
 import com.hub.core.dto.dataset.DatasetImportRequest;
 import com.hub.core.dto.report.EvalFeedbackTransfer;
+import com.hub.core.dto.report.FeedbackLookupRequest;
 import com.hub.core.dto.report.EvalSourceSamplesRequest;
 import com.hub.core.enums.DataSplit;
 import com.hub.core.enums.ErrorCode;
@@ -18,6 +19,7 @@ import com.hub.core.enums.Permission;
 import com.hub.core.exception.HubException;
 import com.hub.core.vo.dataset.DatasetSampleVO;
 import com.hub.core.vo.dataset.DatasetVersionVO;
+import com.hub.core.vo.report.FeedbackProgressVO;
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashSet;
@@ -68,6 +70,18 @@ public class EvaluationFeedbackService {
         access.require(project, Permission.PROJECT_READ);
         source(project, request.getDatasetId(), request.getVersionId());
         return read(project, request.getVersionId(), request.getSampleIds());
+    }
+
+    /**
+     * 在项目内按回流来源读取实际状态，不依赖评测侧是否已接收到创建响应。
+     *
+     * @param project 当前项目。
+     * @param request 评测标识和当前页样本。
+     * @return 每个已回流样本的最新状态。
+     */
+    public List<FeedbackProgressVO> progress(String project, FeedbackLookupRequest request) {
+        access.require(project, Permission.PROJECT_READ);
+        return datasets.feedbackProgress(project, request.getEvalTaskId(), request.getSamples());
     }
 
     /**

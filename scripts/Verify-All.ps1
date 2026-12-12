@@ -128,6 +128,19 @@ Invoke-Step -Name 'ClickHouse 百万行查询基准' -Action {
     }
 } -Requires @('HUB_IT_CLICKHOUSE_LOCAL') -TestReports 'failsafe-reports'
 
+# 无 Docker 时也校验本轮制品和镜像复制路径，禁止退回各模块的历史包。
+Invoke-Step -Name '四服务镜像输入校验' -Action {
+    foreach ($module in 'hub-control-plane', 'hub-eval-engine', 'hub-gateway', 'hub-pipeline') {
+        $folder = "target/isolated-build/$module"
+        $files = @(Get-ChildItem -LiteralPath (Join-Path $repositoryRoot $folder) -Filter "$module-*.jar" -File)
+        $recipe = Get-Content -LiteralPath (Join-Path $repositoryRoot "$module/Dockerfile")
+        if ($files.Count -ne 1 -or $recipe -notcontains "COPY $folder/$module-*.jar /app/app.jar") {
+            throw "$module 镜像输入路径不匹配或制品数量不为一"
+        }
+        Get-FileHash -LiteralPath $files[0].FullName -Algorithm SHA256
+    }
+}
+
 # 7. 容器编排与沙箱实机验证：没有 Docker 引擎时明确跳过，不能假装通过。
 if ($SkipDocker) {
     Write-Host '[已排除] Docker 编排与沙箱'

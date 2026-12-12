@@ -7,15 +7,19 @@ import com.hub.clients.controlplane.ControlPlaneClient;
 import com.hub.core.bo.eval.EvalMetricBinding;
 import com.hub.core.bo.eval.EvalRunSnapshot;
 import com.hub.core.dto.report.EvalFeedbackTransfer;
+import com.hub.core.dto.report.FeedbackLookupRequest;
 import com.hub.core.dto.report.EvalSourceSamplesRequest;
 import com.hub.core.dto.report.FeedbackSelectionRequest;
 import com.hub.core.dto.report.ReportTaskScopeRequest;
 import com.hub.core.enums.ErrorCode;
 import com.hub.core.enums.Permission;
+import com.hub.core.enums.TaskStatus;
+import com.hub.core.vo.task.TaskRunVO;
 import com.hub.core.exception.HubException;
 import com.hub.core.vo.common.PageVO;
 import com.hub.core.vo.dataset.DatasetSampleVO;
 import com.hub.core.vo.dataset.DatasetVersionVO;
+import com.hub.core.vo.report.FeedbackProgressVO;
 import com.hub.core.vo.report.BadcaseClusterVO;
 import com.hub.core.vo.report.BadcaseVO;
 import com.hub.core.vo.report.EvalReportVO;
@@ -44,10 +48,8 @@ import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Base64;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
@@ -246,6 +248,7 @@ public class ReportService {
      * @param project 项目。
      * @param suiteId 同一套件。
      * @param order 排行指标。
+     * @param samplingPercent 抽样百分比，100 为正式榜。
      * @param search 名称或版本搜索。
      * @param page 页码。
      * @param size 页大小。
@@ -253,8 +256,12 @@ public class ReportService {
      * @return 当前范围内的单套件排行。
      */
     public PageVO<LeaderboardEntryVO> leaderboard(
-            String project, String suiteId, String order, String search, int page, int size, HttpServletRequest http) {
+            String project, String suiteId, String order, int samplingPercent, String search,
+            int page, int size, HttpServletRequest http) {
         ProjectAuthorizationFilter.require(http, project, Permission.PROJECT_READ);
+        if (samplingPercent < 1 || samplingPercent > 100) {
+            throw invalid("抽样百分比必须为 1 至 100");
+        }
         if (suiteId == null || suiteId.isBlank()) {
             return new PageVO<>(List.of(), 0, page, size);
         }
@@ -263,34 +270,28 @@ public class ReportService {
         }
         var suite = evaluations.suite(project, suiteId);
         var metrics = bindings(project, suiteId);
-        var children = scopes.children(project, suiteId);
+        var children = scopes.children(project, suiteId, samplingPercent, search);
         if (children.isEmpty() || metrics.isEmpty()) {
             return new PageVO<>(List.of(), 0, page, size);
         }
-        Map<String, String> latest = new LinkedHashMap<>();
-        var pending = List.copyOf(children.keySet());
-        var expectedTargets = new HashSet<>(children.values());
-        for (int offset = 0; offset < pending.size() && latest.size() < expectedTargets.size(); offset += 256) {
-            var batch = pending.subList(offset, Math.min(offset + 256, pending.size()));
-            var done = completed(project, batch, http);
-            batch.stream().filter(done::contains).forEach(id -> latest.putIfAbsent(children.get(id), id));
-        }
-        if (latest.isEmpty()) {
+        var states = control.inferenceStates(authorization.getInternalToken(), http.getHeader("Cookie"),
+                project, new ReportTaskScopeRequest(List.copyOf(children.keySet())));
+        var completed = states.stream().filter(state -> state.getStatus() == TaskStatus.SUCCEEDED
+                && children.containsKey(state.getId()) && state.getCheckpoint() != null
+                && state.getCheckpoint().get("total") instanceof Number count && count.longValue() > 0).toList();
+        if (completed.isEmpty()) {
             return new PageVO<>(List.of(), 0, page, size);
         }
-        if (latest.size() > 200) {
-            throw new HubException(ErrorCode.CONFLICT, "该套件超过实时可排名版本上界");
+        // 相同不可变套件、相同抽样比例必须有相同的预期样本量。
+        var counts = completed.stream().map(state -> ((Number) state.getCheckpoint().get("total")).longValue())
+                .distinct().toList();
+        if (counts.size() != 1) {
+            throw new HubException(ErrorCode.CONFLICT, "套件抽样数量不一致，无法比较");
         }
-
-        var names = targets(project, List.copyOf(latest.keySet()));
-        var filter = names.values().stream().filter(target -> matches(target, search)).map(SutRegistrationVO::getId)
-                .sorted().toList();
-        if (!search.isBlank() && filter.isEmpty()) {
-            return new PageVO<>(List.of(), 0, page, size);
-        }
-        var params = params(project, List.copyOf(latest.values()), page, size);
+        var ids = completed.stream().map(TaskRunVO::getId).toList();
+        var params = params(project, ids, page, size);
         params.put("metrics", String.join(",", metrics));
-        params.put("target_filter", search.isBlank() ? "" : String.join(",", filter));
+        params.put("expected", counts.getFirst().toString());
         params.put("order", order);
         params.put("currency", pricing.getCurrency());
         var rows = queries().leaderboard(params);
@@ -298,11 +299,14 @@ public class ReportService {
                 : rows.isEmpty() ? queries().leaderboardCount(params) : rows.getFirst().path("total").asLong();
         var items = rows.stream().map(row -> {
             String id = row.path("target_id").asText();
-            var display = names.get(id);
+            var display = suts.find(project, id).orElse(null);
             return new LeaderboardEntryVO(row.path("rank").asInt(), id, display == null ? id : display.getName(),
                     display == null ? "" : display.getVersion(), suite.getName(), row.path("score").asDouble(),
                     decimal(row, "total_cost"), row.path("currency").asText(), finite(row, "efficiency"),
-                    LocalDateTime.parse(row.path("evaluated_at").asText(), ANALYTICS_TIME).atOffset(ZoneOffset.UTC));
+                    LocalDateTime.parse(row.path("evaluated_at").asText(), ANALYTICS_TIME).atOffset(ZoneOffset.UTC),
+                    samplingPercent, row.path("sample_count").asLong(), row.path("scored_samples").asLong(),
+                    row.path("sample_fingerprint").asText(), row.path("hits").asLong(),
+                    row.path("cached_observations").asLong());
         }).toList();
         return new PageVO<>(items, total, page, size);
     }
@@ -344,7 +348,7 @@ public class ReportService {
                 : control.reportSamples(authorization.getInternalToken(), http.getHeader("Cookie"), project,
                         new EvalSourceSamplesRequest(suite.getDatasetId(), suite.getDatasetVersionId(), ids))
                         .stream().collect(Collectors.toMap(DatasetSampleVO::getId, Function.identity()));
-        var feedback = scopes.feedback(project, task, ids);
+        var feedback = feedbackProgress(project, task, ids, http);
         var result = rows.stream().map(row -> {
             String sample = row.path("sample_id").asText();
             String sut = row.path("target_id").asText();
@@ -359,11 +363,42 @@ public class ReportService {
             if (failure.matches("[A-Z0-9_]{1,80}")) {
                 message += "（" + failure + "）";
             }
+            var progress = feedback.get(sample);
             return new BadcaseVO(SutFingerprint.hash(List.of(sut, sample)), sample, sut, brief(prompt),
                     expected == null ? null : brief(expected), brief(row.path("prediction").asText()), message,
-                    kind, finite(row, "low_score"), feedback.get(sample));
+                    kind, finite(row, "low_score"), progress == null ? null : progress.getVersionId(), progress);
         }).toList();
         return new PageVO<>(result, total, page, size);
+    }
+
+    /**
+     * 从控制面恢复真实导入进度，仅对已发布的目标版本查询复评结果。
+     *
+     * @param project 当前项目。
+     * @param task 原评测任务。
+     * @param ids 当前页源样本。
+     * @param http 已授权请求。
+     * @return 按样本索引的回流进度。
+     */
+    private Map<String, FeedbackProgressVO> feedbackProgress(
+            String project, String task, List<String> ids, HttpServletRequest http) {
+        if (ids.isEmpty()) {
+            return Map.of();
+        }
+        var receipts = scopes.feedback(project, task, ids);
+        var lookup = new LinkedHashMap<String, String>();
+        ids.forEach(id -> lookup.put(id, receipts.getOrDefault(id, "")));
+        var progress = control.feedbackProgress(authorization.getInternalToken(), http.getHeader("Cookie"),
+                project, new FeedbackLookupRequest(task, lookup));
+        var published = progress.stream().filter(item -> item.getImportStatus() == TaskStatus.SUCCEEDED
+                && "PUBLISHED".equals(item.getVersionStatus())).toList();
+        if (!published.isEmpty()) {
+            var versions = published.stream().map(FeedbackProgressVO::getVersionId).distinct().toList();
+            var results = scopes.retests(project, versions, ids);
+            published.forEach(item -> item.setRetests(results.getOrDefault(item.getVersionId(), Map.of())
+                    .getOrDefault(item.getSampleId(), List.of())));
+        }
+        return progress.stream().collect(Collectors.toMap(FeedbackProgressVO::getSampleId, Function.identity()));
     }
 
     /**
@@ -422,11 +457,9 @@ public class ReportService {
         var suite = evaluations.suite(project, run.getRequest().getSuiteId());
         var requestTags = tags.entrySet().stream().collect(Collectors.toMap(Map.Entry::getKey,
                 entry -> List.copyOf(entry.getValue())));
-        var result = control.feedbackEvaluation(authorization.getInternalToken(), http.getHeader("Cookie"),
+        return control.feedbackEvaluation(authorization.getInternalToken(), http.getHeader("Cookie"),
                 http.getHeader("X-XSRF-TOKEN"), project, key, new EvalFeedbackTransfer(
                         task, suite.getDatasetId(), suite.getDatasetVersionId(), request.getDatasetId(), requestTags));
-        scopes.saveFeedback(project, task, samples, result.getId());
-        return result;
     }
 
     /** 按错误特征稳定分组，禁止把异常正文当成标签。 */
@@ -567,19 +600,6 @@ public class ReportService {
             double value, Double low, Double high) {
         String id = row.path("target_id").asText();
         return new ReportMetricValueVO(id, names.containsKey(id) ? names.get(id).getName() : id, value, low, high);
-    }
-
-    /**
-     * 判断同套件筛选条件。
-     *
-     * @param target 登记。
-     * @param search 名称或版本匹配。
-     * @return 是否匹配。
-     */
-    private boolean matches(SutRegistrationVO target, String search) {
-        String keyword = search.toLowerCase(Locale.ROOT);
-        return target.getName().toLowerCase(Locale.ROOT).contains(keyword)
-                || target.getVersion().toLowerCase(Locale.ROOT).contains(keyword);
     }
 
     /**

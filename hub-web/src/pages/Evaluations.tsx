@@ -1,5 +1,16 @@
 import { useRef, useState } from 'react';
-import { Alert, App, Descriptions, Form, Input, InputNumber, Modal, Progress, Select } from 'antd';
+import {
+  Alert,
+  App,
+  Descriptions,
+  Checkbox,
+  Form,
+  Input,
+  InputNumber,
+  Modal,
+  Progress,
+  Select,
+} from 'antd';
 import { Link, useNavigate } from 'react-router-dom';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '../services/api';
@@ -29,9 +40,15 @@ type EvalForm = {
   concurrency: number;
   samplingPercent: number;
   tokenBudget: number;
+  performanceMode?: boolean;
+  commitSha?: string;
 };
 
-const FORM_DEFAULTS: Partial<EvalForm> = { concurrency: 8, samplingPercent: 100, tokenBudget: 0 };
+const FORM_DEFAULTS: Partial<EvalForm> = {
+  concurrency: 8,
+  samplingPercent: 100,
+  performanceMode: false,
+};
 
 export default function Evaluations() {
   const { projectId, can } = useWorkspace();
@@ -112,7 +129,7 @@ export default function Evaluations() {
       key: 'params',
       title: '执行参数',
       description: '并发、抽样与预算',
-      fields: ['concurrency', 'samplingPercent', 'tokenBudget'],
+      fields: ['concurrency', 'samplingPercent', 'tokenBudget', 'commitSha', 'performanceMode'],
     },
     { key: 'confirm', title: '确认发起', description: '核对后提交' },
   ];
@@ -139,6 +156,8 @@ export default function Evaluations() {
         concurrency: values.concurrency,
         samplingRate: values.samplingPercent / 100,
         tokenBudget: values.tokenBudget,
+        performanceMode: values.performanceMode,
+        commitSha: values.commitSha || undefined,
       }),
     onSuccess: (result, values) => {
       lastParams.current = values;
@@ -414,9 +433,32 @@ export default function Evaluations() {
                   name="tokenBudget"
                   label="每个被测版本的 Token 预算"
                   rules={[{ required: true }]}
-                  extra="0 表示不设预算上限（以服务端配额为准）"
+                  extra="请输入正整数。预算耗尽后停止分发，已发出的请求按实际用量结算。"
                 >
-                  <InputNumber min={0} precision={0} style={{ width: '100%' }} />
+                  <InputNumber min={1} precision={0} style={{ width: '100%' }} />
+                </Form.Item>
+                <Form.Item name="performanceMode" valuePropName="checked">
+                  <Checkbox>性能验收（绕过预测缓存，工程指标门禁必选）</Checkbox>
+                </Form.Item>
+                <Form.Item
+                  name="commitSha"
+                  label="发布提交 SHA（普通评测可留空）"
+                  dependencies={['samplingPercent']}
+                  rules={[
+                    {
+                      pattern: /^([a-f0-9]{40}|[a-f0-9]{64})$/,
+                      message: '请输入 40 或 64 位小写十六进制提交 SHA',
+                    },
+                    ({ getFieldValue }) => ({
+                      validator: (_, value) =>
+                        !value || getFieldValue('samplingPercent') === 100
+                          ? Promise.resolve()
+                          : Promise.reject(new Error('发布评测要求全量抽样')),
+                    }),
+                  ]}
+                  extra="门禁候选须与所选 SUT 的登记版本一致，并使用 100% 样本。"
+                >
+                  <Input maxLength={64} />
                 </Form.Item>
                 <div className="wizard-estimate">
                   {estimatedSamples === undefined || !versionDetail ? (
@@ -470,11 +512,21 @@ export default function Evaluations() {
                           ? '以实际执行为准'
                           : `${formatNumber(estimatedSamples)} 条`,
                     },
+                    {
+                      key: 'mode',
+                      label: '预测缓存',
+                      children: form.getFieldValue('performanceMode') ? '绕过' : '允许复用',
+                    },
+                    {
+                      key: 'commit',
+                      label: '发布提交',
+                      children: form.getFieldValue('commitSha') || '普通评测',
+                    },
                     { key: 'sampling', label: '抽样比例', children: `${samplingPercent}%` },
                     {
                       key: 'budget',
                       label: '单版本 Token 预算',
-                      children: tokenBudget === 0 ? '不设上限' : formatNumber(tokenBudget),
+                      children: formatNumber(tokenBudget),
                     },
                   ]}
                 />

@@ -76,8 +76,10 @@ CLI 从环境读取 `HUB_ENDPOINT`、`HUB_PROJECT_ID` 和 `HUB_API_TOKEN`。网�
 
 ```text
 java -jar hub-cli-0.1.0-SNAPSHOT-exec.jar dataset push --dataset <id> --version v2 --file samples.jsonl --split EVAL --wait
-java -jar hub-cli-0.1.0-SNAPSHOT-exec.jar eval run --suite <id> --sut <id> --report
-java -jar hub-cli-0.1.0-SNAPSHOT-exec.jar gate check --policy <id> --task <id> --idempotency-key <ci-event-id>
+java -jar hub-cli-0.1.0-SNAPSHOT-exec.jar eval run --suite <id> --sut <id> --token-budget 10000 --commit-sha <full-sha> --performance --report
+java -jar hub-cli-0.1.0-SNAPSHOT-exec.jar gate check --policy <id> --task <id> --commit-sha <full-sha> --idempotency-key <ci-event-id>
 ```
 
-`gate check` 的退出码为 `0`（PASS）、`1`（FAIL）、`2`（请求、评测或配置出错，或者门禁返回需要人工确认的 WARN）。默认输出 Markdown，`--json` 输出完整审计。`--commit-sha`、`--mr-id`、`--pipeline-url` 可填入 CI 来源。
+`gate check` 的退出码为 `0`（PASS）、`1`（FAIL）、`2`（请求、评测或配置出错，或者门禁返回需要人工确认的 WARN）。默认输出 Markdown，`--json` 输出完整审计。`--mr-id` 和 `--pipeline-url` 可补充 CI 来源。
+
+评测必须指定每个被测版本的正整数 Token 预算。普通评测可省略 `--commit-sha`，性能模式用 `--performance` 绕过预测缓存。发布评测和门禁均须传入与 SUT 登记版本一致的完整小写 Git SHA，并使用全量样本。Java 调用对应 `EvalRunRequest.setTokenBudget`、`setCommitSha`、`setPerformanceMode` 及 `GateRunRequest.setCommitSha`。

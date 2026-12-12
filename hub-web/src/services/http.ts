@@ -59,6 +59,7 @@ export async function request<T>(
   schema: z.ZodType<T>,
   init: RequestInit = {},
   format: 'json' | 'blob' = 'json',
+  attemptScope = '',
 ): Promise<T> {
   const headers = new Headers(init.headers);
   const explicitIdempotencyKey = headers.has('Idempotency-Key');
@@ -80,7 +81,7 @@ export async function request<T>(
   const containsSecret = path.startsWith('/auth/') || /\/credentials(?:\/|$)/.test(path);
   const operation =
     explicitIdempotencyKey && !containsSecret && !(init.body instanceof FormData)
-      ? `${init.method}:${path}:${String(init.body)}`
+      ? `${init.method}:${path}:${attemptScope}:${String(init.body)}`
       : undefined;
   if (operation) {
     const previous = pendingOperations.get(operation);

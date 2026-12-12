@@ -692,10 +692,10 @@ const operations: Operation[] = [
   {
     method: 'get',
     path: '/projects/{projectId}/leaderboard',
-    summary: '按同套件排名、按综合分降序返回；跨套件不计算总名次',
+    summary: '按同一套件和抽样比例排名，默认全量，预检按比例独立展示',
     response: 'LeaderboardEntry',
     paged: true,
-    optionalQuery: ['suiteId', 'order'],
+    optionalQuery: ['suiteId', 'order', 'samplingPercent'],
   },
   {
     method: 'get',
@@ -865,15 +865,17 @@ const extras = {
     datasetVersionId: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/),
     previewPercent: z.number().int().min(5).max(10).optional(),
     concurrency: z.number().int().min(1).max(32).default(8),
-    tokenBudget: z.number().int().min(0).default(0),
+    tokenBudget: z.number().int().positive(),
+    performanceMode: z.boolean().optional(),
+    commitSha: z
+      .string()
+      .regex(/^([a-f0-9]{40}|[a-f0-9]{64})$/)
+      .optional(),
   }),
   EvaluateGate: z.object({
     taskId: z.string().min(1),
     sutId: z.string().min(1).optional(),
-    commitSha: z
-      .string()
-      .regex(/^[a-fA-F0-9]{7,128}$/)
-      .optional(),
+    commitSha: z.string().regex(/^([a-f0-9]{40}|[a-f0-9]{64})$/),
     mrId: z
       .string()
       .regex(/^[1-9][0-9]{0,17}$/)
@@ -969,9 +971,11 @@ for (const operation of operations) {
               type: 'string',
               enum: ['QUEUED', 'PENDING', 'RUNNING', 'PAUSED', 'SUCCEEDED', 'FAILED', 'CANCELLED'],
             }
-          : ['page', 'pageSize'].includes(name)
-            ? { type: 'integer', minimum: 1 }
-            : { type: 'string' },
+          : name === 'samplingPercent'
+            ? { type: 'integer', minimum: 1, maximum: 100, default: 100 }
+            : ['page', 'pageSize'].includes(name)
+              ? { type: 'integer', minimum: 1 }
+              : { type: 'string' },
     });
   }
   if (operation.idempotent) {

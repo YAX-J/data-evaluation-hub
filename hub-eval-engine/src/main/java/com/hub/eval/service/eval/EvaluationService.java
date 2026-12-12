@@ -165,6 +165,15 @@ public class EvaluationService {
             throw invalid("评测幂等键、取样或被测版本不合法");
         }
         int percent = samplingPercent(body);
+        if (body.getCommitSha() != null && percent != 100) {
+            throw invalid("发布评测必须使用全量样本");
+        }
+        if (body.getCommitSha() != null) {
+            // 分发前一次性检查所有版本，避免部分提交后才发现版本不匹配。
+            for (String target : body.getSutIds()) {
+                suts.requireReleaseVersion(project, target, body.getCommitSha(), http);
+            }
+        }
         var suite = verifiedSuite(project, body.getSuiteId(), http);
         var run = store.reserve(project, (String) http.getAttribute("hub.subject"), key,
                 body, SutFingerprint.hash(bodyMap(body)));
@@ -236,6 +245,8 @@ public class EvaluationService {
                 child.setDatasetVersionId(suite.getDatasetVersionId());
                 child.setConcurrency(body.getConcurrency());
                 child.setTokenBudget(body.getTokenBudget());
+                child.setPerformanceMode(body.isPerformanceMode());
+                child.setCommitSha(body.getCommitSha());
                 // 远程请求结果不确定时，重放使用原子任务键并补齐本地关联。
                 var accepted = suts.submitBound(project, childKey(run.getId(), target),
                         child, suite.getId(), run.getId(), percent, http);
@@ -485,6 +496,9 @@ public class EvaluationService {
         var status = aggregateStatus(states, children.size() == body.getSutIds().size(), incomplete, cancelled);
         return EvalRunVO.builder().id(run.getId()).name(body.getName()).suiteId(body.getSuiteId())
                 .sutIds(body.getSutIds()).status(status).createdAt(run.getCreatedAt())
+                .commitSha(body.getCommitSha()).performanceMode(body.isPerformanceMode())
+                .tokenBudget(body.getTokenBudget()).actualTokens(children.stream().mapToLong(TaskRunVO::getTokens).sum())
+                .overageTokens(metricTotal(children, "overageTokens"))
                 .progress(children.stream().mapToInt(TaskRunVO::getProgress).sum() / body.getSutIds().size())
                 .completedSamples(metricTotal(children, "completed")).totalSamples(metricTotal(children, "total"))
                 .cancellable(!cancelled && (incomplete || states.stream().anyMatch(state -> !CLOSED.contains(state))))
@@ -573,9 +587,17 @@ public class EvaluationService {
      * @return 规范化 JSON。
      */
     private Map<String, Object> bodyMap(EvalRunRequest body) {
-        return Map.of("name", body.getName(), "suite", body.getSuiteId(), "targets", body.getSutIds(),
+        var fields = new LinkedHashMap<String, Object>();
+        if (body.getCommitSha() != null) {
+            fields.put("commitSha", body.getCommitSha());
+        }
+        if (body.isPerformanceMode()) {
+            fields.put("performanceMode", true);
+        }
+        fields.putAll(Map.of("name", body.getName(), "suite", body.getSuiteId(), "targets", body.getSutIds(),
                 "concurrency", body.getConcurrency(), "samplingRate", body.getSamplingRate().stripTrailingZeros(),
-                "tokenBudget", body.getTokenBudget());
+                "tokenBudget", body.getTokenBudget()));
+        return fields;
     }
 
     /**

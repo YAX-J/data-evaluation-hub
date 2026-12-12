@@ -184,6 +184,7 @@ public class ReportController {
      * @param projectId 项目。
      * @param suiteId 固定套件。
      * @param order 排行排序。
+     * @param samplingPercent 抽样百分比，默认全量。
      * @param query 名称或版本搜索。
      * @param page 页码。
      * @param pageSize 每页大小。
@@ -193,9 +194,10 @@ public class ReportController {
     @GetMapping("/leaderboard")
     public PageVO<LeaderboardEntryVO> leaderboard(@PathVariable String projectId,
             @RequestParam(required = false) String suiteId, @RequestParam(defaultValue = "score") String order,
+            @RequestParam(defaultValue = "100") @Min(1) @Max(100) int samplingPercent,
             @RequestParam(defaultValue = "") @Size(max = 200) String query,
             @RequestParam(defaultValue = "1") @Min(1) int page,
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int pageSize, HttpServletRequest request) {
-        return service.leaderboard(projectId, suiteId, order, query, page, pageSize, request);
+        return service.leaderboard(projectId, suiteId, order, samplingPercent, query, page, pageSize, request);
     }
 }

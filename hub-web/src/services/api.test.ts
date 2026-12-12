@@ -68,11 +68,37 @@ describe('idempotency keys for business submissions', () => {
     await expect(api.feedback('project', 'task', ['sample'], 'dataset')).rejects.toMatchObject({
       code: 'NETWORK_ERROR',
     });
-    await expect(api.runGate('project', 'policy', 'task')).rejects.toMatchObject({
+    await expect(api.runGate('project', 'policy', 'task', 'a'.repeat(40))).rejects.toMatchObject({
       code: 'NETWORK_ERROR',
     });
     for (const key of submittedKeys(fetcher)) {
       expect(key).toMatch(/^[0-9a-f-]{36}$/);
     }
   });
+});
+
+it('separates full rankings from a preview of the same suite', async () => {
+  setup();
+  const fetcher = vi.fn().mockRejectedValue(new TypeError('lost response'));
+  vi.stubGlobal('fetch', fetcher);
+  await expect(api.leaderboard('p', 1, '', 's')).rejects.toMatchObject({ code: 'NETWORK_ERROR' });
+  await expect(api.leaderboard('p', 1, '', 's', 'score', undefined, 5)).rejects.toMatchObject({
+    code: 'NETWORK_ERROR',
+  });
+  expect(fetcher.mock.calls[0][0]).toContain('samplingPercent=100');
+  expect(fetcher.mock.calls[1][0]).toContain('samplingPercent=5');
+});
+
+it('starts a new key after confirmed import failure and reuses it if the retry response is lost', async () => {
+  setup();
+  const fetcher = vi.fn().mockRejectedValue(new TypeError('lost response'));
+  vi.stubGlobal('fetch', fetcher);
+  for (const prior of [[], ['failed'], ['failed']]) {
+    await expect(api.feedback('p', 'task', ['sample'], 'dataset', prior)).rejects.toMatchObject({
+      code: 'NETWORK_ERROR',
+    });
+  }
+  const [original, retry, replay] = submittedKeys(fetcher);
+  expect(original).not.toEqual(retry);
+  expect(retry).toEqual(replay);
 });

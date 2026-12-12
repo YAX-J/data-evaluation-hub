@@ -9,8 +9,10 @@ import com.hub.controlplane.entity.dataset.DatasetSampleIndexEntity;
 import com.hub.controlplane.entity.dataset.DatasetShardEntity;
 import com.hub.controlplane.entity.dataset.DatasetVersionEntity;
 import com.hub.controlplane.entity.dataset.LineageEntity;
+import com.hub.core.vo.report.FeedbackProgressVO;
 import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import org.apache.ibatis.annotations.Options;
 import org.apache.ibatis.annotations.Param;
@@ -19,6 +21,27 @@ import org.apache.ibatis.session.ResultHandler;
 
 /** DatasetMapper 的纯数据库访问契约；项目业务 SQL 均由 XML 明确限定归属。 */
 public interface DatasetMapper extends BaseMapper<DatasetEntity> {
+
+    /**
+     * 写入草稿来源样本，允许后续按样本追踪失败尝试。
+     *
+     * @param project 当前项目。
+     * @param version 回流版本。
+     * @param samples 样本标识。
+     */
+    void insertFeedbackSamples(
+            @Param("project") String project, @Param("version") String version, @Param("samples") List<String> samples);
+
+    /**
+     * 读取本项目指定评测每个样本的最新尝试。
+     *
+     * @param project 当前项目。
+     * @param task 源评测。
+     * @param samples 样本到历史版本引用的有界映射。
+     * @return 导入和版本状态。
+     */
+    List<FeedbackProgressVO> feedbackProgress(
+            @Param("project") String project, @Param("task") String task, @Param("samples") Map<String, String> samples);
 
     /**
      * 按项目与版本查询当前有界批次中已存在的样本标识。

@@ -363,8 +363,16 @@ public final class HubCli implements Callable<Integer> {
         private BigDecimal samplingRate;
 
         /** 预占的 Token 数量。 */
-        @Option(names = "--token-budget", defaultValue = "0")
+        @Option(names = "--token-budget", required = true)
         private long tokenBudget;
+
+        /** 发布候选的完整提交摘要。 */
+        @Option(names = "--commit-sha")
+        private String commitSha;
+
+        /** 性能验收禁止复用预测缓存。 */
+        @Option(names = "--performance")
+        private boolean performanceMode;
 
         /** 成功后直接输出评测报告。 */
         @Option(names = "--report", description = "等待成功后输出评测报告 JSON")
@@ -393,6 +401,11 @@ public final class HubCli implements Callable<Integer> {
             req.setConcurrency(concurrency);
             req.setSamplingRate(samplingRate);
             req.setTokenBudget(tokenBudget);
+            req.setCommitSha(commitSha);
+            req.setPerformanceMode(performanceMode);
+            if (tokenBudget <= 0) {
+                return ERROR;
+            }
             try (var client = cli.client()) {
                 var task = client.startEvaluation(cli.project(), req, key(idempotencyKey));
                 if (wait.wait || report) {
@@ -428,8 +441,8 @@ public final class HubCli implements Callable<Integer> {
         @Option(names = "--sut")
         private String sut;
 
-        /** 可选当前 CI 提交。 */
-        @Option(names = "--commit-sha")
+        /** 当前 CI 发布提交。 */
+        @Option(names = "--commit-sha", required = true)
         private String commitSha;
 
         /** 可选的合并请求编号。 */
@@ -466,7 +479,9 @@ public final class HubCli implements Callable<Integer> {
             try (var client = cli.client()) {
                 audit = client.checkGate(cli.project(), policy, request, key(idempotencyKey));
             }
-            if (audit.getStatus() == null) {
+            if (audit.getStatus() == null || !commitSha.equals(audit.getCommitSha())
+                    || !task.equals(audit.getTaskId()) || !policy.equals(audit.getPolicyId())
+                    || (sut != null && !sut.equals(audit.getSutId()))) {
                 return ERROR;
             }
             if (outputJson) {

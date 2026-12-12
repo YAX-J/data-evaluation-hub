@@ -82,5 +82,14 @@ class InferenceCacheTest {
         cache.execute(adapter, other, SutFingerprint.config("test", other), first.getFirst().getSample(),
                 () -> null, first::add);
         verify(adapter, times(5)).predict(any(), any(), any());
+
+        // 热缓存下仍需重新调用，且性能结果不可替换已有质量缓存。
+        var snapshot = Map.copyOf(stored);
+        var fresh = new ArrayList<InferenceSampleOutcome>();
+        cache.predictFresh(adapter, config, first.getFirst().getSample(), () -> null, fresh::add);
+        assertThat(fresh.getFirst().getBilledTokens()).isEqualTo(5);
+        assertThat(fresh.getFirst().getCacheHit()).isFalse();
+        verify(adapter, times(6)).predict(any(), any(), any());
+        assertThat(stored).isEqualTo(snapshot);
     }
 }

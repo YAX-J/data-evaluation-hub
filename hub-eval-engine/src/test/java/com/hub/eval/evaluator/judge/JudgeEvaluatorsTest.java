@@ -10,6 +10,7 @@ import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.hub.core.bo.eval.EvaluationContext;
+import com.hub.core.bo.eval.InferenceSampleOutcome;
 import com.hub.core.dto.eval.RubricDefinition;
 import com.hub.core.enums.DataSplit;
 import com.hub.core.enums.Modality;
@@ -22,6 +23,8 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.model.ChatModel;
+import org.springframework.ai.chat.metadata.ChatResponseMetadata;
+import org.springframework.ai.chat.metadata.DefaultUsage;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.chat.prompt.ChatOptions;
@@ -50,6 +53,30 @@ class JudgeEvaluatorsTest {
         verify(model, times(3)).call(inputs.capture());
         assertThat(inputs.getAllValues().get(1).getUserMessage().getText()).contains("上次响应格式不合法");
         assertThat(inputs.getAllValues().getLast().getUserMessage().getText()).contains("\"left\":\"beta\"");
+    }
+
+    /** 计入结构修复后的真实裁判消耗，并标记缺少用量的响应。 */
+    @Test
+    void billsJudgeRetriesSeparately() {
+        var metered = new ChatResponse(List.of(new Generation(new AssistantMessage(vote("TIE")))),
+                ChatResponseMetadata.builder().usage(new DefaultUsage(3, 4)).build());
+        var model = mock(ChatModel.class);
+        when(model.call(any(Prompt.class))).thenReturn(reply("not-json"), metered);
+        var registry = mock(JudgeModelRegistry.class);
+        when(registry.model("project", "fixture")).thenReturn(model);
+        when(registry.options("fixture")).thenReturn(ChatOptions.builder().build());
+        var rubrics = mock(RubricCatalog.class);
+        when(rubrics.require("project", "answer-completeness", "1"))
+                .thenReturn(new RubricDefinition("answer-completeness", "1", "Completeness", "Coverage"));
+        var sample = new DataSample("sample", Modality.TEXT, DataSplit.EVAL, List.of(), List.of(), Map.of("prompt", "question"));
+        var judge = (JudgeEvaluators.MeteredJudge) new JudgeEvaluators(registry, rubrics, new ObjectMapper())
+                .pointwiseJudge();
+        var outcome = new InferenceSampleOutcome(sample, "hash", prediction("alpha"), null, 5);
+        judge.evaluateMetered(sample, outcome.getPrediction(),
+                new EvaluationContext("project", "task", "suite", Map.of("judges", Map.of("fixture", 1))), outcome);
+        assertThat(outcome.getBilledTokens()).isEqualTo(12);
+        assertThat(outcome.getJudgeTokens()).isEqualTo(7);
+        assertThat(outcome.getUnmeteredJudgments()).isOne();
     }
 
     /** 通过黄金子集校验期望一致率修正。 */

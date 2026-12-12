@@ -14,6 +14,7 @@ import {
   credentialSchema,
   credentialWriteSchema,
   feedbackWriteSchema,
+  leaderboardSchema,
   resourceStatusSchema,
   permissionSchema,
   leakageReportSchema,
@@ -90,12 +91,23 @@ describe('domain contract boundaries', () => {
     ).toBe(false);
   });
   it('rejects missing evaluation targets and invalid concurrency or sampling', () => {
-    const input = { name: 'input', suiteId: 's', sutIds: ['t'], concurrency: 8, samplingRate: 1 };
+    const input = {
+      name: 'input',
+      suiteId: 's',
+      sutIds: ['t'],
+      concurrency: 8,
+      samplingRate: 1,
+      tokenBudget: 100,
+    };
     expect(createEvalSchema.safeParse(input).success).toBe(true);
     for (const invalid of [
       { sutIds: [] },
       { concurrency: 0 },
       { concurrency: 257 },
+      { tokenBudget: 0 },
+      { tokenBudget: undefined },
+      { commitSha: 'abcdef0' },
+      { performanceMode: 'true' },
       { samplingRate: 0 },
       { samplingRate: 2 },
     ]) {
@@ -225,4 +237,29 @@ describe('domain contract boundaries', () => {
       }).success,
     ).toBe(false);
   });
+});
+
+it('requires actual selection and coverage on ranking entries even when fees are unknown', () => {
+  const entry = {
+    rank: 1,
+    sutId: 'sut',
+    sutName: '模型',
+    version: 'v1',
+    suiteName: '套件',
+    score: 0.8,
+    cost: null,
+    currency: '',
+    efficiency: null,
+    evaluatedAt: '2026-12-12T12:30:00Z',
+    samplingPercent: 5,
+    sampleCount: 3,
+    scoredSamples: 3,
+    sampleFingerprint: '9A3B',
+    cacheHits: 0,
+    cacheObservations: 0,
+  };
+  expect(leaderboardSchema.parse(entry)).toEqual(entry);
+  for (const change of [{ samplingPercent: 101 }, { sampleCount: 0 }, { sampleFingerprint: '' }]) {
+    expect(leaderboardSchema.safeParse({ ...entry, ...change }).success).toBe(false);
+  }
 });

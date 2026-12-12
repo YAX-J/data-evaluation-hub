@@ -6,6 +6,7 @@ import com.hub.core.model.DataSample;
 import com.hub.core.spi.eval.PointwiseEvaluator;
 import com.hub.core.vo.sut.PredictionResult;
 import com.hub.eval.evaluator.benchmark.BenchmarkSamples;
+import com.hub.eval.evaluator.judge.JudgeEvaluators.MeteredJudge;
 import com.hub.eval.mapper.sut.EvaluationStore;
 import com.hub.eval.service.registry.RuntimePluginCatalog;
 import java.util.LinkedHashMap;
@@ -95,7 +96,10 @@ public class SuiteScoring {
                 var evaluator = metric.getKey();
                 try {
                     var prepared = evaluator.id().startsWith("hub.metric.") ? normalize(prediction) : prediction;
-                    result.getMetrics().put(evaluator.id(), evaluator.evaluate(sample, prepared, metric.getValue()));
+                    var score = evaluator instanceof MeteredJudge judge
+                            ? judge.evaluateMetered(sample, prepared, metric.getValue(), result)
+                            : evaluator.evaluate(sample, prepared, metric.getValue());
+                    result.getMetrics().put(evaluator.id(), score);
                 } catch (RuntimeException exception) {
                     result.getMetricFailures().put(evaluator.id(), "EVALUATOR_FAILED");
                 }

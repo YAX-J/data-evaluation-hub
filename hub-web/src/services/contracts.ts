@@ -426,6 +426,11 @@ export const suiteSchema = z.object({
 });
 
 export const evalTaskSchema = runSchema.extend({
+  commitSha: z.string().nullish(),
+  performanceMode: z.boolean().optional(),
+  tokenBudget: count.optional(),
+  actualTokens: count.optional(),
+  overageTokens: count.optional(),
   suiteId: id,
   sutIds: z.array(id),
   childStatuses: z.record(z.string(), statusSchema).optional(),
@@ -483,7 +488,24 @@ export const badcaseSchema = z.object({
   category: z.string(),
   score: z.number().nullable(),
   feedbackDatasetVersionId: id.nullable(),
+  feedback: z
+    .object({
+      sampleId: id,
+      datasetId: id,
+      versionId: id,
+      version: z.string(),
+      importTaskId: id,
+      importStatus: statusSchema,
+      error: z.string().nullish(),
+      versionStatus: z.enum(['DRAFT', 'PUBLISHED']),
+      retests: z.array(
+        z.object({ taskId: id, suiteId: id, sutId: id, score: z.number().nullable() }),
+      ),
+    })
+    .nullish(),
 });
+
+export type Badcase = z.infer<typeof badcaseSchema>;
 
 export const badcaseClusterSchema = z.object({
   category: z.string(),
@@ -527,6 +549,12 @@ export const leaderboardSchema = z.object({
   currency: z.string(),
   efficiency: z.number().nonnegative().nullable(),
   evaluatedAt: timestamp,
+  samplingPercent: z.number().int().min(1).max(100),
+  sampleCount: z.number().int().positive(),
+  scoredSamples: count,
+  sampleFingerprint: z.string().min(1),
+  cacheHits: count,
+  cacheObservations: count,
 });
 
 export const gateRuleSchema = z.object({
@@ -788,7 +816,12 @@ export const createEvalSchema = z.object({
   sutIds: z.array(id).min(1).max(8),
   concurrency: z.number().int().min(1).max(32),
   samplingRate: z.number().min(0.01).max(1),
-  tokenBudget: count.optional(),
+  tokenBudget: z.number().int().positive(),
+  performanceMode: z.boolean().optional(),
+  commitSha: z
+    .string()
+    .regex(/^([a-f0-9]{40}|[a-f0-9]{64})$/)
+    .optional(),
 });
 
 export const arenaCreateSchema = z.object({

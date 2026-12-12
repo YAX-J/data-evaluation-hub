@@ -28,6 +28,21 @@ public class EvalRunVO {
     /** 被测版本登记列表。 */
     private List<String> sutIds;
 
+    /** 评测开始前绑定的发布提交，普通评测为空。 */
+    private String commitSha;
+
+    /** 是否禁止复用预测缓存。 */
+    private boolean performanceMode;
+
+    /** 单个被测版本的预占上限。 */
+    private long tokenBudget;
+
+    /** 所有子任务已确认的 Token 用量，包含点式裁判。 */
+    private long actualTokens;
+
+    /** 所有子任务分别超出预占的 Token 合计。 */
+    private long overageTokens;
+
     /** 聚合子任务状态。 */
     private TaskStatus status;
 

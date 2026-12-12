@@ -98,7 +98,7 @@ public class GateAnalytics {
             if (engineering != null && engineering.path("predictions").asLong() == expected && expected > 0) {
                 for (int index = 0; index < rules.size(); index++) {
                     String key = rules.get(index).getMetric();
-                    if (ENGINEERING.contains(key)) {
+                    if (ENGINEERING.contains(key) && complete(engineering, key, expected)) {
                         boolean cost = key.equals("cost_per_prediction");
                         var value = cost
                                 ? engineering.path("total_cost") : engineering.path(key);
@@ -114,6 +114,25 @@ public class GateAnalytics {
             }
         }
         return observed;
+    }
+
+    /**
+     * 缺失缓存标记、命中过缓存或指定指标有缺测时拒绝使用聚合值。
+     *
+     * @param row 分析库聚合行。
+     * @param metric 工程指标名。
+     * @param expected 应有的全量预测数。
+     * @return 是否全部来自本次调用并覆盖每个样本。
+     */
+    static boolean complete(JsonNode row, String metric, long expected) {
+        String count = switch (metric) {
+            case "ttft", "tpot" -> metric + "_count";
+            case "p95", "p99" -> "latency_count";
+            default -> "observation_count";
+        };
+        return expected > 0 && row.path("observation_count").asLong() == expected
+                && row.path("cached_observations").asLong() == expected && row.path("hits").asLong(-1) == 0
+                && row.path(count).asLong() == expected;
     }
 
     /**

@@ -19,7 +19,8 @@ public class GateRunRequest {
     private String sutId;
 
     /** CI 报告对应的提交 SHA。 */
-    @Pattern(regexp = "[a-fA-F0-9]{7,128}")
+    @NotBlank
+    @Pattern(regexp = "[0-9a-f]{40}|[0-9a-f]{64}")
     private String commitSha;
 
     /** GitLab 合并请求的项目内编号。 */
