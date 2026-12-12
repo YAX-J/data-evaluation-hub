@@ -65,6 +65,19 @@ public class EvaluationController {
     }
 
     /**
+     * 读取当前项目内的固定套件。
+     *
+     * @param projectId 项目。
+     * @param suiteId 套件标识。
+     * @param request 用户请求。
+     * @return 不可变套件。
+     */
+    @GetMapping("/suites/{suiteId}")
+    public EvalSuiteVO suite(@PathVariable String projectId, @PathVariable String suiteId, HttpServletRequest request) {
+        return service.suite(projectId, suiteId, request);
+    }
+
+    /**
      * 创建不可变评测套件。
      *
      * @param projectId 项目。
@@ -106,6 +119,8 @@ public class EvaluationController {
      * @param pageSize 页大小。
      * @param query 搜索词。
      * @param status 可选的父级评测状态。
+     * @param suiteId 可选的固定套件标识。
+     * @param sutId 可选的被测版本标识。
      * @param request 用户会话。
      * @return 项目评测分页。
      */
@@ -116,8 +131,10 @@ public class EvaluationController {
             @RequestParam(defaultValue = "20") @Min(1) @Max(50) int pageSize,
             @RequestParam(defaultValue = "") @Size(max = 200) String query,
             @RequestParam(required = false) TaskStatus status,
+            @RequestParam(required = false) @Size(min = 1, max = 128) String suiteId,
+            @RequestParam(required = false) @Size(min = 1, max = 128) String sutId,
             HttpServletRequest request) {
-        return service.runs(projectId, page, pageSize, query, status, request);
+        return service.runs(projectId, page, pageSize, query, status, suiteId, sutId, request);
     }
 
     /**

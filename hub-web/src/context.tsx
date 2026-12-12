@@ -182,9 +182,47 @@ function useWorkspaceState() {
 
 const WorkspaceContext = createContext<ReturnType<typeof useWorkspaceState> | null>(null);
 
+/** 面包屑实体名写入器：详情页挂载时写入当前对象名，卸载时清空。 */
+const BreadcrumbSetterContext = createContext<((name?: string) => void) | null>(null);
+
+/** 当前详情页实体名，供顶层面包屑展示。 */
+const BreadcrumbEntityContext = createContext<string | undefined>(undefined);
+
 export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const value = useWorkspaceState();
   return <WorkspaceContext.Provider value={value}>{children}</WorkspaceContext.Provider>;
+}
+
+/**
+ * 详情页用它把当前对象名登记到面包屑，避免页头只显示「数据资产」而不知在看哪个对象。
+ *
+ * @param name 实体名称；为空时不覆盖（查询尚未完成）。
+ */
+export function useBreadcrumbTitle(name?: string) {
+  const setEntity = useContext(BreadcrumbSetterContext);
+  useEffect(() => {
+    if (!name) {
+      return;
+    }
+    setEntity?.(name);
+    return () => setEntity?.(undefined);
+  }, [name, setEntity]);
+}
+
+/** 读取当前详情页实体名。 */
+export function useBreadcrumbEntity() {
+  return useContext(BreadcrumbEntityContext);
+}
+
+/** 面包屑实体名上下文提供者，需包在 Shell 外层。 */
+export function BreadcrumbProvider({ children }: { children: ReactNode }) {
+  const [entity, setEntity] = useState<string>();
+  const setter = useCallback((name?: string) => setEntity(name), []);
+  return (
+    <BreadcrumbSetterContext.Provider value={setter}>
+      <BreadcrumbEntityContext.Provider value={entity}>{children}</BreadcrumbEntityContext.Provider>
+    </BreadcrumbSetterContext.Provider>
+  );
 }
 
 export function useWorkspace() {
@@ -228,12 +266,62 @@ export function useProjectQuery<T>(
   });
 }
 
+/**
+ * 面向用户的主提示：按 HTTP 状态给出可行动的中文说明，附错误码与追踪编号。
+ *
+ * 后端 message 可能是英文异常或机器码，统一收进 {@link errorDetail} 的技术详情，
+ * 不再直接出现在主提示里。
+ */
 export function errorMessage(error: unknown) {
   if (error instanceof ApiError) {
-    return `${error.message}${error.traceId ? `（追踪编号：${error.traceId}）` : ''}`;
+    const title = resolveErrorTitle(error.status);
+    const meta = [
+      error.code && error.code !== 'HTTP_ERROR' ? `错误码 ${error.code}` : '',
+      error.traceId ? `追踪编号 ${error.traceId}` : '',
+    ]
+      .filter(Boolean)
+      .join(' · ');
+    return meta ? `${title}（${meta}）` : title;
+  }
+  if (error instanceof Error) {
+    return '操作未完成，请稍后重试。';
+  }
+  return '操作失败，请稍后重试。';
+}
+
+/** 技术详情：保留后端原文、错误码与追踪编号，供折叠区排查。 */
+export function errorDetail(error: unknown) {
+  if (error instanceof ApiError) {
+    return [error.message, error.code, error.traceId ? `traceId=${error.traceId}` : '']
+      .filter(Boolean)
+      .join('\n');
   }
   if (error instanceof Error) {
     return error.message;
   }
-  return '操作失败，请稍后重试。';
+  return String(error);
+}
+
+/** 按状态码选择用户语言，避免把实现细节抛给业务用户。 */
+function resolveErrorTitle(status: number) {
+  switch (status) {
+    case 0:
+      return '无法连接控制面服务，请检查网络或后端服务';
+    case 400:
+      return '提交内容不合法，请检查后重试';
+    case 401:
+      return '登录状态已失效，请重新登录';
+    case 403:
+      return '没有执行此操作的权限';
+    case 404:
+      return '对象不存在或已不在当前项目';
+    case 409:
+      return '操作与当前状态冲突，可能已被他人修改';
+    case 422:
+      return '服务端校验未通过，请检查输入内容';
+    case 429:
+      return '请求过于频繁，请稍后重试';
+    default:
+      return '服务返回异常，请稍后重试';
+  }
 }

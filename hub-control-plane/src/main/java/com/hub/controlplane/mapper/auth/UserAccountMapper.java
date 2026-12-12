@@ -32,6 +32,14 @@ public interface UserAccountMapper extends BaseMapper<UserAccountEntity> {
      */
     Optional<UserAccountEntity> findByEmail(@Param("email") String email);
 
+    /**
+     * 确认历史账号的邮箱，已确认账号拒绝重复兑换。
+     *
+     * @param id 通过密码校验的主体。
+     * @return 更新行数。
+     */
+    int confirmIdentity(@Param("id") String id);
+
     /** 保留首次账号初始化的事务级 advisory lock。 */
     void lockAccounts();
 

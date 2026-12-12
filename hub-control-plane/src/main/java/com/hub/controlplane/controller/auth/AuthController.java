@@ -1,18 +1,24 @@
 package com.hub.controlplane.controller.auth;
 
+import com.hub.controlplane.config.GovernanceProperties;
 import com.hub.controlplane.config.GovernanceSecurityConfiguration;
 import com.hub.controlplane.service.auth.AccountService;
 import com.hub.controlplane.service.auth.LoginThrottleService;
 import com.hub.controlplane.service.auth.SessionCsrfService;
 import com.hub.core.dto.auth.CreateUserRequest;
 import com.hub.core.dto.auth.LoginRequest;
+import com.hub.core.dto.auth.RegistrationInviteRequest;
+import com.hub.core.dto.auth.RegisterRequest;
 import com.hub.core.vo.auth.SessionVO;
+import com.hub.core.vo.auth.RegistrationInviteVO;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.annotation.Profile;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.CacheControl;
+import org.springframework.http.ResponseEntity;
 import org.springframework.session.FindByIndexNameSessionRepository;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -37,6 +43,9 @@ public class AuthController {
     /** 多实例共享的登录尝试限流。 */
     private final LoginThrottleService throttle;
 
+    /** 自助注册的部署配置。 */
+    private final GovernanceProperties properties;
+
     /**
      * 初始化 CSRF 并读取当前账号，未登录也先下发 CSRF Cookie。
      *
@@ -48,6 +57,33 @@ public class AuthController {
     public SessionVO me(HttpServletRequest request, HttpServletResponse response) {
         csrf.expose(request, response);
         return accounts.view(accounts.current());
+    }
+
+    /**
+     * 告知匿名登录页当前部署是否开放自助注册。
+     *
+     * @return 是否开放自助注册。
+     */
+    @GetMapping("/auth/registration")
+    public boolean registrationEnabled() {
+        return properties.isSelfRegistrationEnabled();
+    }
+
+    /**
+     * 创建普通组织账号，创建后由用户走既有会话登录流程。
+     *
+     * @param body 注册资料。
+     * @param request 当前请求，用于获取服务端观察到的来源。
+     * @return 无密码的账号视图。
+     */
+    @PostMapping("/auth/register")
+    @ResponseStatus(HttpStatus.CREATED)
+    public SessionVO register(@Valid @RequestBody RegisterRequest body, HttpServletRequest request) {
+        if (properties.isSelfRegistrationEnabled()) {
+            // 先独立提交限流计数，避免账号冲突回滚该次尝试。
+            throttle.acquireRegistration(request.getRemoteAddr());
+        }
+        return accounts.register(body);
     }
 
     /**
@@ -102,5 +138,18 @@ public class AuthController {
     @PostMapping("/users")
     public SessionVO createUser(@Valid @RequestBody CreateUserRequest request) {
         return accounts.create(request);
+    }
+
+    /**
+     * 由组织管理员为已核对邮箱签发一次性注册邀请。
+     *
+     * @param request 已核对邮箱。
+     * @return 本次邀请及禁止缓存的响应。
+     */
+    @PostMapping("/users/registration-invitations")
+    public ResponseEntity<RegistrationInviteVO> issueRegistrationInvite(
+            @Valid @RequestBody RegistrationInviteRequest request) {
+        return ResponseEntity.status(HttpStatus.CREATED).cacheControl(CacheControl.noStore())
+                .body(accounts.issueRegistrationInvite(request));
     }
 }

@@ -146,7 +146,8 @@ public class ProjectServiceImpl implements ProjectService {
         var user =
                 UserAccountConverter.account(users.findByEmail(request.getEmail()))
                         .orElseThrow(
-                                () -> new HubException(ErrorCode.NOT_FOUND, "组织账号不存在，请联系账号管理员创建"));
+                                () -> new HubException(ErrorCode.NOT_FOUND,
+                                        "未找到邮箱已确认的组织账号，请由账号管理员核对后签发邀请或创建账号"));
 
         if (projects.role(projectId, user.getId()).isPresent()) {
             throw new HubException(ErrorCode.CONFLICT, "该账号已是项目成员");

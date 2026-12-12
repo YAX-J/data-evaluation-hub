@@ -33,6 +33,7 @@ import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
 
 /** 项目评测报告、难例与单套件榜单 API。 */
 @RestController
@@ -82,6 +83,26 @@ public class ReportController {
         return ResponseEntity.ok().contentType(MediaType.parseMediaType(type)).cacheControl(CacheControl.noStore())
                 .header(HttpHeaders.CONTENT_DISPOSITION, attachment.toString())
                 .body(exports.export(service.report(projectId, taskId, request), format));
+    }
+
+    /**
+     * 下载完整逐样本预测、评分和引用结构。
+     *
+     * @param projectId 项目。
+     * @param taskId 父评测任务。
+     * @param sutId 可选被测版本标识。
+     * @param request 当前用户请求。
+     * @return 不落地的 JSONL 附件。
+     */
+    @GetMapping("/evaluations/{taskId}/report/samples/export")
+    public ResponseEntity<StreamingResponseBody> exportDetails(@PathVariable String projectId,
+            @PathVariable String taskId, @RequestParam(required = false) @Size(min = 1, max = 128) String sutId,
+            HttpServletRequest request) {
+        var attachment = ContentDisposition.attachment().filename("evaluation-" + taskId + "-samples.jsonl").build();
+        return ResponseEntity.ok().contentType(MediaType.parseMediaType("application/x-ndjson"))
+                .cacheControl(CacheControl.noStore())
+                .header(HttpHeaders.CONTENT_DISPOSITION, attachment.toString())
+                .body(service.exportDetails(projectId, taskId, sutId, request));
     }
 
     /**

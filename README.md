@@ -36,9 +36,9 @@ Copy-Item .env.example .env.local
 npm run dev
 ```
 
-访问 `http://127.0.0.1:5173`。前端命令与依赖统一维护在 `hub-web/package.json`，仓库根目录不提供 npm 命令入口。在 `hub-web` 中运行 `npm run check` 可完成类型检查、接口契约检查（`api:check` 逐字节比对）、47 项单测（7 个测试文件）与生产构建。Windows 检出若把 `docs/api/openapi.json` 转成 CRLF，`api:check` 会失败但契约语义并无差异；根 `.gitattributes` 已固定 `*.json` 为 LF，重新检出或规范化换行后即可通过。
+访问 `http://127.0.0.1:5173`。前端命令与依赖统一维护在 `hub-web/package.json`，仓库根目录不提供 npm 命令入口。在 `hub-web` 中运行 `npm run check` 可完成类型检查、接口契约检查（`api:check` 逐字节比对）、86 项单测与生产构建。Windows 检出若把 `docs/api/openapi.json` 转成 CRLF，`api:check` 会失败但契约语义并无差异；根 `.gitattributes` 已固定 `*.json` 为 LF，重新检出或规范化换行后即可通过。
 
-后端提供 Java 21 多模块 Maven 构建和四个独立 Spring Cloud 应用。F2.1 已实现真实本地账号、持久化会话、项目与成员、四角色 RBAC、配额和审计，可通过网关联调登录与空间设置；F2.3~F6.4 的核心业务 API 已实现，覆盖持久化任务、数据集与不可变版本、防泄漏与受控共享、DAG 加工、SUT 与推理、套件与评测、裁判与盲测、报告与难例回流、质量门禁及 SDK/CLI。本机常驻服务仍是旧构建，D7~D12 的接口在运行态尚不可见，升级步骤见 [微服务架构方案](./docs/architecture/微服务架构方案.md) 与 [开发与修改提示词](./docs/%E5%BC%80%E5%8F%91%E4%B8%8E%E4%BF%AE%E6%94%B9%E6%8F%90%E7%A4%BA%E8%AF%8D.md) 的 R2。首次管理员和安全配置见 [控制面说明](./hub-control-plane/README.md)，前端连接见 [hub-web/README.md](./hub-web/README.md)。
+后端提供 Java 21 多模块 Maven 构建和四个独立 Spring Cloud 应用。F2.1 已实现真实本地账号、持久化会话、项目与成员、四角色 RBAC、配额和审计，可通过网关联调登录与空间设置；F2.3~F6.4 的核心业务 API 已实现，覆盖持久化任务、数据集与不可变版本、防泄漏与受控共享、DAG 加工、SUT 与推理、套件与评测、裁判与盲测、报告与难例回流、质量门禁及 SDK/CLI。部署与升级步骤见 [微服务架构方案](./docs/architecture/微服务架构方案.md) 与 [开发与修改提示词](./docs/%E5%BC%80%E5%8F%91%E4%B8%8E%E4%BF%AE%E6%94%B9%E6%8F%90%E7%A4%BA%E8%AF%8D.md) 的 R2。首次管理员和安全配置见 [控制面说明](./hub-control-plane/README.md)，前端连接见 [hub-web/README.md](./hub-web/README.md)。
 
 ## 后端构建与核心实现
 
@@ -92,6 +92,10 @@ java -jar target/isolated-build/hub-gateway/hub-gateway-0.1.0-SNAPSHOT.jar
 
 复制 `config/middleware.env.example` 为已忽略的 `config/middleware.env.local` 并填写已有中间件的参数。使用 `scripts/Start-LocalServices.ps1` 启动四个服务，让各进程接收对应配置。管理员初始化、打包启动、真实 PostgreSQL 集成测试和就绪验证见 [中间件与数据库接入](./docs/architecture/中间件与数据库接入.md)。
 
+本地试用自助注册时，在控制面环境设置 `HUB_GOVERNANCE_SELF_REGISTRATION_ENABLED=true` 并重启控制面。组织管理员在「空间设置 → 组织账号」核对邮箱后签发邀请，将邀请码通过可信渠道交给邮箱持有者。邀请码绑定邮箱，24 小时内可使用一次。用户在登录页点「注册账号」兑换后即可登录，项目管理员可按已确认的邮箱分配角色。自助注册默认关闭。
+
+升级前已有的普通账号可用原登录名、原密码及绑定原邮箱的邀请完成确认。已有成员权限继续生效，新项目成员授权要求邮箱已确认。组织管理员直接创建的账号由组织管理员负责确认身份。
+
 ## 控制面持久层
 
 控制面已迁移至 MyBatis-Plus 3.5.16，保留 JDBC 会话与 PostgreSQL 原有锁、约束和触发器；D4 加工持久化复用根 POM 统一版本。实体及 ORM 映射只属于业务服务。配置边界、游标和批处理规则、复验命令见 [持久层迁移说明](./docs/architecture/MyBatis-Plus持久层迁移.md)。
@@ -106,18 +110,18 @@ D4 已落地本地流式/虚拟线程执行、冻结快照与幂等、前 100 �
 
 ## D5~D12 进展
 
-D5 已实现基础清洗、过滤、分层配额、精确与 MinHash/LSH 近重复去重及 PII 脱敏算子，向量语义去重按 R7.1 定位为外部 SPI、不在当前 DoD；D6 已实现合成数据与 AI 预标注；D7~D9 已实现 SUT 适配、虚拟线程并发与内容寻址缓存、客观指标与沙箱、LLM 裁判与人工盲测；D10~D12 已实现多维报告与 Regression Diff、难例回流、质量门禁、Java SDK/Starter/CLI。R3 把隐私复核绑定到真实脱敏证据，R4 按调用方拆分内部服务凭证并记录调用审计，R5 补齐 `/overview`、收敛只读模型并把 `DatasetVersionService` 归位到 `service.dataset`，R6 完成控制台交互缺口与 Playwright 用例，R7 引入 Spotless/Checkstyle/JaCoCo 与回归脚本。OpenAPI 共 88 条路径 / 111 个操作，全部有后端实现。详见 [数据算子](./docs/api/data-operators.md)、[合成数据](./docs/api/synthetic-operators.md)、[接口与契约说明](./docs/api/README.md)、[SDK 使用说明](./hub-sdk/README.md)；未验证项见下节。
+D5 已实现基础清洗、过滤、分层配额、精确与 MinHash/LSH 近重复去重及 PII 脱敏算子，向量语义去重按 R7.1 定位为外部 SPI、不在当前 DoD；D6 已实现合成数据与 AI 预标注；D7~D9 已实现 SUT 适配、虚拟线程并发与内容寻址缓存、客观指标与沙箱、LLM 裁判与人工盲测；D10~D12 已实现多维报告与 Regression Diff、难例回流、质量门禁、Java SDK/Starter/CLI。R3 把隐私复核绑定到真实脱敏证据，R4 按调用方拆分内部服务凭证并记录调用审计，R5 补齐 `/overview`、收敛只读模型并把 `DatasetVersionService` 归位到 `service.dataset`，R6 完成控制台交互缺口与 Playwright 用例，R7 引入 Spotless/Checkstyle/JaCoCo 与回归脚本。OpenAPI 共 94 条路径 / 117 个操作，全部有后端实现。详见 [数据算子](./docs/api/data-operators.md)、[合成数据](./docs/api/synthetic-operators.md)、[接口与契约说明](./docs/api/README.md)、[SDK 使用说明](./hub-sdk/README.md)；未验证项见下节。
 
 ## 已知缺口与未验证项
 
-默认构建共有 465 项后端用例，其中中文 PDF 导出用例需要受支持的 `HUB_IT_REPORT_PDF_FONT`。前端通过格式、类型、OpenAPI 契约、47 项单测及生产构建。验收范围和退出码见上方工程护栏。
+默认构建共有 470 项后端用例，其中中文 PDF 导出用例需要受支持的 `HUB_IT_REPORT_PDF_FONT`。前端通过格式、类型、OpenAPI 契约、86 项单测及生产构建。验收范围和退出码见上方工程护栏。
 
-以下不能按已验证理解：
+本机验收范围
 
-- 本机非 Docker 验收已覆盖 34 项 `database-it`、10 项 `dataset-it`、8 项 `middleware-it`。测试使用隔离 PostgreSQL 和 Redis，以及本机 MinIO、Kafka 和 ClickHouse，四服务通过 `local,middleware` 直连。
-- 容器沙箱：本机无 Docker，`DockerSandboxIT` 与 Compose 编排未实机验证。
+- 本机通过 53 项非 Docker 集成测试。测试使用隔离 PostgreSQL 和 Redis，以及本机 MinIO、Kafka 和 ClickHouse，四服务以 `nacos,middleware` 模式运行。
 - `ReportQueriesBenchmarkIT` 验证评分与工程指标确实聚合一百万行，记录 ClickHouse SQL 执行耗时和本地 CLI 总耗时。
-- Playwright 的 5 条串行用例已在直连环境通过，推理使用本机 HTTP 被测端点。实跑需要配置 `E2E_BASE_URL`、`E2E_USERNAME`、`E2E_PASSWORD` 和 `E2E_SUT_ENDPOINT`。
+- Playwright 的 5 条串行用例已在 Nacos 模式下通过，覆盖评测和逐样本报告下载，推理使用本机 HTTP 被测端点。实跑需要配置 `E2E_BASE_URL`、`E2E_USERNAME`、`E2E_PASSWORD` 和 `E2E_SUT_ENDPOINT`。
+- 容器沙箱的 `DockerSandboxIT` 与 Compose 编排仍待实机验收。
 - 生产交付：`docker/postgres`、`docker/clickhouse`、`docker/minio` 与 `deploy/k8s`、`deploy/observability` 不随仓库交付；`docker/README.md` 已删除虚构引用。
 
 ## 核心文档与扩展指南

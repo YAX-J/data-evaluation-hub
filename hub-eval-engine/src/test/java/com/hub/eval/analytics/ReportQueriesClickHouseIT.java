@@ -7,6 +7,8 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import com.hub.core.dto.gate.GateRuleConfig;
 import com.hub.core.enums.ComparisonOperator;
 import com.hub.eval.gate.GateAnalytics;
@@ -60,10 +62,22 @@ class ReportQueriesClickHouseIT {
         run(insert + row("project", "next", "target-b", "paired", 0.3, 30, 3), Map.of());
         var client = mock(ClickHouseClient.class);
         when(client.execute(anyString(), anyMap())).thenAnswer(call -> run(call.getArgument(0), call.getArgument(1)));
-        var reports = new ReportQueries(client, new ObjectMapper());
+        when(client.stream(anyString(), anyMap())).thenAnswer(call -> new ByteArrayInputStream(
+                run(call.getArgument(0), call.getArgument(1)).getBytes(StandardCharsets.UTF_8)));
+        var json = new ObjectMapper();
+        var reports = new ReportQueries(client, json);
         var metrics = reports.metrics("project", List.of("next")).getFirst();
         assertEquals(2, metrics.path("size").asInt());
         assertEquals(0.5, metrics.path("value").asDouble(), 1e-9);
+        var exported = new ByteArrayOutputStream();
+        reports.exportDetails("project", List.of("next"), exported);
+        var lines = exported.toString(StandardCharsets.UTF_8).lines().toList();
+        assertEquals(2, lines.size());
+        var paired = json.readTree(lines.getLast());
+        assertEquals("paired", paired.path("sampleId").asText());
+        assertEquals(0.3, paired.path("scores").path("score").asDouble(), 1e-9);
+        assertEquals("无法回答", paired.path("prediction").path("output").path("text").asText());
+        assertEquals("direct-evidence", paired.path("prediction").path("output").path("citations").get(0).asText());
         var engineering = reports.engineering("project", List.of("next")).getFirst();
         assertEquals(2, engineering.path("predictions").asInt());
         assertEquals(20, engineering.path("input_tokens").asInt());
@@ -152,7 +166,7 @@ class ReportQueriesClickHouseIT {
      */
     private String row(String project, String task, String target, String sample, double score, int latency, int revision) {
         String prediction = """
-                {"output":{"text":"%s"},"tpotMs":3,"reporting":{"billedInputTokens":10,
+                {"output":{"text":"%s","citations":["direct-evidence"]},"tpotMs":3,"reporting":{"billedInputTokens":10,
                 "billedOutputTokens":5,"cacheHit":0,"cost":0.02,"currency":"USD"}}
                 """.formatted(score < 0.6 ? "无法回答" : "有效回答").strip();
         return "('%s','%s','%s','%s','%s','%s','EVAL','%s',{'score':%s},%d,7,'2026-12-01','2026-12-08 00:00:00',%d)"

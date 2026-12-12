@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import {
   Alert,
+  AutoComplete,
   Button,
   Descriptions,
   Form,
@@ -11,6 +12,7 @@ import {
   Tabs,
   Tag,
 } from 'antd';
+import { Link } from 'react-router-dom';
 import { Plus, Trash2 } from 'lucide-react';
 import { api } from '../services/api';
 import { useProjectQuery, useWorkspace } from '../context';
@@ -18,11 +20,11 @@ import {
   CreateModal,
   DataTable,
   ListToolbar,
-  PageHeader,
   PermissionButton,
   plusIcon,
   useListState,
 } from '../components/common';
+import { ListPage } from '../components/templates';
 import { ResourceSelect } from '../components/ResourceSelect';
 import { formatDate } from '../lib/pipeline';
 import type { Gate } from '../services/contracts';
@@ -91,10 +93,10 @@ function GateTaskFields({ suiteId, baseline = false }: { suiteId?: string; basel
 }
 
 export default function Gates() {
-  const { projectId } = useWorkspace();
+  const { projectId, can } = useWorkspace();
   const list = useListState();
-  const query = useProjectQuery(['gates', list.page, list.query], (p, signal) =>
-    api.gates(p, list.page, list.query, signal),
+  const query = useProjectQuery(['gates', list.page, list.query, list.pageSize], (p, signal) =>
+    api.gates(p, list.page, list.query, signal, list.pageSize),
   );
   const [resultPage, setResultPage] = useState(1);
   const results = useProjectQuery(['gate-results', resultPage], (p, signal) =>
@@ -103,13 +105,22 @@ export default function Gates() {
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<Gate>();
   const [evaluate, setEvaluate] = useState<Gate>();
+  /** 刚提交的判定记录，用于滚动定位与高亮。 */
+  const [highlightResult, setHighlightResult] = useState<string>();
   const operators = { GTE: '≥', LTE: '≤', EQ: '=' };
+  // 后端暂无指标清单接口（BE-3）：用最近判定记录里出现过的指标作为候选，仍允许手写。
+  const metricCandidates = [
+    ...new Set(
+      (results.data?.items ?? []).flatMap((row) => row.ruleResults.map((rule) => rule.metric)),
+    ),
+  ].map((value) => ({ value }));
   return (
     <>
-      <PageHeader
+      <ListPage
         title="质量门禁"
         description="用明确的阈值与回归容忍度，为每次发布提供可追溯的判定。"
-        action={
+        panel={false}
+        primaryAction={
           <PermissionButton
             permission="GATE_WRITE"
             type="primary"
@@ -122,309 +133,336 @@ export default function Gates() {
             新建门禁策略
           </PermissionButton>
         }
-      />
-      <section className="panel">
-        <Tabs
-          items={[
-            {
-              key: 'policies',
-              label: '门禁策略',
-              children: (
-                <>
-                  <ListToolbar
-                    search={list.query}
-                    onSearch={list.setQuery}
-                    onRefresh={query.refetch}
-                    refreshing={query.isFetching}
-                  />
-                  <DataTable<Gate>
-                    query={query}
-                    page={list.page}
-                    setPage={list.setPage}
-                    emptyText="暂无门禁策略，先明确评测标准与基线。"
-                    columns={[
-                      { title: '策略名称', dataIndex: 'name' },
-                      { title: '评测套件', dataIndex: 'suiteId' },
-                      {
-                        title: '判定规则',
-                        dataIndex: 'rules',
-                        render: (rules: Gate['rules']) => (
-                          <div className="rule-tags">
-                            {rules.map((rule, index) => (
-                              <Tag key={index}>
-                                {rule.hardBlocker ? '安全红线 / ' : ''}
-                                {rule.metric} {operators[rule.operator]} {rule.threshold}
-                                {rule.maxRegression !== null
-                                  ? ` / 回归 ≤ ${rule.maxRegression}`
-                                  : ''}
-                                {rule.maxRegressionRatio !== null
-                                  ? ` / 相对回归 ≤ ${rule.maxRegressionRatio}`
-                                  : ''}
-                              </Tag>
+      >
+        <section className="panel">
+          <Tabs
+            items={[
+              {
+                key: 'policies',
+                label: '门禁策略',
+                children: (
+                  <>
+                    <ListToolbar
+                      search={list.query}
+                      onSearch={list.setQuery}
+                      onRefresh={query.refetch}
+                      refreshing={query.isFetching}
+                    />
+                    <DataTable<Gate>
+                      query={query}
+                      page={list.page}
+                      setPage={list.setPage}
+                      pageSize={list.pageSize}
+                      setPageSize={list.setPageSize}
+                      emptyText="暂无门禁策略，先明确评测标准与基线。"
+                      emptyDescription="先创建评测套件并跑通一次基线评测，再配置阈值与回归容忍度。"
+                      emptyAction={
+                        can('GATE_WRITE') ? (
+                          <PermissionButton
+                            permission="GATE_WRITE"
+                            type="primary"
+                            icon={plusIcon}
+                            onClick={() => setOpen(true)}
+                          >
+                            新建门禁策略
+                          </PermissionButton>
+                        ) : (
+                          <span className="muted">需要门禁写入权限，请联系项目管理员。</span>
+                        )
+                      }
+                      columns={[
+                        { title: '策略名称', dataIndex: 'name' },
+                        { title: '评测套件', dataIndex: 'suiteId' },
+                        {
+                          title: '判定规则',
+                          dataIndex: 'rules',
+                          render: (rules: Gate['rules']) => (
+                            <div className="rule-tags">
+                              {rules.map((rule, index) => (
+                                <Tag key={index}>
+                                  {rule.hardBlocker ? '安全红线 / ' : ''}
+                                  {rule.metric} {operators[rule.operator]} {rule.threshold}
+                                  {rule.maxRegression !== null
+                                    ? ` / 回归 ≤ ${rule.maxRegression}`
+                                    : ''}
+                                  {rule.maxRegressionRatio !== null
+                                    ? ` / 相对回归 ≤ ${rule.maxRegressionRatio}`
+                                    : ''}
+                                </Tag>
+                              ))}
+                            </div>
+                          ),
+                        },
+                        {
+                          title: '状态',
+                          dataIndex: 'enabled',
+                          render: (enabled) => (
+                            <Tag color={enabled ? 'green' : 'default'}>
+                              {enabled ? '已启用' : '已停用'}
+                            </Tag>
+                          ),
+                        },
+                        { title: '更新时间', dataIndex: 'updatedAt', render: formatDate },
+                        {
+                          title: '操作',
+                          render: (_, row) => (
+                            <>
+                              <PermissionButton
+                                permission="GATE_WRITE"
+                                type="link"
+                                onClick={() => {
+                                  setEditing(row);
+                                  setOpen(true);
+                                }}
+                              >
+                                编辑
+                              </PermissionButton>
+                              <PermissionButton
+                                permission="GATE_WRITE"
+                                type="link"
+                                disabled={!row.enabled}
+                                onClick={() => setEvaluate(row)}
+                              >
+                                执行判定
+                              </PermissionButton>
+                            </>
+                          ),
+                        },
+                      ]}
+                    />
+                  </>
+                ),
+              },
+              {
+                key: 'results',
+                label: '判定记录',
+                children: (
+                  <>
+                    <ListToolbar onRefresh={results.refetch} refreshing={results.isFetching} />
+                    <DataTable
+                      query={results}
+                      page={resultPage}
+                      setPage={setResultPage}
+                      rowClassName={(row) => (row.id === highlightResult ? 'row-highlight' : '')}
+                      expandable={{
+                        expandedRowRender: (row) => (
+                          <div>
+                            <Descriptions
+                              size="small"
+                              column={{ xs: 1, sm: 2 }}
+                              items={[
+                                { key: 'sut', label: '候选版本', children: row.sutId || '未提供' },
+                                {
+                                  key: 'baseline',
+                                  label: '基线任务',
+                                  children: row.baselineTaskId || '未提供',
+                                },
+                                {
+                                  key: 'commit',
+                                  label: '提交 SHA',
+                                  children: row.commitSha ? <code>{row.commitSha}</code> : '未提供',
+                                },
+                                {
+                                  key: 'mr',
+                                  label: '合并请求',
+                                  children: row.mrId || '未提供',
+                                },
+                                {
+                                  key: 'pipeline',
+                                  label: '流水线地址',
+                                  children: row.pipelineUrl ? (
+                                    <a href={row.pipelineUrl} target="_blank" rel="noreferrer">
+                                      查看流水线
+                                    </a>
+                                  ) : (
+                                    '未提供'
+                                  ),
+                                },
+                              ]}
+                            />
+                            {row.ruleResults.map((rule) => (
+                              <div key={rule.ruleId}>
+                                <Tag>{rule.status}</Tag> {rule.metric} · {rule.ruleId} · 当前{' '}
+                                {rule.currentValue ?? '—'} / 基线 {rule.baselineValue ?? '—'} ·{' '}
+                                {rule.reason}
+                              </div>
                             ))}
+                            {!!row.badcaseSampleIds.length && (
+                              <p>红线样本 {row.badcaseSampleIds.join('、')}</p>
+                            )}
                           </div>
                         ),
-                      },
-                      {
-                        title: '状态',
-                        dataIndex: 'enabled',
-                        render: (enabled) => (
-                          <Tag color={enabled ? 'green' : 'default'}>
-                            {enabled ? '已启用' : '已停用'}
-                          </Tag>
-                        ),
-                      },
-                      { title: '更新时间', dataIndex: 'updatedAt', render: formatDate },
-                      {
-                        title: '操作',
-                        render: (_, row) => (
-                          <>
-                            <PermissionButton
-                              permission="GATE_WRITE"
-                              type="link"
-                              onClick={() => {
-                                setEditing(row);
-                                setOpen(true);
-                              }}
-                            >
-                              编辑
-                            </PermissionButton>
-                            <PermissionButton
-                              permission="GATE_WRITE"
-                              type="link"
-                              disabled={!row.enabled}
-                              onClick={() => setEvaluate(row)}
-                            >
-                              执行判定
-                            </PermissionButton>
-                          </>
-                        ),
-                      },
-                    ]}
-                  />
-                </>
-              ),
-            },
-            {
-              key: 'results',
-              label: '判定记录',
-              children: (
-                <>
-                  <ListToolbar onRefresh={results.refetch} refreshing={results.isFetching} />
-                  <DataTable
-                    query={results}
-                    page={resultPage}
-                    setPage={setResultPage}
-                    expandable={{
-                      expandedRowRender: (row) => (
-                        <div>
-                          <Descriptions
-                            size="small"
-                            column={{ xs: 1, sm: 2 }}
-                            items={[
-                              { key: 'sut', label: '候选版本', children: row.sutId || '未提供' },
-                              {
-                                key: 'baseline',
-                                label: '基线任务',
-                                children: row.baselineTaskId || '未提供',
-                              },
-                              {
-                                key: 'commit',
-                                label: '提交 SHA',
-                                children: row.commitSha ? <code>{row.commitSha}</code> : '未提供',
-                              },
-                              {
-                                key: 'mr',
-                                label: '合并请求',
-                                children: row.mrId || '未提供',
-                              },
-                              {
-                                key: 'pipeline',
-                                label: '流水线地址',
-                                children: row.pipelineUrl ? (
-                                  <a href={row.pipelineUrl} target="_blank" rel="noreferrer">
-                                    查看流水线
-                                  </a>
-                                ) : (
-                                  '未提供'
-                                ),
-                              },
-                            ]}
-                          />
-                          {row.ruleResults.map((rule) => (
-                            <div key={rule.ruleId}>
-                              <Tag>{rule.status}</Tag> {rule.metric} · {rule.ruleId} · 当前{' '}
-                              {rule.currentValue ?? '—'} / 基线 {rule.baselineValue ?? '—'} ·{' '}
-                              {rule.reason}
-                            </div>
-                          ))}
-                          {!!row.badcaseSampleIds.length && (
-                            <p>红线样本 {row.badcaseSampleIds.join('、')}</p>
-                          )}
-                        </div>
-                      ),
-                    }}
-                    columns={[
-                      { title: '策略 ID', dataIndex: 'policyId' },
-                      { title: '评测任务', dataIndex: 'taskId' },
-                      {
-                        title: '判定结果',
-                        dataIndex: 'status',
-                        render: (value) => {
-                          const resolveGateColor = () => {
-                            if (value === 'PASS') {
-                              return 'green';
-                            } else if (value === 'FAIL') {
-                              return 'red';
-                            } else {
-                              return 'gold';
-                            }
-                          };
-
-                          const resolveGateLabel = () => {
-                            if (value === 'PASS') {
-                              return '通过';
-                            } else if (value === 'FAIL') {
-                              return '阻断';
-                            } else {
-                              return '警告';
-                            }
-                          };
-
-                          return <Tag color={resolveGateColor()}>{resolveGateLabel()}</Tag>;
+                      }}
+                      columns={[
+                        { title: '策略 ID', dataIndex: 'policyId', ellipsis: true },
+                        {
+                          title: '评测任务',
+                          dataIndex: 'taskId',
+                          render: (taskId: string) => (
+                            <Link to={`/evaluations/${encodeURIComponent(taskId)}`}>
+                              …{taskId.slice(-6)}
+                            </Link>
+                          ),
                         },
-                      },
-                      {
-                        title: '判定说明',
-                        dataIndex: 'reasons',
-                        render: (reasons) => reasons.join('；') || '—',
-                      },
-                      { title: '判定时间', dataIndex: 'evaluatedAt', render: formatDate },
-                    ]}
-                  />
-                </>
-              ),
-            },
-            {
-              key: 'ci',
-              label: 'CI 接入',
-              children: (
-                <>
-                  <Alert
-                    type="info"
-                    showIcon
-                    message="CI Webhook 绑定由部署侧配置，控制台只读展示"
-                    description="绑定关系、签名密钥与回写凭证均由后端配置提供，页面不提供写入接口，避免伪造授权。"
-                  />
-                  <Descriptions
-                    title="Webhook 入口"
-                    size="small"
-                    bordered
-                    column={1}
-                    className="ci-descriptions"
-                    items={[
-                      {
-                        key: 'endpoint',
-                        label: '请求路径',
-                        children: (
-                          <code>
-                            POST /api/v1/projects/{'{projectId}'}/gates/{'{policyId}'}/webhooks/
-                            {'{provider}'}/{'{bindingId}'}
-                          </code>
-                        ),
-                      },
-                      {
-                        key: 'provider',
-                        label: 'provider',
-                        children: 'gitlab 或 jenkins，必须与绑定配置一致',
-                      },
-                      {
-                        key: 'binding',
-                        label: 'bindingId',
-                        children: '部署配置 hub.gate.ci.bindings 中的键名',
-                      },
-                      {
-                        key: 'policy',
-                        label: '项目与策略',
-                        children: '绑定配置固定 project-id 与 policy-id，不接受载荷覆盖。',
-                      },
-                    ]}
-                  />
-                  <Descriptions
-                    title="后端已配置字段"
-                    size="small"
-                    bordered
-                    column={{ xs: 1, sm: 2 }}
-                    className="ci-descriptions"
-                    items={[
-                      {
-                        key: 'reportBaseUrl',
-                        label: 'report-base-url',
-                        children: '回写 Markdown 中的 Hub 报告公开基地址',
-                      },
-                      {
-                        key: 'secret',
-                        label: 'secret',
-                        children: <Tag>仅后端可见，不回显</Tag>,
-                      },
-                      {
-                        key: 'gitlabUrl',
-                        label: 'gitlab-url',
-                        children: 'GitLab 固定服务基地址',
-                      },
-                      {
-                        key: 'gitlabProjectId',
-                        label: 'gitlab-project-id',
-                        children: '固定数字项目标识，不接受载荷覆盖',
-                      },
-                      {
-                        key: 'gitlabToken',
-                        label: 'gitlab-token',
-                        children: <Tag>评论回写凭证，仅后端可见</Tag>,
-                      },
-                      {
-                        key: 'jenkinsJobUrl',
-                        label: 'jenkins-job-url',
-                        children: 'Jenkins 固定作业地址',
-                      },
-                      {
-                        key: 'jenkinsUser',
-                        label: 'jenkins-user',
-                        children: 'Jenkins API 用户',
-                      },
-                      {
-                        key: 'jenkinsToken',
-                        label: 'jenkins-token',
-                        children: <Tag>回写凭证，仅后端可见</Tag>,
-                      },
-                    ]}
-                  />
-                  <div className="section-heading">
-                    <div>
-                      <h3>部署配置样例</h3>
-                      <p>来自 docs/api/README.md 的 CI Webhook 配置格式。</p>
+                        {
+                          title: '判定结果',
+                          dataIndex: 'status',
+                          render: (value) => {
+                            const resolveGateColor = () => {
+                              if (value === 'PASS') {
+                                return 'green';
+                              } else if (value === 'FAIL') {
+                                return 'red';
+                              } else {
+                                return 'gold';
+                              }
+                            };
+
+                            const resolveGateLabel = () => {
+                              if (value === 'PASS') {
+                                return '通过';
+                              } else if (value === 'FAIL') {
+                                return '阻断';
+                              } else {
+                                return '警告';
+                              }
+                            };
+
+                            return <Tag color={resolveGateColor()}>{resolveGateLabel()}</Tag>;
+                          },
+                        },
+                        {
+                          title: '判定说明',
+                          dataIndex: 'reasons',
+                          render: (reasons) => reasons.join('；') || '—',
+                        },
+                        { title: '判定时间', dataIndex: 'evaluatedAt', render: formatDate },
+                      ]}
+                    />
+                  </>
+                ),
+              },
+              {
+                key: 'ci',
+                label: 'CI 接入',
+                children: (
+                  <>
+                    <Alert
+                      type="info"
+                      showIcon
+                      message="CI Webhook 绑定由部署侧配置，控制台只读展示"
+                      description="绑定关系、签名密钥与回写凭证均由后端配置提供，页面不提供写入接口，避免伪造授权。"
+                    />
+                    <Descriptions
+                      title="Webhook 入口"
+                      size="small"
+                      bordered
+                      column={1}
+                      className="ci-descriptions"
+                      items={[
+                        {
+                          key: 'endpoint',
+                          label: '请求路径',
+                          children: (
+                            <code>
+                              POST /api/v1/projects/{'{projectId}'}/gates/{'{policyId}'}/webhooks/
+                              {'{provider}'}/{'{bindingId}'}
+                            </code>
+                          ),
+                        },
+                        {
+                          key: 'provider',
+                          label: 'provider',
+                          children: 'gitlab 或 jenkins，必须与绑定配置一致',
+                        },
+                        {
+                          key: 'binding',
+                          label: 'bindingId',
+                          children: '部署配置 hub.gate.ci.bindings 中的键名',
+                        },
+                        {
+                          key: 'policy',
+                          label: '项目与策略',
+                          children: '绑定配置固定 project-id 与 policy-id，不接受载荷覆盖。',
+                        },
+                      ]}
+                    />
+                    <Descriptions
+                      title="后端已配置字段"
+                      size="small"
+                      bordered
+                      column={{ xs: 1, sm: 2 }}
+                      className="ci-descriptions"
+                      items={[
+                        {
+                          key: 'reportBaseUrl',
+                          label: 'report-base-url',
+                          children: '回写 Markdown 中的 Hub 报告公开基地址',
+                        },
+                        {
+                          key: 'secret',
+                          label: 'secret',
+                          children: <Tag>仅后端可见，不回显</Tag>,
+                        },
+                        {
+                          key: 'gitlabUrl',
+                          label: 'gitlab-url',
+                          children: 'GitLab 固定服务基地址',
+                        },
+                        {
+                          key: 'gitlabProjectId',
+                          label: 'gitlab-project-id',
+                          children: '固定数字项目标识，不接受载荷覆盖',
+                        },
+                        {
+                          key: 'gitlabToken',
+                          label: 'gitlab-token',
+                          children: <Tag>评论回写凭证，仅后端可见</Tag>,
+                        },
+                        {
+                          key: 'jenkinsJobUrl',
+                          label: 'jenkins-job-url',
+                          children: 'Jenkins 固定作业地址',
+                        },
+                        {
+                          key: 'jenkinsUser',
+                          label: 'jenkins-user',
+                          children: 'Jenkins API 用户',
+                        },
+                        {
+                          key: 'jenkinsToken',
+                          label: 'jenkins-token',
+                          children: <Tag>回写凭证，仅后端可见</Tag>,
+                        },
+                      ]}
+                    />
+                    <div className="section-heading">
+                      <div>
+                        <h3>部署配置样例</h3>
+                        <p>来自 docs/api/README.md 的 CI Webhook 配置格式。</p>
+                      </div>
                     </div>
-                  </div>
-                  <pre className="json-view">{ciConfigSample}</pre>
-                  <Alert
-                    type="warning"
-                    showIcon
-                    message="CI 请求头"
-                    description={
-                      <span>
-                        GitLab：使用独立令牌时发送 X-Gitlab-Token 与稳定的 X-Gitlab-Event-UUID；
-                        使用 whsec_ 签名时发送 webhook-id、webhook-timestamp、webhook-signature。
-                        Jenkins：发送 X-Hub-Delivery、X-Hub-Timestamp、X-Hub-Signature（Unix
-                        秒时间戳，HMAC-SHA256）。
-                      </span>
-                    }
-                  />
-                </>
-              ),
-            },
-          ]}
-        />
-      </section>
+                    <pre className="json-view">{ciConfigSample}</pre>
+                    <Alert
+                      type="warning"
+                      showIcon
+                      message="CI 请求头"
+                      description={
+                        <span>
+                          GitLab：使用独立令牌时发送 X-Gitlab-Token 与稳定的 X-Gitlab-Event-UUID；
+                          使用 whsec_ 签名时发送 webhook-id、webhook-timestamp、webhook-signature。
+                          Jenkins：发送 X-Hub-Delivery、X-Hub-Timestamp、X-Hub-Signature（Unix
+                          秒时间戳，HMAC-SHA256）。
+                        </span>
+                      }
+                    />
+                  </>
+                ),
+              },
+            ]}
+          />
+        </section>
+      </ListPage>
       <CreateModal<
         {
           name: string;
@@ -520,58 +558,72 @@ export default function Gates() {
         >
           {(fields, { add, remove }, { errors }) => (
             <>
-              <div className="rule-heading">
-                <span>指标 ID</span>
-                <span>比较符</span>
-                <span>阈值</span>
-                <span>回归容忍度</span>
-              </div>
-              {fields.map((field) => (
-                <div className="gate-rule" key={field.key}>
-                  <Form.Item
-                    name={[field.name, 'metric']}
-                    rules={[{ required: true, whitespace: true }]}
-                  >
-                    <Input aria-label="指标 ID" />
-                  </Form.Item>
-                  <Form.Item name={[field.name, 'operator']} rules={[{ required: true }]}>
-                    <Select
-                      aria-label="比较符"
-                      options={Object.entries(operators).map(([value, label]) => ({
-                        value,
-                        label,
-                      }))}
+              {fields.map((field, index) => (
+                <div className="gate-rule-card" key={field.key}>
+                  <div className="gate-rule-card-head">
+                    <strong>规则 {index + 1}</strong>
+                    <Button
+                      type="text"
+                      danger
+                      aria-label={`删除规则 ${index + 1}`}
+                      icon={<Trash2 size={16} />}
+                      onClick={() => remove(field.name)}
                     />
-                  </Form.Item>
-                  <Form.Item name={[field.name, 'threshold']} rules={[{ required: true }]}>
-                    <InputNumber aria-label="阈值" style={{ width: '100%' }} />
-                  </Form.Item>
-                  <div className="regression-fields">
-                    <Form.Item name={[field.name, 'maxRegression']}>
-                      <InputNumber
-                        aria-label="最大绝对回归量"
-                        placeholder="绝对量"
-                        min={0}
-                        style={{ width: '100%' }}
+                  </div>
+                  <div className="gate-rule-fields">
+                    <Form.Item
+                      name={[field.name, 'metric']}
+                      label="指标"
+                      rules={[{ required: true, whitespace: true, message: '请选择或输入指标' }]}
+                      extra="候选来自最近判定记录"
+                    >
+                      <AutoComplete
+                        options={metricCandidates}
+                        placeholder="如 faithfulness"
+                        filterOption
                       />
                     </Form.Item>
-                    <Form.Item name={[field.name, 'maxRegressionRatio']}>
+                    <Form.Item
+                      name={[field.name, 'operator']}
+                      label="比较符"
+                      rules={[{ required: true }]}
+                    >
+                      <Select
+                        options={Object.entries(operators).map(([value, label]) => ({
+                          value,
+                          label,
+                        }))}
+                      />
+                    </Form.Item>
+                    <Form.Item
+                      name={[field.name, 'threshold']}
+                      label="阈值"
+                      rules={[{ required: true }]}
+                      extra="使用指标原始单位"
+                    >
+                      <InputNumber placeholder="如 0.86" style={{ width: '100%' }} />
+                    </Form.Item>
+                    <Form.Item name={[field.name, 'maxRegression']} label="最大绝对回归">
+                      <InputNumber placeholder="可选" min={0} style={{ width: '100%' }} />
+                    </Form.Item>
+                    <Form.Item name={[field.name, 'maxRegressionRatio']} label="最大相对回归比">
                       <InputNumber
-                        aria-label="最大相对回归比"
-                        placeholder="相对比例"
+                        placeholder="可选，0~1"
                         min={0}
+                        max={1}
+                        step={0.01}
                         style={{ width: '100%' }}
                       />
                     </Form.Item>
                     <Form.Item
                       name={[field.name, 'higherIsBetter']}
+                      label="指标方向"
                       getValueProps={(value) => ({
                         value: value == null ? undefined : value ? 'higher' : 'lower',
                       })}
                       normalize={(value) => (value == null ? undefined : value === 'higher')}
                     >
                       <Select
-                        aria-label="指标方向"
                         placeholder="默认方向"
                         allowClear
                         options={[
@@ -582,18 +634,13 @@ export default function Gates() {
                     </Form.Item>
                     <Form.Item
                       name={[field.name, 'hardBlocker']}
-                      valuePropName="checked"
                       label="安全红线"
+                      valuePropName="checked"
+                      extra="红线样本失败即阻断"
                     >
                       <Switch size="small" />
                     </Form.Item>
                   </div>
-                  <Button
-                    type="text"
-                    aria-label="删除规则"
-                    icon={<Trash2 size={16} />}
-                    onClick={() => remove(field.name)}
-                  />
                 </div>
               ))}
               <Form.ErrorList errors={errors} />
@@ -626,7 +673,13 @@ export default function Gates() {
         open={!!evaluate}
         onClose={() => setEvaluate(undefined)}
         title={`执行门禁：${evaluate?.name || ''}`}
-        submitText="执行判定"
+        submitText="提交判定"
+        successMessage="判定已提交，结果生成后可在「判定记录」查看"
+        onSuccess={(result) => {
+          setResultPage(1);
+          setHighlightResult(result.id);
+          window.setTimeout(() => setHighlightResult(undefined), 5000);
+        }}
         mutation={(values) => api.runGate(projectId, evaluate!.id, values.taskId, values.sutId)}
       >
         <GateTaskFields suiteId={evaluate?.suiteId} />

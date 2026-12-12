@@ -16,16 +16,19 @@ import {
 import '@xyflow/react/dist/style.css';
 import { Play, Plus, Save, Trash2 } from 'lucide-react';
 import { api } from '../services/api';
-import { useProjectQuery, useWorkspace, errorMessage } from '../context';
+import { colors } from '../theme';
+import { useProjectQuery, useWorkspace, errorMessage, useBreadcrumbTitle } from '../context';
 import {
   CreateModal,
   DataTable,
   JsonView,
-  PageHeader,
   PermissionButton,
   QueryState,
   StatusTag,
 } from '../components/common';
+import { useDangerAction } from '../components/DangerAction';
+import { PollStatus } from '../components/PollStatus';
+import { DetailPage } from '../components/templates';
 import {
   isSimpleConfigSchema,
   PluginConfigFields,
@@ -45,13 +48,17 @@ export default function PipelineEditor() {
   const { projectId, ready, can } = useWorkspace();
   const navigate = useNavigate();
   const client = useQueryClient();
-  const { message, modal } = App.useApp();
+  const { message } = App.useApp();
   const query = useProjectQuery(
     ['pipeline', pipelineId],
     (p, signal) => api.pipeline(p, pipelineId!, signal),
     { enabled: !!pipelineId },
   );
+  useBreadcrumbTitle(query.data?.name);
   const [runPage, setRunPage] = useState(1);
+  /** 发起执行后高亮最新一行，让用户确认「已生效」而不是重复点击。 */
+  const [highlightRun, setHighlightRun] = useState<string>();
+  const runsPanelRef = useRef<HTMLElement>(null);
   const runs = useProjectQuery(
     ['pipeline-runs', pipelineId, runPage],
     (p, signal) => api.pipelineRuns(p, pipelineId!, runPage, signal),
@@ -172,8 +179,8 @@ export default function PipelineEditor() {
       void message.info('已请求取消，等待任务状态确认');
       void runs.refetch();
     },
-    onError: (error) => void message.error(errorMessage(error)),
   });
+  const danger = useDangerAction();
   const connect = useCallback(
     (connection: Connection) => {
       setEdges((current) => {
@@ -280,7 +287,7 @@ export default function PipelineEditor() {
             fitView
             deleteKeyCode={editable ? ['Backspace', 'Delete'] : null}
           >
-            <Background gap={22} color="#d9dfec" />
+            <Background gap={22} color={colors.border} />
             <Controls />
           </ReactFlow>
           <span className="canvas-status">
@@ -302,28 +309,21 @@ export default function PipelineEditor() {
 
   return (
     <>
-      <Link
-        to="/pipelines"
-        className="back-link"
-        onClick={(event) => {
-          if (dirty) {
-            event.preventDefault();
-            modal.confirm({
-              title: '离开未保存的流水线？',
-              content: '当前画布修改尚未保存。',
-              okText: '离开',
-              cancelText: '继续编辑',
-              onOk: () => void navigate('/pipelines'),
-            });
-          }
+      <DetailPage
+        back={{
+          to: '/pipelines',
+          label: '返回流水线',
+          dirty,
+          confirm: {
+            title: '离开未保存的流水线？',
+            content: '当前画布修改尚未保存。',
+            okText: '离开',
+            cancelText: '继续编辑',
+          },
         }}
-      >
-        返回流水线
-      </Link>
-      <PageHeader
         title={pipelineId ? '编辑流水线' : '新建流水线'}
         description="用可追溯的算子编排数据处理过程。"
-        action={
+        actions={
           <>
             <PermissionButton
               permission="PIPELINE_WRITE"
@@ -337,6 +337,11 @@ export default function PipelineEditor() {
             <PermissionButton
               permission="PIPELINE_WRITE"
               disabled={!pipelineId || dirty || !query.data}
+              blockedReasons={[
+                { ok: !!pipelineId, text: '请先保存流水线' },
+                { ok: !dirty, text: '当前画布有未保存修改' },
+                { ok: !!query.data, text: '流水线数据尚未加载完成' },
+              ]}
               onClick={() => {
                 setRunMode('preview');
                 setRunOpen(true);
@@ -349,6 +354,11 @@ export default function PipelineEditor() {
               type="primary"
               icon={<Play size={16} />}
               disabled={!pipelineId || dirty || !query.data}
+              blockedReasons={[
+                { ok: !!pipelineId, text: '请先保存流水线' },
+                { ok: !dirty, text: '当前画布有未保存修改' },
+                { ok: !!query.data, text: '流水线数据尚未加载完成' },
+              ]}
               onClick={() => {
                 setRunMode('run');
                 setRunOpen(true);
@@ -358,360 +368,388 @@ export default function PipelineEditor() {
             </PermissionButton>
           </>
         }
-      />
-      {renderCanvas()}
-      {pipelineId && (
-        <section className="panel">
-          <div className="section-heading">
-            <h2>执行记录</h2>
-            <Button onClick={() => void runs.refetch()} loading={runs.isFetching}>
-              刷新
-            </Button>
-          </div>
-          <DataTable
-            query={runs}
-            page={runPage}
-            setPage={setRunPage}
-            rowKey="id"
-            scroll={{ x: 650 }}
-            expandable={{
-              expandedRowRender: (row) => (
-                <Table
-                  rowKey="nodeId"
-                  dataSource={row.nodes}
-                  pagination={false}
-                  columns={[
-                    { title: '节点', dataIndex: 'nodeId' },
-                    { title: '输入', dataIndex: 'inputCount' },
-                    { title: '输出', dataIndex: 'outputCount' },
-                    { title: '过滤', dataIndex: 'filteredCount' },
-                    { title: 'Token', dataIndex: 'tokens', render: (value) => value ?? 0 },
-                    { title: '耗时（毫秒）', dataIndex: 'elapsedMillis' },
-                    {
-                      title: '状态',
-                      dataIndex: 'status',
-                      render: (value) => <StatusTag status={value} />,
-                    },
-                  ]}
+      >
+        {renderCanvas()}
+        {pipelineId && (
+          <section className="panel" ref={runsPanelRef}>
+            <div className="section-heading">
+              <h2>执行记录</h2>
+              <div className="inline-actions">
+                <PollStatus
+                  query={runs}
+                  active={!!runs.data?.items.some((run) => !isTerminalStatus(run.status))}
+                  label="执行记录"
                 />
-              ),
-            }}
-            columns={[
-              { title: '执行 ID', dataIndex: 'id' },
-              {
-                title: '状态',
-                dataIndex: 'status',
-                render: (status) => <StatusTag status={status} />,
-              },
-              { title: '进度', dataIndex: 'progress', render: (value) => `${value}%` },
-              {
-                title: '产出版本',
-                dataIndex: 'outputVersionId',
-                render: (value, row) =>
-                  value ? (
-                    <Link to={`/datasets/${encodeURIComponent(row.datasetId)}`}>{value}</Link>
-                  ) : (
-                    '—'
-                  ),
-              },
-              { title: '错误', dataIndex: 'error', render: (value) => value || '—' },
-              { title: '发起时间', dataIndex: 'createdAt', render: formatDate },
-              {
-                title: '操作',
-                render: (_, row) => (
-                  <Button
-                    danger
-                    disabled={
-                      !can('PIPELINE_WRITE') ||
-                      !row.taskId ||
-                      !['QUEUED', 'RUNNING'].includes(row.status)
-                    }
-                    loading={cancel.isPending && cancel.variables === row.taskId}
-                    onClick={() => cancel.mutate(row.taskId!)}
-                  >
-                    取消
-                  </Button>
+                <Button onClick={() => void runs.refetch()} loading={runs.isFetching}>
+                  刷新
+                </Button>
+              </div>
+            </div>
+            <DataTable
+              query={runs}
+              page={runPage}
+              setPage={setRunPage}
+              rowKey="id"
+              rowClassName={(row) => (row.id === highlightRun ? 'row-highlight' : '')}
+              scroll={{ x: 650 }}
+              expandable={{
+                expandedRowRender: (row) => (
+                  <Table
+                    rowKey="nodeId"
+                    dataSource={row.nodes}
+                    pagination={false}
+                    columns={[
+                      { title: '节点', dataIndex: 'nodeId' },
+                      { title: '输入', dataIndex: 'inputCount' },
+                      { title: '输出', dataIndex: 'outputCount' },
+                      { title: '过滤', dataIndex: 'filteredCount' },
+                      { title: 'Token', dataIndex: 'tokens', render: (value) => value ?? 0 },
+                      { title: '耗时（毫秒）', dataIndex: 'elapsedMillis' },
+                      {
+                        title: '状态',
+                        dataIndex: 'status',
+                        render: (value) => <StatusTag status={value} />,
+                      },
+                    ]}
+                  />
                 ),
-              },
-            ]}
-          />
-        </section>
-      )}
-      <Modal
-        open={addOpen}
-        title="添加算子节点"
-        onCancel={() => {
-          setAddOpen(false);
-          addForm.resetFields();
-        }}
-        okText="添加节点"
-        cancelText="取消"
-        onOk={() => addForm.submit()}
-      >
-        <Form
-          form={addForm}
-          layout="vertical"
-          initialValues={pluginConfigInitialValues({})}
-          onFinish={(values) => {
-            try {
-              const config = readPluginConfig(values, addPlugin?.configSchema, addMode);
-              setNodes((current) => [
-                ...current,
-                {
-                  id: crypto.randomUUID(),
-                  position: { x: current.length * 230, y: 100 },
-                  data: { label: values.label.trim(), pluginId: values.pluginId, config },
-                },
-              ]);
-              setDirty(true);
-              setAddOpen(false);
-              addForm.resetFields();
-              setAddMode('json');
-            } catch (error) {
-              void message.error(errorMessage(error));
-            }
-          }}
-        >
-          <Form.Item name="pluginId" label="算子插件" rules={[{ required: true }]}>
-            <ResourceSelect
-              kind="plugins"
-              pluginKind="OPERATOR"
-              onChange={(value) => {
-                const plugin = operators.data?.find((item) => item.id === value);
-                setAddMode(isSimpleConfigSchema(plugin?.configSchema) ? 'form' : 'json');
-                addForm.setFieldsValue(pluginConfigInitialValues({}));
               }}
-            />
-          </Form.Item>
-          <Form.Item name="label" label="节点名称" rules={[{ required: true, whitespace: true }]}>
-            <Input />
-          </Form.Item>
-          <PluginConfigModeSwitch
-            form={addForm}
-            schema={addPlugin?.configSchema}
-            mode={addMode}
-            onChange={setAddMode}
-          />
-          <PluginConfigFields schema={addPlugin?.configSchema} mode={addMode} />
-        </Form>
-      </Modal>
-      <Drawer
-        open={!!selectedNode}
-        title="编辑算子节点"
-        onClose={() => setSelected(undefined)}
-        width={400}
-      >
-        <Form
-          form={nodeForm}
-          layout="vertical"
-          initialValues={pluginConfigInitialValues({})}
-          disabled={!editable}
-        >
-          <Form.Item label="节点名称">
-            <Input
-              value={nodeLabel}
-              onChange={(event) => setNodeLabel(event.target.value)}
-              disabled={!editable}
-            />
-          </Form.Item>
-          <PluginConfigModeSwitch
-            form={nodeForm}
-            schema={selectedPlugin?.configSchema}
-            mode={configMode}
-            onChange={setConfigMode}
-            disabled={!editable}
-          />
-          <PluginConfigFields
-            schema={selectedPlugin?.configSchema}
-            mode={configMode}
-            disabled={!editable}
-          />
-        </Form>
-        {operators.isError && (
-          <Alert
-            type="warning"
-            showIcon
-            message="未能读取插件配置契约，将回退为高级 JSON；保存时由服务端校验。"
-            className="error-panel"
-          />
-        )}
-        <div className="inline-actions">
-          <Button
-            type="primary"
-            disabled={!editable}
-            onClick={async () => {
-              try {
-                if (!nodeLabel.trim()) {
-                  throw new Error('请输入节点名称');
-                }
-                const values = await nodeForm.validateFields();
-                const config = readPluginConfig(
-                  values as Record<string, unknown>,
-                  selectedPlugin?.configSchema,
-                  configMode,
-                );
-                setNodes((current) =>
-                  current.map((node) =>
-                    node.id === selected
-                      ? { ...node, data: { ...node.data, label: nodeLabel.trim(), config } }
-                      : node,
+              columns={[
+                { title: '执行 ID', dataIndex: 'id' },
+                {
+                  title: '状态',
+                  dataIndex: 'status',
+                  render: (status) => <StatusTag status={status} />,
+                },
+                { title: '进度', dataIndex: 'progress', render: (value) => `${value}%` },
+                {
+                  title: '产出版本',
+                  dataIndex: 'outputVersionId',
+                  render: (value, row) =>
+                    value ? (
+                      <Link to={`/datasets/${encodeURIComponent(row.datasetId)}`}>{value}</Link>
+                    ) : (
+                      '—'
+                    ),
+                },
+                { title: '错误', dataIndex: 'error', render: (value) => value || '—' },
+                { title: '发起时间', dataIndex: 'createdAt', render: formatDate },
+                {
+                  title: '操作',
+                  render: (_, row) => (
+                    <Button
+                      danger
+                      disabled={
+                        !can('PIPELINE_WRITE') ||
+                        !row.taskId ||
+                        !['QUEUED', 'RUNNING'].includes(row.status)
+                      }
+                      loading={cancel.isPending && cancel.variables === row.taskId}
+                      onClick={() =>
+                        danger({
+                          title: '取消这次执行？',
+                          impact:
+                            '已完成的节点结果会保留，未执行的节点不再运行。取消后不能恢复，需要重新发起执行。',
+                          okText: '取消执行',
+                          onConfirm: () => cancel.mutateAsync(row.taskId!),
+                        })
+                      }
+                    >
+                      取消
+                    </Button>
                   ),
-                );
+                },
+              ]}
+            />
+          </section>
+        )}
+        <Modal
+          open={addOpen}
+          title="添加算子节点"
+          onCancel={() => {
+            setAddOpen(false);
+            addForm.resetFields();
+          }}
+          okText="添加节点"
+          cancelText="取消"
+          onOk={() => addForm.submit()}
+        >
+          <Form
+            form={addForm}
+            layout="vertical"
+            initialValues={pluginConfigInitialValues({})}
+            onFinish={(values) => {
+              try {
+                const config = readPluginConfig(values, addPlugin?.configSchema, addMode);
+                setNodes((current) => [
+                  ...current,
+                  {
+                    id: crypto.randomUUID(),
+                    position: { x: current.length * 230, y: 100 },
+                    data: { label: values.label.trim(), pluginId: values.pluginId, config },
+                  },
+                ]);
                 setDirty(true);
-                setSelected(undefined);
+                setAddOpen(false);
+                addForm.resetFields();
+                setAddMode('json');
               } catch (error) {
-                if (error && typeof error === 'object' && 'errorFields' in error) {
-                  return;
-                }
                 void message.error(errorMessage(error));
               }
             }}
           >
-            保存节点
-          </Button>
-          <Button
-            danger
-            disabled={!editable}
-            icon={<Trash2 size={15} />}
-            onClick={() => {
-              setNodes((current) => current.filter((node) => node.id !== selected));
-              setEdges((current) =>
-                current.filter((edge) => edge.source !== selected && edge.target !== selected),
-              );
-              setDirty(true);
-              setSelected(undefined);
-            }}
-          >
-            删除节点
-          </Button>
-        </div>
-      </Drawer>
-      <CreateModal<
-        { datasetId: string; versionId: string; storageMiB: number; tokenBudget?: number },
-        | Awaited<ReturnType<typeof api.runPipeline>>
-        | Awaited<ReturnType<typeof api.previewPipeline>>
-      >
-        open={runOpen}
-        onClose={() => setRunOpen(false)}
-        title={runMode === 'preview' ? '预览流水线' : '运行流水线'}
-        submitText={runMode === 'preview' ? '执行预览' : '发起执行'}
-        initialValues={{ storageMiB: 100 }}
-        mutation={(values) => {
-          if (runMode === 'preview') {
-            return api.previewPipeline(projectId, pipelineId!, values.datasetId, values.versionId);
-          }
-          const storageBytes = Math.round(values.storageMiB * 1024 * 1024);
-          const signature = JSON.stringify([
-            projectId,
-            pipelineId,
-            revision,
-            values.datasetId,
-            values.versionId,
-            storageBytes,
-            values.tokenBudget,
-          ]);
-          if (runKey.current?.signature !== signature) {
-            runKey.current = { signature, key: crypto.randomUUID() };
-          }
-          return api.runPipeline(
-            projectId,
-            pipelineId!,
-            values.datasetId,
-            values.versionId,
-            runKey.current.key,
-            storageBytes,
-            values.tokenBudget ?? undefined,
-          );
-        }}
-        onSuccess={(result) => {
-          if ('samples' in result) {
-            setPreview(result);
-          } else {
-            runKey.current = undefined;
-          }
-        }}
-      >
-        {(form) => (
-          <>
-            <Form.Item name="datasetId" label="输入数据集" rules={[{ required: true }]}>
+            <Form.Item name="pluginId" label="算子插件" rules={[{ required: true }]}>
               <ResourceSelect
-                kind="datasets"
-                onChange={() => form.setFieldValue('versionId', undefined)}
+                kind="plugins"
+                pluginKind="OPERATOR"
+                onChange={(value) => {
+                  const plugin = operators.data?.find((item) => item.id === value);
+                  setAddMode(isSimpleConfigSchema(plugin?.configSchema) ? 'form' : 'json');
+                  addForm.setFieldsValue(pluginConfigInitialValues({}));
+                }}
               />
             </Form.Item>
-            <Form.Item noStyle shouldUpdate={(prev, next) => prev.datasetId !== next.datasetId}>
-              {({ getFieldValue }) => (
-                <Form.Item name="versionId" label="输入版本" rules={[{ required: true }]}>
-                  <ResourceSelect
-                    key={getFieldValue('datasetId')}
-                    kind="versions"
-                    datasetId={getFieldValue('datasetId')}
-                  />
-                </Form.Item>
-              )}
+            <Form.Item name="label" label="节点名称" rules={[{ required: true, whitespace: true }]}>
+              <Input />
             </Form.Item>
-            {runMode === 'run' && (
-              <>
-                <Form.Item
-                  name="storageMiB"
-                  label="新版本存储预算（MiB）"
-                  rules={[{ required: true }]}
-                >
-                  <InputNumber min={1} max={1024} precision={0} />
-                </Form.Item>
-                <Form.Item name="tokenBudget" label="Token 预算" extra="含模型算子时必填">
-                  <InputNumber min={0} max={5000000} precision={0} />
-                </Form.Item>
-              </>
-            )}
-            <Alert
-              type="info"
-              showIcon
-              message={
-                runMode === 'preview'
-                  ? '预览最多处理前 100 条输入。模型算子需要正式运行。'
-                  : '执行冻结的已保存定义，产出同分区的新草稿版本，发布仍需审核。'
-              }
+            <PluginConfigModeSwitch
+              form={addForm}
+              schema={addPlugin?.configSchema}
+              mode={addMode}
+              onChange={setAddMode}
             />
-          </>
-        )}
-      </CreateModal>
-      <Modal
-        open={!!preview}
-        title="流水线预览结果"
-        width={1000}
-        footer={null}
-        onCancel={() => setPreview(undefined)}
-        destroyOnHidden
-      >
-        <Table
-          rowKey="nodeId"
-          dataSource={preview?.nodes}
-          pagination={false}
-          columns={[
-            { title: '节点', dataIndex: 'nodeId' },
-            { title: '输入', dataIndex: 'inputCount' },
-            { title: '输出', dataIndex: 'outputCount' },
-            { title: '过滤', dataIndex: 'filteredCount' },
-            { title: '耗时（毫秒）', dataIndex: 'elapsedMillis' },
-          ]}
-        />
-        <Table
-          rowKey="id"
-          dataSource={preview?.samples}
-          pagination={{ pageSize: 10 }}
-          columns={[
-            { title: '样本', dataIndex: 'id' },
-            { title: '分区', dataIndex: 'split' },
-            {
-              title: '标签',
-              dataIndex: 'tags',
-              render: (tags: string[]) => tags.join('、') || '—',
-            },
-          ]}
-          expandable={{ expandedRowRender: (row) => <JsonView value={row.payload} /> }}
-        />
-      </Modal>
+            <PluginConfigFields schema={addPlugin?.configSchema} mode={addMode} />
+          </Form>
+        </Modal>
+        <Drawer
+          open={!!selectedNode}
+          title="编辑算子节点"
+          onClose={() => setSelected(undefined)}
+          width={400}
+        >
+          <Form
+            form={nodeForm}
+            layout="vertical"
+            initialValues={pluginConfigInitialValues({})}
+            disabled={!editable}
+          >
+            <Form.Item label="节点名称">
+              <Input
+                value={nodeLabel}
+                onChange={(event) => setNodeLabel(event.target.value)}
+                disabled={!editable}
+              />
+            </Form.Item>
+            <PluginConfigModeSwitch
+              form={nodeForm}
+              schema={selectedPlugin?.configSchema}
+              mode={configMode}
+              onChange={setConfigMode}
+              disabled={!editable}
+            />
+            <PluginConfigFields
+              schema={selectedPlugin?.configSchema}
+              mode={configMode}
+              disabled={!editable}
+            />
+          </Form>
+          {operators.isError && (
+            <Alert
+              type="warning"
+              showIcon
+              message="未能读取插件配置契约，将回退为高级 JSON；保存时由服务端校验。"
+              className="error-panel"
+            />
+          )}
+          <div className="inline-actions">
+            <Button
+              type="primary"
+              disabled={!editable}
+              onClick={async () => {
+                try {
+                  if (!nodeLabel.trim()) {
+                    throw new Error('请输入节点名称');
+                  }
+                  const values = await nodeForm.validateFields();
+                  const config = readPluginConfig(
+                    values as Record<string, unknown>,
+                    selectedPlugin?.configSchema,
+                    configMode,
+                  );
+                  setNodes((current) =>
+                    current.map((node) =>
+                      node.id === selected
+                        ? { ...node, data: { ...node.data, label: nodeLabel.trim(), config } }
+                        : node,
+                    ),
+                  );
+                  setDirty(true);
+                  setSelected(undefined);
+                } catch (error) {
+                  if (error && typeof error === 'object' && 'errorFields' in error) {
+                    return;
+                  }
+                  void message.error(errorMessage(error));
+                }
+              }}
+            >
+              保存节点
+            </Button>
+            <Button
+              danger
+              disabled={!editable}
+              icon={<Trash2 size={15} />}
+              onClick={() => {
+                setNodes((current) => current.filter((node) => node.id !== selected));
+                setEdges((current) =>
+                  current.filter((edge) => edge.source !== selected && edge.target !== selected),
+                );
+                setDirty(true);
+                setSelected(undefined);
+              }}
+            >
+              删除节点
+            </Button>
+          </div>
+        </Drawer>
+        <CreateModal<
+          { datasetId: string; versionId: string; storageMiB: number; tokenBudget?: number },
+          | Awaited<ReturnType<typeof api.runPipeline>>
+          | Awaited<ReturnType<typeof api.previewPipeline>>
+        >
+          open={runOpen}
+          onClose={() => setRunOpen(false)}
+          title={runMode === 'preview' ? '预览流水线' : '运行流水线'}
+          submitText={runMode === 'preview' ? '执行预览' : '发起执行'}
+          initialValues={{ storageMiB: 100 }}
+          mutation={(values) => {
+            if (runMode === 'preview') {
+              return api.previewPipeline(
+                projectId,
+                pipelineId!,
+                values.datasetId,
+                values.versionId,
+              );
+            }
+            const storageBytes = Math.round(values.storageMiB * 1024 * 1024);
+            const signature = JSON.stringify([
+              projectId,
+              pipelineId,
+              revision,
+              values.datasetId,
+              values.versionId,
+              storageBytes,
+              values.tokenBudget,
+            ]);
+            if (runKey.current?.signature !== signature) {
+              runKey.current = { signature, key: crypto.randomUUID() };
+            }
+            return api.runPipeline(
+              projectId,
+              pipelineId!,
+              values.datasetId,
+              values.versionId,
+              runKey.current.key,
+              storageBytes,
+              values.tokenBudget ?? undefined,
+            );
+          }}
+          onSuccess={(result) => {
+            if ('samples' in result) {
+              setPreview(result);
+            } else {
+              runKey.current = undefined;
+              // 发起执行后把用户带到执行记录并高亮新行，避免误以为没生效而重复发起。
+              setHighlightRun(result.id);
+              void runs.refetch();
+              window.setTimeout(() => setHighlightRun(undefined), 4000);
+              void message.success('已提交执行，进度见下方执行记录');
+              runsPanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }
+          }}
+        >
+          {(form) => (
+            <>
+              <Form.Item name="datasetId" label="输入数据集" rules={[{ required: true }]}>
+                <ResourceSelect
+                  kind="datasets"
+                  onChange={() => form.setFieldValue('versionId', undefined)}
+                />
+              </Form.Item>
+              <Form.Item noStyle shouldUpdate={(prev, next) => prev.datasetId !== next.datasetId}>
+                {({ getFieldValue }) => (
+                  <Form.Item name="versionId" label="输入版本" rules={[{ required: true }]}>
+                    <ResourceSelect
+                      key={getFieldValue('datasetId')}
+                      kind="versions"
+                      datasetId={getFieldValue('datasetId')}
+                    />
+                  </Form.Item>
+                )}
+              </Form.Item>
+              {runMode === 'run' && (
+                <>
+                  <Form.Item
+                    name="storageMiB"
+                    label="新版本存储预算（MiB）"
+                    rules={[{ required: true }]}
+                  >
+                    <InputNumber min={1} max={1024} precision={0} />
+                  </Form.Item>
+                  <Form.Item name="tokenBudget" label="Token 预算" extra="含模型算子时必填">
+                    <InputNumber min={0} max={5000000} precision={0} />
+                  </Form.Item>
+                </>
+              )}
+              <Alert
+                type="info"
+                showIcon
+                message={
+                  runMode === 'preview'
+                    ? '预览最多处理前 100 条输入。模型算子需要正式运行。'
+                    : '执行冻结的已保存定义，产出同分区的新草稿版本，发布仍需审核。'
+                }
+              />
+            </>
+          )}
+        </CreateModal>
+        <Modal
+          open={!!preview}
+          title="流水线预览结果"
+          width={1000}
+          footer={null}
+          onCancel={() => setPreview(undefined)}
+          destroyOnHidden
+        >
+          <Table
+            rowKey="nodeId"
+            dataSource={preview?.nodes}
+            pagination={false}
+            columns={[
+              { title: '节点', dataIndex: 'nodeId' },
+              { title: '输入', dataIndex: 'inputCount' },
+              { title: '输出', dataIndex: 'outputCount' },
+              { title: '过滤', dataIndex: 'filteredCount' },
+              { title: '耗时（毫秒）', dataIndex: 'elapsedMillis' },
+            ]}
+          />
+          <Table
+            rowKey="id"
+            dataSource={preview?.samples}
+            pagination={{ pageSize: 10 }}
+            columns={[
+              { title: '样本', dataIndex: 'id' },
+              { title: '分区', dataIndex: 'split' },
+              {
+                title: '标签',
+                dataIndex: 'tags',
+                render: (tags: string[]) => tags.join('、') || '—',
+              },
+            ]}
+            expandable={{ expandedRowRender: (row) => <JsonView value={row.payload} /> }}
+          />
+        </Modal>
+      </DetailPage>
     </>
   );
 }

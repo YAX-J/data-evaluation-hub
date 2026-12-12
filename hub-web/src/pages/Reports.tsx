@@ -3,7 +3,8 @@ import { Link } from 'react-router-dom';
 import { FileText } from 'lucide-react';
 import { api } from '../services/api';
 import { useProjectQuery } from '../context';
-import { DataTable, PageHeader, useListState } from '../components/common';
+import { DataTable, useListState } from '../components/common';
+import { ListPage } from '../components/templates';
 import { formatDate, formatNumber } from '../lib/pipeline';
 import type { EvalTask } from '../services/contracts';
 
@@ -15,30 +16,31 @@ export default function Reports() {
   );
   return (
     <>
-      <PageHeader
+      <ListPage
         title="报告汇总"
         description="汇集项目内已完成评测的报告入口，统一查看指标、难例与基线对比。"
-      />
-      <section className="panel table-panel">
-        <div className="list-toolbar">
-          <div>
-            {query.data?.total === 0 && !list.query && (
-              <Link to="/evaluations" className="back-link">
-                前往评测任务
-              </Link>
-            )}
+        toolbar={
+          <div className="list-toolbar">
+            <div>
+              {query.data?.total === 0 && !list.query && (
+                <Link to="/evaluations" className="back-link">
+                  前往评测任务
+                </Link>
+              )}
+            </div>
+            <div className="chart-toolbar">
+              <Input.Search
+                aria-label="筛选报告"
+                placeholder="筛选任务名称 / 套件 / ID"
+                allowClear
+                defaultValue={list.query}
+                onSearch={(value) => list.setQuery(value.trim())}
+                style={{ width: 280 }}
+              />
+            </div>
           </div>
-          <div className="chart-toolbar">
-            <Input.Search
-              aria-label="筛选报告"
-              placeholder="筛选任务名称 / 套件 / ID"
-              allowClear
-              defaultValue={list.query}
-              onSearch={(value) => list.setQuery(value.trim())}
-              style={{ width: 280 }}
-            />
-          </div>
-        </div>
+        }
+      >
         <DataTable<EvalTask>
           query={query}
           page={list.page}
@@ -81,7 +83,7 @@ export default function Reports() {
             },
           ]}
         />
-      </section>
+      </ListPage>
     </>
   );
 }

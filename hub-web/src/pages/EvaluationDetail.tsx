@@ -19,20 +19,23 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Download, Pause, Play, RefreshCw } from 'lucide-react';
 import type { EChartsOption } from 'echarts';
 import { api } from '../services/api';
-import { useProjectQuery, useWorkspace, errorMessage } from '../context';
+import { useProjectQuery, useWorkspace, errorMessage, useBreadcrumbTitle } from '../context';
 import {
   Chart,
   CreateModal,
   DataTable,
   EmptyState,
-  PageHeader,
   PermissionButton,
   QueryState,
   StatusTag,
 } from '../components/common';
+import { PollStatus } from '../components/PollStatus';
+import { DetailPage } from '../components/templates';
 import { ResourceSelect } from '../components/ResourceSelect';
 import { ArenaQueuePanel } from '../components/ArenaPanels';
 import { formatDate, formatNumber, isRunning, isTerminalStatus } from '../lib/pipeline';
+import { arenaLabels } from '../lib/labels';
+import { chartAxisColors, chartPalette, colors } from '../theme';
 
 function SampleScores({ taskId }: { taskId: string }) {
   const [page, setPage] = useState(1);
@@ -76,7 +79,7 @@ function ReportView({ taskId }: { taskId: string }) {
     report.data?.metrics.find((item) => item.key === metricKey) || report.data?.metrics[0];
   const option = useMemo<EChartsOption>(
     () => ({
-      color: ['#4267d5'],
+      color: [colors.brand],
       tooltip: {
         trigger: 'axis',
         axisPointer: { type: 'shadow' },
@@ -91,7 +94,7 @@ function ReportView({ taskId }: { taskId: string }) {
       yAxis: {
         type: 'value',
         name: metric?.unit,
-        splitLine: { lineStyle: { color: '#edf0f5', type: 'dashed' } },
+        splitLine: { lineStyle: { color: chartAxisColors.splitLine, type: 'dashed' } },
       },
       series: [
         {
@@ -119,13 +122,13 @@ function ReportView({ taskId }: { taskId: string }) {
       return undefined;
     }
     const radarOption: EChartsOption = {
-      color: ['#4267d5', '#20a779', '#d97706', '#8b5cf6', '#0891b2', '#e05252', '#64748b'],
+      color: [...chartPalette],
       tooltip: { trigger: 'item' },
       legend: { top: 0, type: 'scroll' },
       radar: {
         radius: '62%',
         splitNumber: 4,
-        axisName: { color: '#63718a' },
+        axisName: { color: colors.textSecondary },
         indicator: complete.map((item) => {
           const max = Math.max(...item.values.map((value) => value.value));
           return {
@@ -174,23 +177,28 @@ function ReportView({ taskId }: { taskId: string }) {
               <h2>多维评测结果</h2>
               <p>生成时间：{formatDate(data.generatedAt)}</p>
             </div>
-            <Dropdown
-              trigger={['click']}
-              menu={{
-                items: [
-                  { key: 'md', label: 'Markdown' },
-                  { key: 'xlsx', label: 'Excel' },
-                  { key: 'pdf', label: 'PDF' },
-                ],
-                onClick: ({ key }) => {
-                  if (key === 'md' || key === 'xlsx' || key === 'pdf') download.mutate(key);
-                },
-              }}
-            >
-              <Button icon={<Download size={15} />} loading={download.isPending}>
-                导出报告
+            <div className="inline-actions">
+              <Button href={api.reportDetailsUrl(projectId, taskId)} icon={<Download size={15} />}>
+                下载逐样本 JSONL
               </Button>
-            </Dropdown>
+              <Dropdown
+                trigger={['click']}
+                menu={{
+                  items: [
+                    { key: 'md', label: 'Markdown' },
+                    { key: 'xlsx', label: 'Excel' },
+                    { key: 'pdf', label: 'PDF' },
+                  ],
+                  onClick: ({ key }) => {
+                    if (key === 'md' || key === 'xlsx' || key === 'pdf') download.mutate(key);
+                  },
+                }}
+              >
+                <Button icon={<Download size={15} />} loading={download.isPending}>
+                  导出报告
+                </Button>
+              </Dropdown>
+            </div>
           </div>
           <div className="usage-grid">
             {[
@@ -418,6 +426,13 @@ function Comparison({ taskId, sutIds }: { taskId: string; sutIds: string[] }) {
       api.compare(p, taskId, baselineId!, page, baselineSut, candidateSut, metric, signal),
     { enabled: !!baselineId && baselineId !== taskId },
   );
+  /** 当前任务的版本名来自报告维度值；基线任务的版本名暂无法获取，回退短 ID。 */
+  const candidateNames = new Map<string, string>();
+  report.data?.metrics.forEach((item) =>
+    item.values.forEach((value) => candidateNames.set(value.sutId, value.sutName)),
+  );
+  const labelOfSut = (id: string, index: number) =>
+    candidateNames.get(id) ?? `版本 ${index + 1}（…${id.slice(-6)}）`;
   const renderComparison = () => {
     if (baselineId === taskId) {
       return <Alert type="warning" message="请选择不同于当前任务的基线。" />;
@@ -524,7 +539,10 @@ function Comparison({ taskId, sutIds }: { taskId: string; sutIds: string[] }) {
           <Select
             aria-label="基线被测版本"
             value={baselineSut ?? baseline.data?.sutIds[0]}
-            options={baseline.data?.sutIds.map((id) => ({ label: id, value: id }))}
+            options={baseline.data?.sutIds.map((id, index) => ({
+              label: `基线版本 ${index + 1}（…${id.slice(-6)}）`,
+              value: id,
+            }))}
             onChange={(id) => {
               setBaselineSut(id);
               setPage(1);
@@ -533,7 +551,7 @@ function Comparison({ taskId, sutIds }: { taskId: string; sutIds: string[] }) {
           <Select
             aria-label="候选被测版本"
             value={candidateSut ?? sutIds[0]}
-            options={sutIds.map((id) => ({ label: id, value: id }))}
+            options={sutIds.map((id, index) => ({ label: labelOfSut(id, index), value: id }))}
             onChange={(id) => {
               setCandidateSut(id);
               setPage(1);
@@ -588,9 +606,13 @@ export default function EvaluationDetail() {
     {
       poll: true,
       enabled: !switchRequired,
-      pollWhile: (task) => !task || !isTerminalStatus(task.status),
+      pollWhile: (task) =>
+        !task ||
+        !isTerminalStatus(task.status) ||
+        Object.values(task.childStatuses ?? {}).some((status) => !isTerminalStatus(status)),
     },
   );
+  useBreadcrumbTitle(query.data?.name);
   const action = useMutation({
     mutationFn: (type: 'cancel' | 'resume') => api.taskAction(projectId, taskId, type),
     onSuccess: () => {
@@ -608,13 +630,11 @@ export default function EvaluationDetail() {
   }
   return (
     <>
-      <Link to="/evaluations" className="back-link">
-        返回评测任务
-      </Link>
-      <PageHeader
+      <DetailPage
+        back={{ to: '/evaluations', label: '返回评测任务' }}
         title={query.data?.name || '评测任务详情'}
         description="追踪执行进度，检查评测结果与样本退化。"
-        action={
+        actions={
           <Button
             icon={<RefreshCw size={15} />}
             loading={query.isFetching}
@@ -623,176 +643,203 @@ export default function EvaluationDetail() {
             刷新任务
           </Button>
         }
-      />
-      <QueryState query={query}>
-        {(task) => (
-          <>
-            <section className="panel">
-              <div className="section-heading">
-                <div className="inline-actions">
-                  <StatusTag status={task.status} />
-                  <span className="muted">{task.id}</span>
-                </div>
-                <div className="inline-actions">
-                  {isRunning(task.status) && (
-                    <Popconfirm
-                      title="取消当前评测任务？"
-                      okText="取消任务"
-                      cancelText="继续运行"
-                      onConfirm={() => action.mutate('cancel')}
-                    >
+      >
+        <QueryState query={query}>
+          {(task) => (
+            <>
+              <section className="panel">
+                <div className="section-heading">
+                  <div className="inline-actions">
+                    <StatusTag status={task.status} />
+                    <span className="muted">{task.id}</span>
+                    <PollStatus
+                      query={query}
+                      active={!isTerminalStatus(task.status)}
+                      label="评测进度"
+                    />
+                  </div>
+                  <div className="inline-actions">
+                    {(task.cancellable ?? isRunning(task.status)) && (
+                      <Popconfirm
+                        title="取消当前评测任务？"
+                        okText="取消任务"
+                        cancelText="继续运行"
+                        onConfirm={() => action.mutate('cancel')}
+                      >
+                        <PermissionButton
+                          permission="EVAL_WRITE"
+                          danger
+                          icon={<Pause size={15} />}
+                          loading={action.isPending}
+                        >
+                          取消任务
+                        </PermissionButton>
+                      </Popconfirm>
+                    )}
+                    {(task.status === 'PAUSED' ||
+                      task.error === 'EVALUATION_SUBMISSION_INCOMPLETE') && (
                       <PermissionButton
                         permission="EVAL_WRITE"
-                        danger
-                        icon={<Pause size={15} />}
+                        icon={<Play size={15} />}
                         loading={action.isPending}
+                        onClick={() => action.mutate('resume')}
                       >
-                        取消任务
+                        {task.status === 'PAUSED' ? '从断点续评' : '补提缺失任务'}
                       </PermissionButton>
-                    </Popconfirm>
-                  )}
-                  {(task.status === 'PAUSED' ||
-                    task.error === 'EVALUATION_SUBMISSION_INCOMPLETE') && (
-                    <PermissionButton
-                      permission="EVAL_WRITE"
-                      icon={<Play size={15} />}
-                      loading={action.isPending}
-                      onClick={() => action.mutate('resume')}
-                    >
-                      {task.status === 'PAUSED' ? '从断点续评' : '补提缺失任务'}
-                    </PermissionButton>
-                  )}
-                  {task.status === 'SUCCEEDED' && task.sutIds.length >= 2 && (
-                    <PermissionButton permission="EVAL_WRITE" onClick={() => setArenaOpen(true)}>
-                      加入人工盲测
-                    </PermissionButton>
-                  )}
+                    )}
+                    {task.status === 'SUCCEEDED' && task.sutIds.length >= 2 && (
+                      <PermissionButton permission="EVAL_WRITE" onClick={() => setArenaOpen(true)}>
+                        {arenaLabels.createBatch}
+                      </PermissionButton>
+                    )}
+                  </div>
                 </div>
-              </div>
-              <Progress
-                percent={task.progress}
-                status={task.status === 'FAILED' ? 'exception' : undefined}
-              />
-              <Descriptions
-                column={{ xs: 1, sm: 2, lg: 4 }}
-                size="small"
-                items={[
-                  { key: 'suite', label: '评测套件', children: task.suiteId },
-                  { key: 'suts', label: '被测版本', children: `${task.sutIds.length} 个` },
-                  {
-                    key: 'samples',
-                    label: '完成样本',
-                    children: `${formatNumber(task.completedSamples)} / ${formatNumber(task.totalSamples)}`,
-                  },
-                  { key: 'time', label: '创建时间', children: formatDate(task.createdAt) },
-                ]}
-              />
-              {task.error && (
-                <Alert
-                  type="error"
-                  message={
-                    task.error === 'EVALUATION_SUBMISSION_INCOMPLETE'
-                      ? '部分被测版本未提交成功。原提交者可补提缺失任务，已关联的推理任务会保留。'
-                      : task.error
-                  }
-                  showIcon
-                  className="error-panel"
+                <Progress
+                  percent={task.progress}
+                  status={task.status === 'FAILED' ? 'exception' : undefined}
                 />
-              )}
-            </section>
-            <CreateModal<{ sutIds: string[]; count: number }, { created: number }>
-              open={arenaOpen}
-              onClose={() => setArenaOpen(false)}
-              title="加入人工盲测"
-              initialValues={{ sutIds: task.sutIds.length === 2 ? task.sutIds : [], count: 10 }}
-              mutation={({ sutIds, count }) =>
-                api.createArena(projectId, {
-                  evaluationId: taskId,
-                  firstSutId: sutIds[0],
-                  secondSutId: sutIds[1],
-                  count,
-                })
-              }
-              onSuccess={({ created }) => {
-                void message.success(
-                  created ? `已加入 ${created} 条盲测样本` : '没有新的可配对样本',
-                );
-                void client.invalidateQueries({ queryKey: ['project', projectId] });
-              }}
-            >
-              <Form.Item
-                name="sutIds"
-                label="选择两个被测版本"
-                rules={[{ type: 'array', required: true, len: 2 }]}
-              >
-                <Select
-                  mode="multiple"
-                  maxCount={2}
-                  options={task.sutIds.map((id) => ({ label: id, value: id }))}
-                />
-              </Form.Item>
-              <Form.Item name="count" label="样本数" rules={[{ required: true }]}>
-                <InputNumber min={1} max={100} precision={0} style={{ width: '100%' }} />
-              </Form.Item>
-            </CreateModal>
-            {task.status === 'SUCCEEDED' ? (
-              <section className="panel">
-                <Tabs
-                  destroyOnHidden
-                  defaultActiveKey={tab === 'report' || tab === 'badcases' ? tab : 'scores'}
+                <Descriptions
+                  column={{ xs: 1, sm: 2, lg: 4 }}
+                  size="small"
                   items={[
+                    { key: 'suite', label: '评测套件', children: task.suiteId },
+                    { key: 'suts', label: '被测版本', children: `${task.sutIds.length} 个` },
                     {
-                      key: 'scores',
-                      label: '样本评分',
-                      children: <SampleScores taskId={taskId} />,
+                      key: 'samples',
+                      label: '完成样本',
+                      children: `${formatNumber(task.completedSamples)} / ${formatNumber(task.totalSamples)}`,
                     },
-                    { key: 'report', label: '评测报告', children: <ReportView taskId={taskId} /> },
-                    {
-                      key: 'badcases',
-                      label: '难例与回流',
-                      children: <Badcases taskId={taskId} />,
-                    },
-                    {
-                      key: 'comparison',
-                      label: '基线对比',
-                      children: <Comparison taskId={taskId} sutIds={task.sutIds} />,
-                    },
-                    {
-                      key: 'arena',
-                      label: '人工盲测',
-                      children: (
-                        <>
-                          <div className="section-heading">
-                            <div>
-                              <h2>盲测生命周期</h2>
-                              <p>查看待仲裁对比、手动封箱并校准人机一致性。</p>
-                            </div>
-                            <Link to={`/arena?evaluationId=${encodeURIComponent(taskId)}`}>
-                              打开盲测评审
-                            </Link>
-                          </div>
-                          <ArenaQueuePanel evaluationId={taskId} />
-                        </>
-                      ),
-                    },
+                    { key: 'time', label: '创建时间', children: formatDate(task.createdAt) },
                   ]}
                 />
+                {task.childStatuses && Object.keys(task.childStatuses).length > 0 && (
+                  <section aria-label="被测版本执行状态" className="inline-actions">
+                    {task.sutIds.map((id, index) => (
+                      <span key={id}>
+                        被测版本 {index + 1}（…{id.slice(-6)}）{' '}
+                        {task.childStatuses?.[id] ? (
+                          <StatusTag status={task.childStatuses[id]} />
+                        ) : (
+                          '未提交'
+                        )}
+                      </span>
+                    ))}
+                  </section>
+                )}
+                {task.error && (
+                  <Alert
+                    type="error"
+                    message={
+                      task.error === 'EVALUATION_SUBMISSION_INCOMPLETE'
+                        ? '部分被测版本未提交成功。原提交者可补提缺失任务，已关联的推理任务会保留。'
+                        : task.error
+                    }
+                    showIcon
+                    className="error-panel"
+                  />
+                )}
               </section>
-            ) : (
-              <section className="panel">
-                <EmptyState
-                  title={isRunning(task.status) ? '评测正在进行' : '任务尚未产出完整报告'}
-                  description={
-                    isRunning(task.status)
-                      ? '评测完成后，将展示指标、费用、难例与基线对比。'
-                      : '检查失败原因或从断点继续执行。'
-                  }
-                />
-              </section>
-            )}
-          </>
-        )}
-      </QueryState>
+              <CreateModal<{ sutIds: string[]; count: number }, { created: number }>
+                open={arenaOpen}
+                onClose={() => setArenaOpen(false)}
+                title={arenaLabels.createBatch}
+                initialValues={{ sutIds: task.sutIds.length === 2 ? task.sutIds : [], count: 10 }}
+                mutation={({ sutIds, count }) =>
+                  api.createArena(projectId, {
+                    evaluationId: taskId,
+                    firstSutId: sutIds[0],
+                    secondSutId: sutIds[1],
+                    count,
+                  })
+                }
+                onSuccess={({ created }) => {
+                  void message.success(
+                    created ? `已加入 ${created} 条盲测样本` : '没有新的可配对样本',
+                  );
+                  void client.invalidateQueries({ queryKey: ['project', projectId] });
+                }}
+              >
+                <Form.Item
+                  name="sutIds"
+                  label="选择两个被测版本"
+                  rules={[{ type: 'array', required: true, len: 2 }]}
+                >
+                  <Select
+                    mode="multiple"
+                    maxCount={2}
+                    options={task.sutIds.map((id, index) => ({
+                      label: `被测版本 ${index + 1}（…${id.slice(-6)}）`,
+                      value: id,
+                    }))}
+                  />
+                </Form.Item>
+                <Form.Item name="count" label="样本数" rules={[{ required: true }]}>
+                  <InputNumber min={1} max={100} precision={0} style={{ width: '100%' }} />
+                </Form.Item>
+              </CreateModal>
+              {task.status === 'SUCCEEDED' ? (
+                <section className="panel">
+                  <Tabs
+                    destroyOnHidden
+                    defaultActiveKey={tab === 'report' || tab === 'badcases' ? tab : 'scores'}
+                    items={[
+                      {
+                        key: 'scores',
+                        label: '样本评分',
+                        children: <SampleScores taskId={taskId} />,
+                      },
+                      {
+                        key: 'report',
+                        label: '评测报告',
+                        children: <ReportView taskId={taskId} />,
+                      },
+                      {
+                        key: 'badcases',
+                        label: '难例与回流',
+                        children: <Badcases taskId={taskId} />,
+                      },
+                      {
+                        key: 'comparison',
+                        label: '基线对比',
+                        children: <Comparison taskId={taskId} sutIds={task.sutIds} />,
+                      },
+                      {
+                        key: 'arena',
+                        label: arenaLabels.batch,
+                        children: (
+                          <>
+                            <div className="section-heading">
+                              <div>
+                                <h2>{arenaLabels.batch}</h2>
+                                <p>查看待仲裁对比、手动封箱并校准人机一致性。</p>
+                              </div>
+                              <Link to={`/arena?evaluationId=${encodeURIComponent(taskId)}`}>
+                                打开盲测评审
+                              </Link>
+                            </div>
+                            <ArenaQueuePanel evaluationId={taskId} />
+                          </>
+                        ),
+                      },
+                    ]}
+                  />
+                </section>
+              ) : (
+                <section className="panel">
+                  <EmptyState
+                    title={isRunning(task.status) ? '评测正在进行' : '任务尚未产出完整报告'}
+                    description={
+                      isRunning(task.status)
+                        ? '评测完成后，将展示指标、费用、难例与基线对比。'
+                        : '检查失败原因或从断点继续执行。'
+                    }
+                  />
+                </section>
+              )}
+            </>
+          )}
+        </QueryState>
+      </DetailPage>
     </>
   );
 }

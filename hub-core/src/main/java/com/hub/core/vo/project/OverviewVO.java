@@ -11,7 +11,7 @@ import lombok.Data;
  * 项目概览只读视图，近期父级评测通过评测服务获取。
  *
  * <p>统计口径：数据集数量取项目内全部数据集；样本数只汇总已发布版本的 sample_count，同一数据集存在多个已发布版本时
- * 会重复累计；版本数包含草稿。门禁通过率恒为空，门禁执行记录保存在评测服务，控制面没有可信数据源，禁止伪造。
+ * 会重复累计；版本数包含草稿。门禁通过率依据评测服务的项目审计记录。
  */
 @Data
 public final class OverviewVO {
@@ -31,8 +31,14 @@ public final class OverviewVO {
     /** 状态为 SUCCEEDED 的任务数。 */
     private final long completedTaskCount;
 
-    /** 门禁通过率，恒为空；评测服务保存门禁执行数据，控制面不伪造该统计。 */
+    /** 近 14 个 UTC 自然日内通过判定占比，无可计算结果时为空。 */
     private final BigDecimal gatePassRate;
+
+    /** 评测服务是否返回门禁统计。 */
+    private final boolean gateStatsAvailable;
+
+    /** 可用统计窗口内的判定次数。 */
+    private final long gateDecisionCount;
 
     /** 最近 10 个父级评测运行，按提交时间倒序。 */
     private final List<OverviewTaskVO> recentTasks;
@@ -49,14 +55,16 @@ public final class OverviewVO {
     /**
      * 创建只读概览视图，并在构造入口复制集合以保持不可变。
      *
-     * <p>空集合按空数组处理；计数没有数据时为 0，只有门禁通过率因缺少数据源恒为空。
+     * <p>空集合按空数组处理，计数没有数据时为 0。
      *
      * @param datasetCount 项目内数据集数量。
      * @param sampleCount 已发布版本样本数合计。
      * @param versionCount 版本总数，包含草稿。
      * @param runningTaskCount 在途任务数。
      * @param completedTaskCount 成功任务数。
-     * @param gatePassRate 门禁通过率，控制面恒为空。
+     * @param gatePassRate 门禁通过率。
+     * @param gateStatsAvailable 是否成功取得门禁数据。
+     * @param gateDecisionCount 统计窗口内的判定次数。
      * @param recentTasks 最近评测任务。
      * @param recentTasksAvailable 近期评测接口是否可用。
      * @param activities 最近项目审计事件。
@@ -71,6 +79,8 @@ public final class OverviewVO {
             @JsonProperty("runningTaskCount") long runningTaskCount,
             @JsonProperty("completedTaskCount") long completedTaskCount,
             @JsonProperty("gatePassRate") BigDecimal gatePassRate,
+            @JsonProperty("gateStatsAvailable") boolean gateStatsAvailable,
+            @JsonProperty("gateDecisionCount") long gateDecisionCount,
             @JsonProperty("recentTasks") List<OverviewTaskVO> recentTasks,
             @JsonProperty("recentTasksAvailable") boolean recentTasksAvailable,
             @JsonProperty("activities") List<OverviewActivityVO> activities,
@@ -81,6 +91,8 @@ public final class OverviewVO {
         this.runningTaskCount = runningTaskCount;
         this.completedTaskCount = completedTaskCount;
         this.gatePassRate = gatePassRate;
+        this.gateStatsAvailable = gateStatsAvailable;
+        this.gateDecisionCount = gateDecisionCount;
         this.recentTasks = recentTasks == null ? List.of() : List.copyOf(recentTasks);
         this.recentTasksAvailable = recentTasksAvailable;
         this.activities = activities == null ? List.of() : List.copyOf(activities);

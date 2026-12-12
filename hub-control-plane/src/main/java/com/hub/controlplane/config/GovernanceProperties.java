@@ -30,6 +30,9 @@ public class GovernanceProperties {
     @ToString.Exclude
     private String bootstrapPassword;
 
+    /** 是否允许自助创建普通账号，默认由组织管理员创建账号。 */
+    private boolean selfRegistrationEnabled;
+
     /**
      * 已废弃的全平台共享服务密钥。
      *

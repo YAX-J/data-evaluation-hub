@@ -3,7 +3,10 @@ package com.hub.controlplane.service.auth;
 import com.hub.core.bo.auth.UserAccount;
 import com.hub.core.dto.auth.CreateUserRequest;
 import com.hub.core.dto.auth.LoginRequest;
+import com.hub.core.dto.auth.RegistrationInviteRequest;
+import com.hub.core.dto.auth.RegisterRequest;
 import com.hub.core.vo.auth.SessionVO;
+import com.hub.core.vo.auth.RegistrationInviteVO;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 
@@ -32,6 +35,22 @@ public interface AccountService {
      * @return 不包含密码的账号视图。
      */
     SessionVO create(@NotNull @Valid CreateUserRequest request);
+
+    /**
+     * 在部署允许时自助创建普通账号。
+     *
+     * @param request 自助注册资料。
+     * @return 不包含密码的账号视图。
+     */
+    SessionVO register(@NotNull @Valid RegisterRequest request);
+
+    /**
+     * 为管理员已核对的邮箱签发一次性注册邀请。
+     *
+     * @param request 邀请邮箱。
+     * @return 邀请凭证和过期时间。
+     */
+    RegistrationInviteVO issueRegistrationInvite(@NotNull @Valid RegistrationInviteRequest request);
 
     /** 空库首次初始化管理员，已有账号时不覆盖密码或权限。 */
     void bootstrap();

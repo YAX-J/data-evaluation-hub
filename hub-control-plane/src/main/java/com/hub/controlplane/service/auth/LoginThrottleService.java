@@ -31,8 +31,21 @@ public class LoginThrottleService {
     @Transactional
     public void acquire(String login, String remoteAddress) {
         attempts.clearExpired();
-        limit("account:" + hash(login.trim().toLowerCase(Locale.ROOT)), 20);
-        limit("source:" + hash(remoteAddress), 60);
+        String message = "登录尝试过于频繁，请稍后重试";
+        limit("account:" + hash(login.trim().toLowerCase(Locale.ROOT)), 20, message);
+        limit("source:" + hash(remoteAddress), 60, message);
+    }
+
+    /**
+     * 限制每个直连来源每分钟最多十次注册尝试，注册写入失败时仍保留已计数的尝试。
+     *
+     * @param remoteAddress Servlet 容器观测到的请求来源。
+     */
+    @Transactional
+    public void acquireRegistration(String remoteAddress) {
+        attempts.clearExpired();
+        // 作用域前缀与 64 位哈希合计须适配 scope_hash 的 80 字符上限。
+        limit("register:" + hash(remoteAddress), 10, "注册尝试过于频繁，请稍后重试");
     }
 
     /**
@@ -40,12 +53,13 @@ public class LoginThrottleService {
      *
      * @param key 已哈希作用域。
      * @param maximum 每分钟上限。
+     * @param message 超过限制时的用户提示。
      */
-    private void limit(String key, int maximum) {
+    private void limit(String key, int maximum, String message) {
         int attempts = this.attempts.acquire(key);
 
         if (attempts > maximum) {
-            throw new HubException(ErrorCode.RATE_LIMITED, "登录尝试过于频繁，请稍后重试");
+            throw new HubException(ErrorCode.RATE_LIMITED, message);
         }
     }
 

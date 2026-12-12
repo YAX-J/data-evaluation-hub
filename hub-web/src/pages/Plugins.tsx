@@ -10,11 +10,12 @@ import {
   ErrorPanel,
   JsonView,
   ListToolbar,
-  PageHeader,
   QueryState,
   StatusTag,
   useListState,
 } from '../components/common';
+import { useDangerAction } from '../components/DangerAction';
+import { ListPage } from '../components/templates';
 import {
   PluginConfigFields,
   PluginConfigModeSwitch,
@@ -29,13 +30,15 @@ export default function Plugins() {
   const client = useQueryClient();
   const { message } = App.useApp();
   const list = useListState();
-  const query = useProjectQuery(['plugins', list.page, list.query], (p, s) =>
-    api.plugins(p, list.page, list.query, s),
+  const query = useProjectQuery(['plugins', list.page, list.query, list.pageSize], (p, s) =>
+    api.plugins(p, list.page, list.query, s, list.pageSize),
   );
   const catalog = useProjectQuery(['plugin-catalog'], api.pluginCatalog);
   const [install, setInstall] = useState(false);
   const [selected, setSelected] = useState<Plugin>();
   const [busy, setBusy] = useState(false);
+  /** 插件启停的行级 loading，避免整页按钮同时变灰。 */
+  const [pendingStatusId, setPendingStatusId] = useState<string>();
   useEffect(() => {
     setInstall(false);
     setSelected(undefined);
@@ -61,25 +64,26 @@ export default function Plugins() {
   }
   async function status(row: Plugin) {
     const project = projectId;
-    setBusy(true);
+    // 行级 loading：只锁当前插件行，其他行保持可操作。
+    setPendingStatusId(row.id);
     try {
       await api.pluginStatus(project, row.id, {
         status: row.status === 'ACTIVE' ? 'DISABLED' : 'ACTIVE',
         expectedRevision: row.revision,
       });
       void client.invalidateQueries({ queryKey: ['project', project] });
-    } catch (e) {
-      void message.error(errorMessage(e));
+      void message.success(row.status === 'ACTIVE' ? '插件已停用' : '插件已启用');
     } finally {
-      setBusy(false);
+      setPendingStatusId(undefined);
     }
   }
+  const danger = useDangerAction();
   return (
     <>
-      <PageHeader
+      <ListPage
         title="插件中心"
         description="从真实执行服务目录登记固定版本，查看配置契约并校验参数。"
-        action={
+        primaryAction={
           <Button
             type="primary"
             disabled={!ready || !can('PLUGIN_MANAGE')}
@@ -88,19 +92,28 @@ export default function Plugins() {
             登记插件
           </Button>
         }
-      />
-      <section className="panel table-panel">
-        <ListToolbar
-          search={list.query}
-          onSearch={list.setQuery}
-          onRefresh={query.refetch}
-          refreshing={query.isFetching}
-        />
+        toolbar={
+          <ListToolbar
+            search={list.query}
+            onSearch={list.setQuery}
+            onRefresh={query.refetch}
+            refreshing={query.isFetching}
+          />
+        }
+      >
         <DataTable<Plugin>
           query={query}
           page={list.page}
           setPage={list.setPage}
+          pageSize={list.pageSize}
+          setPageSize={list.setPageSize}
           emptyText="尚未为项目登记插件。"
+          emptyDescription="插件由执行服务部署后出现在服务目录中；登记前确认适配器类型与版本。"
+          emptyAction={
+            <Button onClick={() => void catalog.refetch()} loading={catalog.isFetching}>
+              查看可注册插件
+            </Button>
+          }
           columns={[
             {
               title: '插件',
@@ -128,8 +141,22 @@ export default function Plugins() {
                   </Button>
                   <Button
                     type="link"
-                    disabled={!can('PLUGIN_MANAGE') || busy}
-                    onClick={() => void status(row)}
+                    disabled={!can('PLUGIN_MANAGE') || pendingStatusId === row.id}
+                    loading={pendingStatusId === row.id}
+                    onClick={() =>
+                      danger({
+                        title:
+                          row.status === 'ACTIVE'
+                            ? `停用插件「${row.name}」？`
+                            : `启用插件「${row.name}」？`,
+                        impact:
+                          row.status === 'ACTIVE'
+                            ? '停用后，引用该插件版本的流水线将无法继续执行；正在运行的任务不中断，但新任务不能再选用此版本。'
+                            : '启用后，新发起的流水线或评测可以选用该插件；已有任务不受影响。',
+                        okText: row.status === 'ACTIVE' ? '停用插件' : '启用插件',
+                        onConfirm: () => status(row),
+                      })
+                    }
                   >
                     {row.status === 'ACTIVE' ? '停用' : '启用'}
                   </Button>
@@ -138,7 +165,7 @@ export default function Plugins() {
             },
           ]}
         />
-      </section>
+      </ListPage>
       <Modal
         open={install}
         title="登记执行服务插件"

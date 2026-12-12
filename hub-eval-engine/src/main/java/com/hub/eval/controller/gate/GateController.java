@@ -4,6 +4,7 @@ import com.hub.core.dto.gate.GateConfigurationRequest;
 import com.hub.core.dto.gate.GateRunRequest;
 import com.hub.core.vo.common.PageVO;
 import com.hub.core.vo.gate.GateAuditVO;
+import com.hub.core.vo.gate.GateSummaryVO;
 import com.hub.core.vo.gate.GateConfigurationVO;
 import com.hub.eval.gate.GateService;
 import jakarta.servlet.http.HttpServletRequest;
@@ -126,6 +127,18 @@ public class GateController {
             @PathVariable String projectId, @RequestParam(defaultValue = "1") @Min(1) int page,
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int pageSize, HttpServletRequest http) {
         return gates.audits(projectId, page, pageSize, http);
+    }
+
+    /**
+     * 读取项目门禁通过数和判定总数。
+     *
+     * @param projectId 项目。
+     * @param http 当前请求。
+     * @return 近 14 天判定汇总。
+     */
+    @GetMapping("/gate-results/summary")
+    public GateSummaryVO summary(@PathVariable String projectId, HttpServletRequest http) {
+        return gates.summary(projectId, http);
     }
 
     /**

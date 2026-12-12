@@ -9,10 +9,13 @@ import com.hub.controlplane.mapper.task.TaskMapper;
 import com.hub.controlplane.service.project.OverviewService;
 import com.hub.controlplane.service.project.ProjectAccessService;
 import com.hub.core.enums.Permission;
+import com.hub.core.vo.gate.GateSummaryVO;
 import com.hub.core.vo.project.OverviewTaskVO;
 import com.hub.core.vo.project.OverviewTrendPointVO;
 import com.hub.core.vo.project.OverviewVO;
 import feign.FeignException;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
@@ -61,6 +64,8 @@ public class OverviewServiceImpl implements OverviewService {
     public OverviewVO overview(String projectId, String cookie) {
         access.require(projectId, Permission.PROJECT_READ);
         var recent = recentRuns(projectId, cookie);
+        var gate = gateSummary(projectId, cookie);
+        long decisions = gate.map(GateSummaryVO::getTotal).orElse(0L);
 
         return OverviewVO.builder()
                 .datasetCount(datasets.projectDatasetCount(projectId))
@@ -69,13 +74,33 @@ public class OverviewServiceImpl implements OverviewService {
                 .versionCount(datasets.projectVersionCount(projectId))
                 .runningTaskCount(tasks.runningCount(projectId))
                 .completedTaskCount(tasks.succeededCount(projectId))
-                // 门禁执行结果保存在评测服务，控制面没有可信数据源，禁止伪造通过率。
-                .gatePassRate(null)
+                .gatePassRate(decisions == 0 ? null : BigDecimal.valueOf(gate.orElseThrow().getPassed())
+                        .divide(BigDecimal.valueOf(decisions), 6, RoundingMode.HALF_UP))
+                .gateStatsAvailable(gate.isPresent())
+                .gateDecisionCount(decisions)
                 .recentTasks(recent.orElseGet(List::of))
                 .recentTasksAvailable(recent.isPresent())
                 .activities(OverviewConverter.activities(projects.audits(projectId, RECENT_LIMIT, 0L)))
                 .trend(trend(projectId))
                 .build();
+    }
+
+    /**
+     * 读取权威统计，评测服务失败时保留概览的其他模块。
+     *
+     * @param project 项目。
+     * @param cookie 原会话。
+     * @return 可用的判定统计。
+     */
+    private Optional<GateSummaryVO> gateSummary(String project, String cookie) {
+        if (cookie == null || cookie.isBlank()) {
+            return Optional.empty();
+        }
+        try {
+            return Optional.ofNullable(evaluations.gateSummary(project, cookie));
+        } catch (FeignException exception) {
+            return Optional.empty();
+        }
     }
 
     /**

@@ -20,7 +20,7 @@ type Operation = {
   idempotent?: boolean;
   query?: string[];
   optionalQuery?: string[];
-  attachment?: boolean;
+  attachment?: boolean | 'application/x-ndjson';
   multipart?: boolean;
 };
 
@@ -321,6 +321,31 @@ const operations: Operation[] = [
   },
   { method: 'get', path: '/auth/me', summary: '读取当前会话及组织权限', response: 'Session' },
   {
+    method: 'get',
+    path: '/auth/registration',
+    summary: '读取当前部署是否开放自助注册',
+    response: 'RegistrationEnabled',
+    anonymous: true,
+  },
+  {
+    method: 'post',
+    path: '/auth/register',
+    summary: '以邮箱绑定的一次性邀请码创建或确认普通账号',
+    response: 'Session',
+    successStatus: 201,
+    body: 'Register',
+    anonymous: true,
+  },
+  {
+    method: 'post',
+    path: '/users/registration-invitations',
+    summary: '组织管理员为已核对邮箱签发一次性注册邀请',
+    permission: 'USER_MANAGE',
+    body: 'RegistrationInviteRequest',
+    response: 'RegistrationInvite',
+    successStatus: 201,
+  },
+  {
     method: 'post',
     path: '/auth/login',
     summary: '登录并设置 HttpOnly 会话 Cookie',
@@ -534,6 +559,12 @@ const operations: Operation[] = [
     paged: true,
   },
   {
+    method: 'get',
+    path: '/projects/{projectId}/suites/{suiteId}',
+    summary: '按 ID 读取项目内不可变评测套件',
+    response: 'Suite',
+  },
+  {
     method: 'post',
     path: '/projects/{projectId}/evaluations/inference',
     summary: '提交固定版本的全量推理或分层预检',
@@ -557,7 +588,7 @@ const operations: Operation[] = [
     summary: '按搜索词和父级运行状态分页读取评测任务',
     response: 'EvalTask',
     paged: true,
-    optionalQuery: ['status'],
+    optionalQuery: ['status', 'suiteId', 'sutId'],
   },
   {
     method: 'post',
@@ -618,6 +649,13 @@ const operations: Operation[] = [
     summary: '以 Markdown、Excel 或 PDF 下载评测报告',
     query: ['format'],
     attachment: true,
+  },
+  {
+    method: 'get',
+    path: '/projects/{projectId}/evaluations/{taskId}/report/samples/export',
+    summary: '流式下载完整预测与评分 JSONL',
+    optionalQuery: ['sutId'],
+    attachment: 'application/x-ndjson',
   },
   {
     method: 'get',
@@ -709,6 +747,12 @@ const operations: Operation[] = [
     path: '/projects/{projectId}/gate-results/{executionId}',
     summary: '读取项目门禁执行详情及审计来源',
     response: 'GateResult',
+  },
+  {
+    method: 'get',
+    path: '/projects/{projectId}/gate-results/summary',
+    summary: '返回近 14 个 UTC 自然日的通过数和门禁判定总数',
+    response: 'GateSummary',
   },
   {
     method: 'post',
@@ -986,11 +1030,14 @@ for (const operation of operations) {
       ...(operation.attachment
         ? {
             content: Object.fromEntries(
-              [
-                'text/markdown',
-                'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-                'application/pdf',
-              ].map((mime) => [mime, { schema: { type: 'string', format: 'binary' } }]),
+              (operation.attachment === true
+                ? [
+                    'text/markdown',
+                    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                    'application/pdf',
+                  ]
+                : [operation.attachment]
+              ).map((mime) => [mime, { schema: { type: 'string', format: 'binary' } }]),
             ),
           }
         : responseSchema
@@ -1023,7 +1070,9 @@ for (const operation of operations) {
         : operation.ci === 'jenkins'
           ? [{ jenkinsWebhookSignature: [] }]
           : operation.anonymous
-            ? [{ csrfHeader: [] }]
+            ? operation.method === 'get'
+              ? []
+              : [{ csrfHeader: [] }]
             : [{ sessionCookie: [], ...(operation.method !== 'get' ? { csrfHeader: [] } : {}) }],
     ...(operation.permission ? { 'x-required-permission': operation.permission } : {}),
     parameters,

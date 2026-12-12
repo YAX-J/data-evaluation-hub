@@ -1,6 +1,7 @@
 package com.hub.eval.analytics;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
@@ -114,6 +115,30 @@ public final class ClickHouseClient implements AutoCloseable {
      * @return 原始查询结果。
      */
     public String execute(String sql, Map<String, String> parameters) {
+        return send(sql, parameters, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+    }
+
+    /**
+     * 打开流式查询响应；调用方负责关闭结果流。
+     *
+     * @param sql 内部固定查询。
+     * @param parameters 类型化查询参数。
+     * @return 原始结果流。
+     */
+    public InputStream stream(String sql, Map<String, String> parameters) {
+        return send(sql, parameters, HttpResponse.BodyHandlers.ofInputStream());
+    }
+
+    /**
+     * 使用相同的身份、参数绑定和连接策略提交两类查询。
+     *
+     * @param sql 内部固定查询。
+     * @param parameters 类型化查询参数。
+     * @param handler 响应读取方式。
+     * @param <T> 结果类型。
+     * @return 查询响应。
+     */
+    private <T> T send(String sql, Map<String, String> parameters, HttpResponse.BodyHandler<T> handler) {
         if (sql == null || sql.isBlank()) {
             throw new IllegalArgumentException("ClickHouse SQL is required");
         }
@@ -135,11 +160,12 @@ public final class ClickHouseClient implements AutoCloseable {
                         .build();
 
         try {
-            var response =
-                    client.send(
-                            request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            var response = client.send(request, handler);
 
             if (response.statusCode() != 200) {
+                if (response.body() instanceof InputStream stream) {
+                    stream.close();
+                }
                 // 服务端错误正文可能含 SQL 和数据片段，不能回显给健康端点或调用方。
                 throw new IllegalStateException(
                         "ClickHouse returned HTTP " + response.statusCode());

@@ -10,70 +10,82 @@ import {
   DataTable,
   ListToolbar,
   NameFields,
-  PageHeader,
   PermissionButton,
   plusIcon,
   useListState,
 } from '../components/common';
 import { formatDate, formatNumber } from '../lib/pipeline';
+import { modalityLabels, visibilityLabels } from '../lib/labels';
+import { ListPage } from '../components/templates';
 import { type Dataset, createDatasetSchema } from '../services/contracts';
 import type { z } from 'zod';
 
-export const modalityNames = {
-  TEXT: '文本',
-  CHAT: '对话',
-  IMAGE: '图像',
-  AUDIO: '音频',
-  VIDEO: '视频',
-  STRUCTURED: '结构化',
-};
-
-const visibilityNames = { PRIVATE: '项目私有', SHARED: '受控共享', PUBLIC: '组织公开' };
+/** 模态中文名与值为同一字典，避免表格、表单出现两套映射。 */
+const modalityNames = modalityLabels;
+const visibilityNames = visibilityLabels;
 
 export default function Datasets() {
-  const { projectId } = useWorkspace();
+  const { projectId, can } = useWorkspace();
   const list = useListState();
-  const query = useProjectQuery(['datasets', list.page, list.query], (p, signal) =>
-    api.datasets(p, list.page, list.query, signal),
+  const query = useProjectQuery(['datasets', list.page, list.query, list.pageSize], (p, signal) =>
+    api.datasets(p, list.page, list.query, signal, list.pageSize),
   );
   const [open, setOpen] = useState(false);
   const [market, setMarket] = useState(false);
   return (
     <>
-      <PageHeader
+      <ListPage
         title="数据资产"
         description="统一管理多模态数据，让每一份样本都有来源、版本与边界。"
-        action={
-          <div className="inline-actions">
-            <Button onClick={() => setMarket(true)}>共享市场</Button>
-            <PermissionButton
-              permission="DATASET_WRITE"
-              type="primary"
-              icon={plusIcon}
-              onClick={() => setOpen(true)}
-            >
-              注册数据集
-            </PermissionButton>
+        primaryAction={
+          <PermissionButton
+            permission="DATASET_WRITE"
+            type="primary"
+            icon={plusIcon}
+            onClick={() => setOpen(true)}
+          >
+            注册数据集
+          </PermissionButton>
+        }
+        secondaryActions={<Button onClick={() => setMarket(true)}>共享市场</Button>}
+        note={
+          <div className="domain-note">
+            <Database size={19} />
+            <span>数据版本一经发布即不可变。清洗、合成与难例回流均生成新版本，并记录父血缘。</span>
+            <Tag>不可变快照</Tag>
           </div>
         }
-      />
-      <div className="domain-note">
-        <Database size={19} />
-        <span>数据版本一经发布即不可变。清洗、合成与难例回流均生成新版本，并记录父血缘。</span>
-        <Tag>不可变快照</Tag>
-      </div>
-      <section className="panel table-panel">
-        <ListToolbar
-          search={list.query}
-          onSearch={list.setQuery}
-          onRefresh={query.refetch}
-          refreshing={query.isFetching}
-        />
+        toolbar={
+          <ListToolbar
+            search={list.query}
+            onSearch={list.setQuery}
+            onRefresh={query.refetch}
+            refreshing={query.isFetching}
+          />
+        }
+      >
         <DataTable<Dataset>
           query={query}
           page={list.page}
           setPage={list.setPage}
+          pageSize={list.pageSize}
+          setPageSize={list.setPageSize}
           emptyText="暂无数据集，注册后可导入真实数据。"
+          emptyDescription="注册后可上传 JSONL / CSV / Parquet，经复核与扫描后发布首个不可变版本。"
+          emptyAction={
+            can('DATASET_WRITE') ? (
+              <PermissionButton
+                permission="DATASET_WRITE"
+                type="primary"
+                icon={plusIcon}
+                onClick={() => setOpen(true)}
+              >
+                注册数据集
+              </PermissionButton>
+            ) : (
+              <span className="muted">需要数据写入权限，请联系项目管理员。</span>
+            )
+          }
           columns={[
             {
               title: '数据集名称',
@@ -116,7 +128,7 @@ export default function Datasets() {
             },
           ]}
         />
-      </section>
+      </ListPage>
       <Modal
         open={market}
         title="共享市场"

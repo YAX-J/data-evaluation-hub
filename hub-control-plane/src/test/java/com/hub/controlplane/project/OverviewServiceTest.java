@@ -21,8 +21,10 @@ import com.hub.core.enums.Permission;
 import com.hub.core.enums.TaskStatus;
 import com.hub.core.vo.common.PageVO;
 import com.hub.core.vo.eval.EvalRunVO;
+import com.hub.core.vo.gate.GateSummaryVO;
 import feign.FeignException;
 import java.time.LocalDate;
+import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
@@ -63,7 +65,7 @@ class OverviewServiceTest {
     /**
      * 验证数据库聚合值、最近任务、审计活动与当日趋势按原样透传。
      *
-     * <p>门禁通过率即使存在其他聚合数据也必须为空，避免用未知数据伪造门禁结论。
+     * <p>门禁通过率来自评测服务给出的直接计数。
      */
     @Test
     void passesAggregatesTasksActivitiesAndTrendThrough() {
@@ -74,6 +76,7 @@ class OverviewServiceTest {
         when(datasets.projectVersionCount("project-1")).thenReturn(7L);
         when(tasks.runningCount("project-1")).thenReturn(2L);
         when(tasks.succeededCount("project-1")).thenReturn(9L);
+        when(evaluations.gateSummary("project-1", "HUB_SESSION=example")).thenReturn(new GateSummaryVO(3, 4));
         when(evaluations.recentRuns("project-1", "HUB_SESSION=example", 10))
                 .thenReturn(
                         new PageVO<>(List.of(
@@ -112,7 +115,9 @@ class OverviewServiceTest {
         assertEquals(7L, overview.getVersionCount());
         assertEquals(2L, overview.getRunningTaskCount());
         assertEquals(9L, overview.getCompletedTaskCount());
-        assertNull(overview.getGatePassRate());
+        assertEquals(new BigDecimal("0.750000"), overview.getGatePassRate());
+        assertTrue(overview.isGateStatsAvailable());
+        assertEquals(4L, overview.getGateDecisionCount());
         assertEquals(1, overview.getRecentTasks().size());
         assertTrue(overview.isRecentTasksAvailable());
         assertEquals("evaluation-parent", overview.getRecentTasks().get(0).getId());

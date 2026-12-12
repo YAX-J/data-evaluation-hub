@@ -5,24 +5,33 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+import com.hub.controlplane.config.GovernanceProperties;
 import com.hub.controlplane.config.GovernanceSecurityConfiguration;
 import com.hub.controlplane.controller.auth.AuthController;
 import com.hub.controlplane.controller.common.ApiExceptionHandler;
 import com.hub.controlplane.converter.auth.UserAccountConverter;
 import com.hub.controlplane.entity.auth.UserAccountEntity;
 import com.hub.controlplane.mapper.auth.UserAccountMapper;
+import com.hub.controlplane.mapper.auth.RegistrationInviteMapper;
 import com.hub.controlplane.service.auth.LoginThrottleService;
 import com.hub.controlplane.service.auth.SessionCsrfService;
 import com.hub.controlplane.service.impl.auth.AccountServiceImpl;
 import com.hub.core.bo.auth.UserAccount;
+import com.hub.core.enums.ErrorCode;
+import com.hub.core.exception.HubException;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
@@ -33,6 +42,7 @@ import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
 /** 使用真实安全过滤链与密码校验验证匿名 CSRF、会话轮换、账号失效和安全错误。 */
 @WebMvcTest(AuthController.class)
@@ -55,9 +65,17 @@ class AuthenticationHttpTest {
     @Autowired
     private MockMvc mvc;
 
+    /** 每个用例单独决定是否开放注册。 */
+    @Autowired
+    private GovernanceProperties properties;
+
     /** 仅替换持久化，认证与 CSRF 业务不使用成功桩。 */
     @MockBean
     private UserAccountMapper users;
+
+    /** 一次性凭证消费由真实 PostgreSQL 集成测试覆盖。 */
+    @MockBean
+    private RegistrationInviteMapper invites;
 
     /** 当前用例只验证认证协议，分布式限流在真实数据库测试中验证。 */
     @MockBean
@@ -66,6 +84,7 @@ class AuthenticationHttpTest {
     /** 配置一个真实哈希的启用账号。 */
     @BeforeEach
     void account() {
+        properties.setSelfRegistrationEnabled(false);
         var user =
                 new UserAccount(
                         "u", "developer", "开发者", "dev@example.test", HASH, true, false, true);
@@ -154,6 +173,99 @@ class AuthenticationHttpTest {
     }
 
     /**
+     * 默认关闭，开放后注册依旧需要匿名会话的 CSRF。
+     *
+     * @throws Exception MVC 调用失败。
+     */
+    @Test
+    void registrationRequiresDeploymentOptInAndCsrf() throws Exception {
+        mvc.perform(get("/api/v1/auth/registration"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$").value(false));
+        mvc.perform(registration(bootstrap(), registrationBody()))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.message").value("当前部署未开放自助注册"));
+
+        properties.setSelfRegistrationEnabled(true);
+        mvc.perform(get("/api/v1/auth/registration"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$").value(true));
+        mvc.perform(
+                        post("/api/v1/auth/register")
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(registrationBody()))
+                .andExpect(status().isForbidden());
+        verify(users, never()).insert(any(UserAccountEntity.class));
+        verify(throttle, never()).acquireRegistration(any());
+    }
+
+    /**
+     * 注册只写入普通账号，保存 BCrypt 哈希，随后可走正常登录流程。
+     *
+     * @throws Exception MVC 调用失败。
+     */
+    @Test
+    void registeredAccountCanLogInWithoutInheritedPrivileges() throws Exception {
+        properties.setSelfRegistrationEnabled(true);
+        when(invites.consume(any(), any())).thenReturn(1);
+        var bootstrap = bootstrap();
+        var body = registrationBody().replace("}", ",\"projectCreator\":true,\"platformAdmin\":true}");
+        var register = mvc.perform(registration(bootstrap, body))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.permissions").isEmpty())
+                .andExpect(jsonPath("$.email").value("new@example.test"))
+                .andExpect(jsonPath("$.password").doesNotExist())
+                .andReturn();
+        var session = (MockHttpSession) register.getRequest().getSession(false);
+        assertNull(session.getAttribute(GovernanceSecurityConfiguration.SUBJECT));
+
+        var savedAccount = ArgumentCaptor.forClass(UserAccountEntity.class);
+        verify(users).insert(savedAccount.capture());
+        var entity = savedAccount.getValue();
+        assertTrue(new BCryptPasswordEncoder().matches(PASSWORD, entity.getPasswordHash()));
+        assertFalse(register.getResponse().getContentAsString().contains(entity.getPasswordHash()));
+        when(users.findByLogin("new-user")).thenReturn(Optional.of(entity));
+
+        mvc.perform(
+                        post("/api/v1/auth/login")
+                                .session(session)
+                                .header("X-XSRF-TOKEN", token(bootstrap))
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(login(PASSWORD).replace("developer", "new-user")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(entity.getId()))
+                .andExpect(jsonPath("$.permissions").isEmpty());
+    }
+
+    /**
+     * 账号冲突、无效密码及超出注册频率均不会写入账号。
+     *
+     * @throws Exception MVC 调用失败。
+     */
+    @Test
+    void invalidDuplicateAndRateLimitedRegistrationsCannotWriteAccounts() throws Exception {
+        properties.setSelfRegistrationEnabled(true);
+        mvc.perform(registration(bootstrap(), registrationBody())).andExpect(status().isForbidden());
+        when(invites.consume(any(), any())).thenReturn(1);
+        mvc.perform(registration(bootstrap(), registrationBody().replace("New-User", "DEVELOPER")))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("CONFLICT"));
+        mvc.perform(registration(bootstrap(), registrationBody().replace(PASSWORD, "汉".repeat(25))))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.message").value("密码的 UTF-8 编码长度不能超过 72 字节"));
+        mvc.perform(registration(bootstrap(), registrationBody().replace(PASSWORD, "short")))
+                .andExpect(status().isBadRequest());
+
+        doThrow(new HubException(ErrorCode.RATE_LIMITED, "注册尝试过于频繁"))
+                .when(throttle)
+                .acquireRegistration(any());
+        mvc.perform(registration(bootstrap(), registrationBody()))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(jsonPath("$.code").value("RATE_LIMITED"));
+        verify(users, never()).insert(any(UserAccountEntity.class));
+    }
+
+    /**
      * 禁用账号立即使已有会话失效，伪造身份头无法恢复权限。
      *
      * @throws Exception MVC 调用失败。
@@ -207,5 +319,31 @@ class AuthenticationHttpTest {
      */
     private String login(String password) {
         return "{\"username\":\"developer\",\"password\":\"" + password + "\"}";
+    }
+
+    /**
+     * 生成合法注册资料，包含需要规范化的账号名和邮箱。
+     *
+     * @return 测试用 JSON。
+     */
+    private String registrationBody() {
+        return """
+                {"username":"New-User","name":"新用户","email":"New@example.test","password":"%s","invitationCode":"%s"}
+                """.formatted(PASSWORD, "a".repeat(43));
+    }
+
+    /**
+     * 以初始化过 CSRF 的匿名会话发起注册。
+     *
+     * @param bootstrap 匿名初始化响应。
+     * @param body 测试注册资料。
+     * @return 注册请求。
+     */
+    private MockHttpServletRequestBuilder registration(MvcResult bootstrap, String body) {
+        return post("/api/v1/auth/register")
+                .session((MockHttpSession) bootstrap.getRequest().getSession(false))
+                .header("X-XSRF-TOKEN", token(bootstrap))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(body);
     }
 }

@@ -1,36 +1,35 @@
 import { useState } from 'react';
-import { Alert, Button, Form, Input, Modal, Tag } from 'antd';
+import { Alert, Form, Input, Tag } from 'antd';
+import { Link } from 'react-router-dom';
 import { api } from '../services/api';
 import { useProjectQuery, useWorkspace } from '../context';
 import {
   CreateModal,
   DataTable,
   JsonField,
-  JsonView,
   ListToolbar,
-  PageHeader,
   PermissionButton,
   plusIcon,
   useListState,
 } from '../components/common';
+import { ListPage } from '../components/templates';
 import { ResourceSelect } from '../components/ResourceSelect';
 import { formatDate, parseObject } from '../lib/pipeline';
 import type { Suite } from '../services/contracts';
 
 export default function Suites() {
-  const { projectId } = useWorkspace();
+  const { projectId, can } = useWorkspace();
   const list = useListState();
-  const query = useProjectQuery(['suites', list.page, list.query], (p, signal) =>
-    api.suites(p, list.page, list.query, signal),
+  const query = useProjectQuery(['suites', list.page, list.query, list.pageSize], (p, signal) =>
+    api.suites(p, list.page, list.query, signal, list.pageSize),
   );
   const [open, setOpen] = useState(false);
-  const [detail, setDetail] = useState<Suite>();
   return (
     <>
-      <PageHeader
+      <ListPage
         title="评测套件"
         description="将固定数据版本与评判器组合为不可变的评测标准。"
-        action={
+        primaryAction={
           <PermissionButton
             permission="EVAL_WRITE"
             type="primary"
@@ -40,27 +39,43 @@ export default function Suites() {
             创建评测套件
           </PermissionButton>
         }
-      />
-      <section className="panel table-panel">
-        <ListToolbar
-          search={list.query}
-          onSearch={list.setQuery}
-          onRefresh={query.refetch}
-          refreshing={query.isFetching}
-        />
+        toolbar={
+          <ListToolbar
+            search={list.query}
+            onSearch={list.setQuery}
+            onRefresh={query.refetch}
+            refreshing={query.isFetching}
+          />
+        }
+      >
         <DataTable<Suite>
           query={query}
           page={list.page}
           setPage={list.setPage}
+          pageSize={list.pageSize}
+          setPageSize={list.setPageSize}
           emptyText="暂无评测套件，先发布 Eval/Gold 数据版本并注册评判器。"
+          emptyDescription="套件一经创建不可变；需要变更时请新建套件，并保留原始评测标准。"
+          emptyAction={
+            can('EVAL_WRITE') ? (
+              <PermissionButton
+                permission="EVAL_WRITE"
+                type="primary"
+                icon={plusIcon}
+                onClick={() => setOpen(true)}
+              >
+                创建评测套件
+              </PermissionButton>
+            ) : (
+              <span className="muted">需要评测写入权限，请联系项目管理员。</span>
+            )
+          }
           columns={[
             {
               title: '套件名称',
               dataIndex: 'name',
               render: (name, row) => (
-                <Button type="link" onClick={() => setDetail(row)}>
-                  {name}
-                </Button>
+                <Link to={`/suites/${encodeURIComponent(row.id)}`}>{name}</Link>
               ),
             },
             {
@@ -77,7 +92,7 @@ export default function Suites() {
             { title: '状态', render: () => <Tag color="blue">不可变</Tag> },
           ]}
         />
-      </section>
+      </ListPage>
       <CreateModal<
         {
           name: string;
@@ -135,14 +150,6 @@ export default function Suites() {
           </>
         )}
       </CreateModal>
-      <Modal
-        open={!!detail}
-        title={detail?.name}
-        onCancel={() => setDetail(undefined)}
-        footer={null}
-      >
-        {detail && <JsonView value={detail} />}
-      </Modal>
     </>
   );
 }

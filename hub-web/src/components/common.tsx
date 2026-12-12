@@ -3,7 +3,6 @@ import {
   Alert,
   App,
   Button,
-  Empty,
   Form,
   Input,
   Modal,
@@ -17,9 +16,14 @@ import {
 import { useMutation, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
 import { Database, Plus, RefreshCw, Search } from 'lucide-react';
 import type { EChartsOption } from 'echarts';
-import { useWorkspace, errorMessage } from '../context';
+import { useWorkspace, errorMessage, errorDetail } from '../context';
+import { BlockedAction, type BlockReason } from './BlockedAction';
 import type { Page, Status, Permission } from '../services/contracts';
 import { formatNumber } from '../lib/pipeline';
+import { statusMeta } from '../lib/labels';
+import { parseJsonObjectSafe } from '../lib/json';
+import { JsonEditor } from './JsonEditor';
+import { PAGE_SIZE_OPTIONS, useListQuery } from '../lib/listState';
 
 export function PageHeader({
   title,
@@ -41,37 +45,36 @@ export function PageHeader({
   );
 }
 
-const statusNames: Record<Status, [string, string]> = {
-  DRAFT: ['草稿', 'default'],
-  PENDING: ['待处理', 'default'],
-  QUEUED: ['排队中', 'gold'],
-  RUNNING: ['运行中', 'processing'],
-  PAUSED: ['已暂停', 'default'],
-  SUCCEEDED: ['已完成', 'success'],
-  FAILED: ['失败', 'error'],
-  CANCELLED: ['已取消', 'default'],
-  PUBLISHED: ['已发布', 'blue'],
-  PASSED: ['通过', 'success'],
-  BLOCKED: ['已阻断', 'error'],
-  ACTIVE: ['可用', 'success'],
-  DISABLED: ['已停用', 'default'],
-  APPROVED: ['已批准', 'success'],
-  REJECTED: ['已拒绝', 'error'],
-};
-
 export function StatusTag({ status }: { status: Status }) {
-  const [label, color] = statusNames[status];
-  return <Tag color={color}>{label}</Tag>;
+  const meta = statusMeta[status];
+  return <Tag color={meta.color}>{meta.label}</Tag>;
 }
 
-export function ErrorPanel({ error, retry }: { error: unknown; retry?: () => unknown }) {
+export function ErrorPanel({
+  error,
+  retry,
+  title = '数据加载失败',
+}: {
+  error: unknown;
+  retry?: () => unknown;
+  /** 保存等写操作使用「保存失败」，避免把写失败说成加载失败。 */
+  title?: string;
+}) {
   return (
     <Alert
       className="error-panel"
       showIcon
       type="error"
-      message="数据加载失败"
-      description={errorMessage(error)}
+      message={title}
+      description={
+        <div>
+          <p>{errorMessage(error)}</p>
+          <details className="error-detail">
+            <summary>技术详情</summary>
+            <pre>{errorDetail(error)}</pre>
+          </details>
+        </div>
+      }
       action={
         retry && (
           <Button size="small" onClick={() => retry()}>
@@ -121,13 +124,16 @@ export function EmptyState({
   title,
   description,
   action,
+  compact = false,
 }: {
   title: string;
   description?: string;
   action?: ReactNode;
+  /** 表格内空态使用紧凑版，避免一屏只剩留白。 */
+  compact?: boolean;
 }) {
   return (
-    <div className="empty-state">
+    <div className={`empty-state${compact ? ' empty-state--compact' : ''}`}>
       <div className="empty-icon">
         <Database size={27} strokeWidth={1.4} />
       </div>
@@ -140,30 +146,40 @@ export function EmptyState({
 
 export function PermissionButton({
   permission,
+  blockedReasons,
   ...props
-}: React.ComponentProps<typeof Button> & { permission: Permission }) {
+}: React.ComponentProps<typeof Button> & {
+  permission: Permission;
+  /** 除权限之外的其他禁用原因，统一进入可解释气泡。 */
+  blockedReasons?: BlockReason[];
+}) {
   const { can, ready } = useWorkspace();
-  return (
+  const missingPermission = !can(permission);
+  const reasons: BlockReason[] = [
+    ...(missingPermission ? [{ ok: false, text: '当前账号没有此操作权限' }] : []),
+    ...(blockedReasons ?? []),
+  ];
+  const blocked = props.disabled || !ready || missingPermission;
+  const button = (
     <Button
       {...props}
-      disabled={props.disabled || !ready || !can(permission)}
-      title={!can(permission) ? '当前账号没有此操作权限' : undefined}
+      disabled={blocked}
+      title={missingPermission ? '当前账号没有此操作权限' : undefined}
     />
+  );
+  if (!blocked) {
+    return button;
+  }
+  return (
+    <BlockedAction disabled reasons={reasons}>
+      {button}
+    </BlockedAction>
   );
 }
 
 export function useListState() {
-  const [page, setPage] = useState(1);
-  const [query, setQuery] = useState('');
-  return {
-    page,
-    setPage,
-    query,
-    setQuery: (value: string) => {
-      setPage(1);
-      setQuery(value);
-    },
-  };
+  // 兼容既有调用：内部改为 URL 驱动，返回、刷新与分享链接都能还原筛选。
+  return useListQuery();
 }
 
 export function ListToolbar({
@@ -181,6 +197,27 @@ export function ListToolbar({
 }) {
   const [input, setInput] = useState(search || '');
   useEffect(() => setInput(search || ''), [search]);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  // 输入 300ms 后再筛选，避免每敲一个字都发一次请求；回车仍立即触发。
+  const handleChange = (value: string) => {
+    setInput(value);
+    if (timer.current) {
+      clearTimeout(timer.current);
+    }
+    if (!value) {
+      onSearch?.('');
+      return;
+    }
+    timer.current = setTimeout(() => onSearch?.(value), 300);
+  };
+  useEffect(
+    () => () => {
+      if (timer.current) {
+        clearTimeout(timer.current);
+      }
+    },
+    [],
+  );
   return (
     <div className="list-toolbar">
       <div>
@@ -188,15 +225,16 @@ export function ListToolbar({
           <Input.Search
             prefix={<Search size={16} />}
             placeholder="按名称搜索"
+            aria-label="按名称搜索"
             allowClear
             value={input}
-            onChange={(event) => {
-              setInput(event.target.value);
-              if (!event.target.value) {
-                onSearch('');
+            onChange={(event) => handleChange(event.target.value)}
+            onSearch={(value) => {
+              if (timer.current) {
+                clearTimeout(timer.current);
               }
+              onSearch(value);
             }}
-            onSearch={onSearch}
             className="search-field"
           />
         )}
@@ -214,7 +252,11 @@ export function DataTable<T extends object>({
   columns,
   page,
   setPage,
+  pageSize,
+  setPageSize,
   emptyText = '暂无记录',
+  emptyDescription,
+  emptyAction,
   rowKey = 'id',
   ...props
 }: {
@@ -222,28 +264,54 @@ export function DataTable<T extends object>({
   columns: TableProps<T>['columns'];
   page: number;
   setPage: (page: number) => void;
+  /** 不传时沿用服务端返回的页大小，并隐藏页大小切换。 */
+  pageSize?: number;
+  setPageSize?: (pageSize: number) => void;
   emptyText?: string;
+  emptyDescription?: string;
+  /** 空态主行动（新增、发起评测等），仅在有权限时由调用方传入。 */
+  emptyAction?: ReactNode;
   rowKey?: TableProps<T>['rowKey'];
 } & Omit<TableProps<T>, 'dataSource' | 'columns' | 'pagination'>) {
+  const currentSize = pageSize ?? 20;
+  const changePage = (nextPage: number, nextSize: number) => {
+    if (setPageSize && nextSize !== currentSize) {
+      setPageSize(nextSize);
+      setPage(1);
+    } else {
+      setPage(nextPage);
+    }
+    // 翻页后回到列表顶部，避免停留在上一页的滚动位置。
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
   return (
     <QueryState query={query}>
       {(data) => (
         <Table<T>
           {...props}
+          size="small"
           rowKey={rowKey}
           columns={columns}
           dataSource={data.items}
           scroll={{ x: 'max-content' }}
           locale={{
-            emptyText: <Empty description={emptyText} image={Empty.PRESENTED_IMAGE_SIMPLE} />,
+            emptyText: (
+              <EmptyState
+                title={emptyText}
+                description={emptyDescription}
+                action={emptyAction}
+                compact
+              />
+            ),
           }}
           pagination={{
             current: page,
-            pageSize: data.pageSize,
+            pageSize: currentSize,
             total: data.total,
-            onChange: setPage,
-            showSizeChanger: false,
+            pageSizeOptions: PAGE_SIZE_OPTIONS.map(String),
+            showSizeChanger: !!setPageSize,
             showTotal: (total) => `共 ${formatNumber(total)} 条`,
+            onChange: changePage,
           }}
         />
       )}
@@ -258,28 +326,34 @@ export function JsonView({ value }: { value: unknown }) {
 export function JsonField({
   name = 'config',
   label = '参数配置',
+  required = true,
 }: {
   name?: string;
   label?: string;
+  /** 可选字段（如字段映射契约）允许留空。 */
+  required?: boolean;
 }) {
   return (
     <Form.Item
       name={name}
       label={label}
-      initialValue="{}"
+      initialValue={required ? '{}' : ''}
       rules={[
-        { required: true },
         {
           validator: async (_, value) => {
-            const data: unknown = JSON.parse(value);
-            if (!data || typeof data !== 'object' || Array.isArray(data)) {
-              throw new Error('请输入有效 JSON 对象');
+            const text = String(value ?? '');
+            if (!text.trim() && !required) {
+              return;
+            }
+            const parsed = parseJsonObjectSafe(text);
+            if (!parsed.ok) {
+              throw new Error(parsed.error);
             }
           },
         },
       ]}
     >
-      <Input.TextArea rows={5} spellCheck={false} className="code-input" />
+      <JsonEditor label={label} />
     </Form.Item>
   );
 }
@@ -292,6 +366,7 @@ export function CreateModal<T extends object, R>({
   children,
   initialValues,
   submitText = '创建',
+  successMessage,
   onSuccess,
   width = 560,
 }: {
@@ -302,6 +377,8 @@ export function CreateModal<T extends object, R>({
   children: ReactNode | ((form: FormInstance<T>) => ReactNode);
   initialValues?: Partial<T>;
   submitText?: string;
+  /** 异步操作需要自定义成功文案时传入（如「判定已提交」）。 */
+  successMessage?: string;
   onSuccess?: (result: R) => void;
   width?: number;
 }) {
@@ -337,7 +414,7 @@ export function CreateModal<T extends object, R>({
       if (currentProject.current !== context.projectId) {
         return;
       }
-      void message.success(`${submitText}成功`);
+      void message.success(successMessage ?? `${submitText}成功`);
       onSuccess?.(result);
       form.resetFields();
       onClose();
@@ -371,7 +448,7 @@ export function CreateModal<T extends object, R>({
         onFinish={(values) => operation.mutate(values)}
         disabled={operation.isPending}
       >
-        {error !== undefined && <ErrorPanel error={error} />}
+        {error !== undefined && <ErrorPanel title="保存失败" error={error} />}
         {typeof children === 'function' ? children(form) : children}
       </Form>
     </Modal>
@@ -397,6 +474,26 @@ export function NameFields() {
   );
 }
 
+/** 暗色下覆盖坐标轴网格与标签颜色；图表色板由页面传入，不在此改。 */
+function darkenAxis(value: any): any {
+  const fix = (item: any): any =>
+    item && typeof item === 'object'
+      ? {
+          ...item,
+          axisLine: {
+            ...item.axisLine,
+            lineStyle: { ...item.axisLine?.lineStyle, color: '#2c3646' },
+          },
+          axisLabel: { ...item.axisLabel, color: '#8f9cb0' },
+          splitLine: {
+            ...item.splitLine,
+            lineStyle: { ...item.splitLine?.lineStyle, color: '#242e3e' },
+          },
+        }
+      : item;
+  return Array.isArray(value) ? value.map(fix) : fix(value);
+}
+
 export function Chart({
   option,
   label,
@@ -408,24 +505,53 @@ export function Chart({
 }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    let disposed = false;
-    let instance: import('echarts').ECharts | undefined;
-    const observer = new ResizeObserver(() => instance?.resize());
-    if (ref.current) {
-      observer.observe(ref.current);
+    const element = ref.current;
+    if (!element) {
+      return;
     }
-    void import('../lib/charts').then(({ echarts }) => {
-      if (disposed || !ref.current) {
+    let disposed = false;
+    let started = false;
+    let instance: import('echarts').ECharts | undefined;
+    // 图表进入视口后才加载 echarts：首屏不需要图表的页面不再下载 500KB+ 的图表包。
+    const start = async () => {
+      if (started) {
         return;
       }
-      instance = echarts.init(ref.current);
+      started = true;
+      const { echarts } = await import('../lib/charts');
+      if (disposed || !element) {
+        return;
+      }
+      instance = echarts.init(element);
+      const source = option as any;
+      const dark = document.documentElement.dataset.theme === 'dark';
       instance.setOption({
-        ...option,
+        ...(dark
+          ? {
+              ...source,
+              xAxis: darkenAxis(source.xAxis),
+              yAxis: darkenAxis(source.yAxis),
+              legend: { ...source.legend, textStyle: { color: '#aab6c8' } },
+            }
+          : option),
         animation: !window.matchMedia('(prefers-reduced-motion: reduce)').matches,
       });
-    });
+      intersection.disconnect();
+    };
+    const intersection = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          void start();
+        }
+      },
+      { rootMargin: '200px' },
+    );
+    intersection.observe(element);
+    const observer = new ResizeObserver(() => instance?.resize());
+    observer.observe(element);
     return () => {
       disposed = true;
+      intersection.disconnect();
       observer.disconnect();
       instance?.dispose();
     };

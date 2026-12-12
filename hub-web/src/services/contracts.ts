@@ -428,6 +428,8 @@ export const suiteSchema = z.object({
 export const evalTaskSchema = runSchema.extend({
   suiteId: id,
   sutIds: z.array(id),
+  childStatuses: z.record(z.string(), statusSchema).optional(),
+  cancellable: z.boolean().optional(),
   completedSamples: count,
   totalSamples: count,
 });
@@ -645,6 +647,8 @@ export const overviewSchema = z.object({
   runningTaskCount: count,
   completedTaskCount: count,
   gatePassRate: z.number().min(0).max(1).nullable(),
+  gateStatsAvailable: z.boolean().optional(),
+  gateDecisionCount: count.optional(),
   recentTasks: z.array(overviewTaskSchema),
   recentTasksAvailable: z.boolean().optional(),
   activities: z.array(activitySchema),
@@ -699,7 +703,15 @@ export const memberWriteSchema = z.object({ email: z.email().max(200), role: pro
 
 export const memberRoleWriteSchema = z.object({ role: projectRoleSchema });
 
-export const createUserSchema = z.object({
+export const registrationEnabledSchema = z.boolean();
+export const registrationInviteRequestSchema = z.object({ email: z.email().max(200) });
+export const registrationInviteSchema = z.object({
+  email: z.email(),
+  code: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
+  expiresAt: timestamp,
+});
+
+export const registerSchema = z.object({
   username: z.string().regex(/^[A-Za-z0-9_.@-]{3,100}$/),
   name: z.string().trim().min(1).max(100),
   email: z.email().max(200),
@@ -711,8 +723,12 @@ export const createUserSchema = z.object({
       (value) => new TextEncoder().encode(value).length <= 72,
       '密码 UTF-8 长度不能超过 72 字节',
     ),
-  projectCreator: z.boolean(),
+  invitationCode: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
 });
+
+export const createUserSchema = registerSchema
+  .omit({ invitationCode: true })
+  .extend({ projectCreator: z.boolean() });
 
 export const errorSchema = z.object({
   code: z.string(),
@@ -822,6 +838,9 @@ export type Plugin = z.infer<typeof pluginSchema>;
 
 export type Status = z.infer<typeof statusSchema>;
 
+/** 项目角色，供界面文案字典与权限展示复用。 */
+export type ProjectRole = z.infer<typeof projectRoleSchema>;
+
 export type Page<T> = { items: T[]; total: number; page: number; pageSize: number };
 
 export const schemas = {
@@ -879,6 +898,7 @@ export const schemas = {
   ArenaCalibration: arenaCalibrationSchema,
   Feedback: feedbackWriteSchema,
   Overview: overviewSchema,
+  GateSummary: z.object({ passed: count, total: count }),
   Health: healthSchema,
   Member: memberSchema,
   MemberWrite: memberWriteSchema,
@@ -887,6 +907,10 @@ export const schemas = {
   QuotaWrite: quotaWriteSchema,
   AuditEvent: auditEventSchema,
   CreateUser: createUserSchema,
+  Register: registerSchema,
+  RegistrationEnabled: registrationEnabledSchema,
+  RegistrationInviteRequest: registrationInviteRequestSchema,
+  RegistrationInvite: registrationInviteSchema,
   ApiError: errorSchema,
   CreateProject: createProjectSchema,
   CreateDataset: createDatasetSchema,

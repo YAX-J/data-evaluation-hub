@@ -7,7 +7,6 @@ import {
   Form,
   Input,
   InputNumber,
-  Popconfirm,
   Select,
   Switch,
   Tag,
@@ -17,6 +16,7 @@ import { z } from 'zod';
 import { api } from '../services/api';
 import * as c from '../services/contracts';
 import { API_BASE } from '../services/http';
+import { RegistrationInvitations } from '../components/RegistrationInvitations';
 import { errorMessage, useProjectQuery, useWorkspace } from '../context';
 import {
   CreateModal,
@@ -27,13 +27,14 @@ import {
   PermissionButton,
   plusIcon,
 } from '../components/common';
+import { useDangerAction } from '../components/DangerAction';
 
-const roles = [
-  { value: 'PROJECT_ADMIN', label: '项目管理员' },
-  { value: 'DEVELOPER', label: '开发者' },
-  { value: 'EVALUATOR', label: '评测员' },
-  { value: 'VIEWER', label: '只读成员' },
-];
+import { projectRoleLabels } from '../lib/labels';
+
+/** 角色下拉选项统一取自文案字典，避免与面包屑、成员表出现两套叫法。 */
+const roles = (Object.keys(projectRoleLabels) as Array<keyof typeof projectRoleLabels>).map(
+  (value) => ({ value, label: projectRoleLabels[value] }),
+);
 
 /** 项目治理页面，所有操作权限与并发约束仍由服务端执行。 */
 export default function Settings() {
@@ -48,6 +49,8 @@ export default function Settings() {
   const [quotaOpen, setQuotaOpen] = useState(false);
   const [userOpen, setUserOpen] = useState(false);
   const [roleMember, setRoleMember] = useState<z.infer<typeof c.memberSchema>>();
+  /** 批量移除选中的成员 ID。 */
+  const [selectedMembers, setSelectedMembers] = useState<string[]>([]);
   useEffect(() => {
     setPage(1);
     setAuditPage(1);
@@ -55,6 +58,7 @@ export default function Settings() {
     setEdit(false);
     setQuotaOpen(false);
     setRoleMember(undefined);
+    setSelectedMembers([]);
   }, [projectId]);
   const health = useQuery({
     queryKey: ['health'],
@@ -90,10 +94,26 @@ export default function Settings() {
         client.removeQueries({ queryKey: ['project', input.project] });
         workspace.setProjectId((current) => (current === input.project ? '' : current));
       }
-      void message.success('操作成功');
+      void message.success(input.kind === 'archive' ? '项目已归档' : '成员已移除');
     },
-    onError: (error) => void message.error(errorMessage(error)),
   });
+  const danger = useDangerAction();
+
+  async function batchRemove() {
+    const results = await Promise.allSettled(
+      selectedMembers.map((id) => api.removeMember(projectId, id)),
+    );
+    const failed = results.filter((item) => item.status === 'rejected');
+    setSelectedMembers([]);
+    void client.invalidateQueries({ queryKey: ['project', projectId] });
+    if (failed.length) {
+      const first = failed[0] as PromiseRejectedResult;
+      throw new Error(
+        `已移除 ${results.length - failed.length} 人，${failed.length} 人失败：${errorMessage(first.reason)}`,
+      );
+    }
+    void message.success(`已移除 ${results.length} 名成员`);
+  }
   return (
     <>
       <PageHeader title="空间设置" description="管理项目资料、成员权限、资源配额和操作审计。" />
@@ -137,15 +157,22 @@ export default function Settings() {
             { key: 'description', label: '项目说明', children: project?.description || '—' },
           ]}
         />
-        <Popconfirm
-          title="归档该项目？"
-          description="归档后停止业务访问，历史资产与审计仍会保留。有未结算任务时不能归档。"
-          onConfirm={() => action.mutate({ kind: 'archive', project: projectId })}
+        <PermissionButton
+          danger
+          permission="PROJECT_MANAGE"
+          loading={action.isPending}
+          onClick={() =>
+            danger({
+              title: '归档项目？',
+              impact:
+                '归档后项目立即停止业务访问，成员无法再进入；历史资产与审计保留。该操作不可撤销。存在未结算任务时服务端会拒绝归档。',
+              okText: '归档项目',
+              onConfirm: () => action.mutateAsync({ kind: 'archive', project: projectId }),
+            })
+          }
         >
-          <PermissionButton danger permission="PROJECT_MANAGE" loading={action.isPending}>
-            归档项目
-          </PermissionButton>
-        </Popconfirm>
+          归档项目
+        </PermissionButton>
       </section>
       <section className="panel">
         <div className="section-heading">
@@ -179,18 +206,41 @@ export default function Settings() {
       <section className="panel">
         <div className="section-heading">
           <h2>项目成员</h2>
-          <PermissionButton
-            permission="PROJECT_MANAGE"
-            icon={plusIcon}
-            onClick={() => setOpen(true)}
-          >
-            添加成员
-          </PermissionButton>
+          <div className="inline-actions">
+            {selectedMembers.length > 0 && (
+              <PermissionButton
+                permission="PROJECT_MANAGE"
+                danger
+                onClick={() =>
+                  danger({
+                    title: `移除选中的 ${selectedMembers.length} 名成员？`,
+                    impact:
+                      '这些成员会立即失去本项目访问权限；他们的历史操作与审计记录保留。此操作不可批量撤销，需要时可再次添加。',
+                    okText: '移除成员',
+                    onConfirm: batchRemove,
+                  })
+                }
+              >
+                移除选中（{selectedMembers.length}）
+              </PermissionButton>
+            )}
+            <PermissionButton
+              permission="PROJECT_MANAGE"
+              icon={plusIcon}
+              onClick={() => setOpen(true)}
+            >
+              添加成员
+            </PermissionButton>
+          </div>
         </div>
         <DataTable
           query={members}
           page={page}
           setPage={setPage}
+          rowSelection={{
+            selectedRowKeys: selectedMembers,
+            onChange: (keys) => setSelectedMembers(keys as string[]),
+          }}
           columns={[
             { title: '姓名', dataIndex: 'name' },
             { title: '邮箱', dataIndex: 'email' },
@@ -210,21 +260,28 @@ export default function Settings() {
                   >
                     修改角色
                   </PermissionButton>
-                  <Popconfirm
-                    title="移除该成员？"
-                    onConfirm={() =>
-                      action.mutate({ kind: 'remove', subject: member.id, project: projectId })
+                  <PermissionButton
+                    permission="PROJECT_MANAGE"
+                    danger
+                    type="link"
+                    disabled={action.isPending}
+                    onClick={() =>
+                      danger({
+                        title: `移除成员「${member.name}」？`,
+                        impact:
+                          '移除后该成员立即失去本项目访问权限；TA 的历史操作与审计记录保留，重新加入需由管理员再次添加。',
+                        okText: '移除成员',
+                        onConfirm: () =>
+                          action.mutateAsync({
+                            kind: 'remove',
+                            subject: member.id,
+                            project: projectId,
+                          }),
+                      })
                     }
                   >
-                    <PermissionButton
-                      permission="PROJECT_MANAGE"
-                      danger
-                      type="link"
-                      disabled={action.isPending}
-                    >
-                      移除
-                    </PermissionButton>
-                  </Popconfirm>
+                    移除
+                  </PermissionButton>
                 </div>
               ),
             },
@@ -253,7 +310,10 @@ export default function Settings() {
         <section className="panel">
           <div className="section-heading">
             <h2>组织账号</h2>
-            <Button onClick={() => setUserOpen(true)}>创建账号</Button>
+            <div className="inline-actions">
+              <RegistrationInvitations />
+              <Button onClick={() => setUserOpen(true)}>创建账号</Button>
+            </div>
           </div>
           <p className="muted">
             创建账号后，再按邮箱添加到指定项目。组织账号管理权不会自动获得其他项目的访问权。

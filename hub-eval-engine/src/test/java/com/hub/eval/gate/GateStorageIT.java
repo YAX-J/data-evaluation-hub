@@ -123,6 +123,11 @@ class GateStorageIT {
                 assertEquals(4, audit.getRuleResults().size());
                 assertEquals(List.of("flagged"), audit.getBadcaseSampleIds());
                 assertEquals("abcdef0", service.audit("project", audit.getId(), read).getCommitSha());
+                var summary = service.summary("project", read);
+                assertEquals(0, summary.getPassed());
+                assertEquals(1, summary.getTotal());
+                assertThrows(HubException.class, () -> service.summary("foreign", read));
+                assertEquals(0, service.summary("foreign", http("foreign", Permission.PROJECT_READ)).getTotal());
 
                 policy.setEnabled(false);
                 service.save("project", saved.getId(), policy, write);

@@ -7,9 +7,98 @@
     <meta name="description" content="数据资产、加工流水线与自动化评测的统一工作台" />
     <title>数据·评测中心</title>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <!-- 首帧前确定主题，避免暗色用户看到白屏闪烁；构建产物不做内联转换。 -->
+    <script>
+      (function () {
+        try {
+          var mode = localStorage.getItem('hub:theme') || 'system';
+          var dark =
+            mode === 'dark' ||
+            (mode === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+          if (dark) {
+            document.documentElement.dataset.theme = 'dark';
+            var meta = document.querySelector('meta[name="theme-color"]');
+            if (meta) {
+              meta.setAttribute('content', '#141a24');
+            }
+            var style = document.createElement('style');
+            style.textContent = 'html{background:#141a24}';
+            document.head.appendChild(style);
+          }
+        } catch (error) {
+          /* 存储不可用时保持浅色。 */
+        }
+      })();
+    </script>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <!-- 首帧骨架：在任何 JS 下载/解析前先绘制，React 挂载后自动替换。 -->
+      <div class="boot-skeleton" aria-hidden="true">
+        <div class="boot-rail"></div>
+        <div class="boot-main">
+          <div class="boot-line w40"></div>
+          <div class="boot-line w70"></div>
+          <div class="boot-card"></div>
+        </div>
+      </div>
+    </div>
+    <style>
+      .boot-skeleton {
+        display: flex;
+        min-height: 100vh;
+        background: #f4f6fa;
+      }
+      .boot-rail {
+        width: 228px;
+        background: #fff;
+        border-right: 1px solid #e4e9f2;
+      }
+      .boot-main {
+        flex: 1;
+        padding: 88px 32px;
+      }
+      .boot-line {
+        height: 16px;
+        border-radius: 4px;
+        background: #e7ecf5;
+        margin-bottom: 14px;
+      }
+      .boot-line.w40 {
+        width: 40%;
+      }
+      .boot-line.w70 {
+        width: 70%;
+      }
+      .boot-card {
+        height: 320px;
+        margin-top: 28px;
+        border-radius: 8px;
+        background: #fff;
+        border: 1px solid #e4e9f2;
+      }
+      @media (prefers-color-scheme: dark) {
+        .boot-skeleton {
+          background: #141a24;
+        }
+        .boot-rail {
+          background: #1b222e;
+          border-color: #2c3646;
+        }
+        .boot-line {
+          background: #242e3c;
+        }
+        .boot-card {
+          background: #1b222e;
+          border-color: #2c3646;
+        }
+      }
+      @media (max-width: 800px) {
+        .boot-rail {
+          display: none;
+        }
+      }
+    </style>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

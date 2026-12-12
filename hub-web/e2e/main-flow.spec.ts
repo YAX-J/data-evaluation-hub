@@ -11,6 +11,7 @@ const skipReason = `缺少 E2E 环境变量：${requiredEnv
 const fixture = fileURLToPath(new URL('./fixtures/eval-sample.jsonl', import.meta.url));
 
 let projectName = '';
+let projectId = '';
 let datasetName = '';
 let versionName = '';
 let pipelineName = '';
@@ -21,16 +22,18 @@ let evaluationName = '';
 test.describe.configure({ mode: 'serial' });
 
 async function login(page: Page) {
-  const loginButton = page.getByRole('banner').getByRole('button', { name: '登录', exact: true });
+  const account = page.getByRole('textbox', { name: '账号' });
   const connected = page.getByText('已连接控制面', { exact: true });
-  await expect(loginButton.or(connected)).toBeVisible();
-  if (await loginButton.isVisible()) {
-    await loginButton.click();
-    const dialog = page.getByRole('dialog', { name: '登录数据·评测中心' });
-    await dialog.getByLabel('账号').fill(process.env.E2E_USERNAME!);
-    await dialog.getByLabel('密码').fill(process.env.E2E_PASSWORD!);
-    await dialog.getByRole('button', { name: /^登\s*录$/ }).click();
-    await expect(dialog).toBeHidden();
+  await expect(account.or(connected)).toBeVisible();
+  // 未登录时整页是登录页（不再有弹窗），登录成功后才挂载工作台。
+  if (await account.isVisible().catch(() => false)) {
+    await account.fill(process.env.E2E_USERNAME!);
+    await page.getByLabel('密码').fill(process.env.E2E_PASSWORD!);
+    await page
+      .getByRole('main', { name: '登录' })
+      .getByRole('button', { name: /^登\s*录$/ })
+      .click();
+    await expect(account).toBeHidden();
   }
   await expect(connected).toBeVisible();
 }
@@ -61,8 +64,8 @@ async function visibleOption(page: Page, picker: Locator, option: string | RegEx
     .filter({ has: page.getByText(option, { exact: typeof option === 'string' }) });
 }
 
-async function selectByLabel(page: Page, label: string, option: string | RegExp) {
-  const picker = page.getByRole('combobox', { name: new RegExp(`${label}$`) });
+async function selectByLabel(page: Page, label: string, option: string | RegExp, scope?: Locator) {
+  const picker = (scope ?? page).getByRole('combobox', { name: new RegExp(`${label}$`) });
   await expect(picker).toBeEnabled();
   await picker.press('ArrowDown');
   await (await visibleOption(page, picker, option)).click();
@@ -79,7 +82,14 @@ test('登录、创建独立项目并登记运行插件', async ({ page }) => {
   await page.getByRole('combobox', { name: '当前项目空间' }).press('ArrowDown');
   await page.getByRole('button', { name: /新建项目空间/ }).click();
   await page.getByLabel('名称').fill(projectName);
+  const created = page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname === '/api/v1/projects' &&
+      response.request().method() === 'POST' &&
+      response.ok(),
+  );
   await page.getByRole('button', { name: /^创\s*建$/ }).click();
+  projectId = (await (await created).json()).id;
   await expect(page.getByText('创建成功')).toBeVisible();
   await expectSelectedProject(page);
 
@@ -105,9 +115,10 @@ test('导入、审核并发布数据集版本', async ({ page }) => {
   await selectProject(page);
   datasetName = `E2E 数据集 ${Date.now()}`;
   versionName = `v-${Date.now()}`;
-  await page.getByRole('button', { name: '注册数据集' }).click();
-  await page.getByLabel('名称').fill(datasetName);
-  await page.getByRole('button', { name: /^创\s*建$/ }).click();
+  await page.locator('.page-actions').getByRole('button', { name: '注册数据集' }).click();
+  const register = page.getByRole('dialog', { name: '注册数据集' });
+  await register.getByLabel('名称', { exact: true }).fill(datasetName);
+  await register.getByRole('button', { name: /^创\s*建$/ }).click();
   await page.getByRole('link', { name: datasetName }).click();
   await page.getByRole('button', { name: '导入新版本' }).click();
   await page.locator('input[type="file"]').setInputFiles(fixture);
@@ -118,29 +129,27 @@ test('导入、审核并发布数据集版本', async ({ page }) => {
     .filter({ has: page.getByText(versionName, { exact: true }) });
   const row = page.locator('.ant-table-tbody .ant-table-row').filter({ has: versionCell });
   await expect(row).toBeVisible({ timeout: 120_000 });
-  await row.getByRole('button', { name: '防泄漏扫描' }).click({ timeout: 120_000 });
-  const scan = page.getByRole('dialog', { name: '自动防泄漏扫描' });
-  await scan.getByRole('button', { name: '开始扫描' }).click();
-  await expect(scan.getByText('通过', { exact: true })).toBeVisible({ timeout: 120_000 });
-  await expect(scan.getByText('SUCCEEDED', { exact: true })).toBeVisible({ timeout: 120_000 });
-  await scan.getByRole('button', { name: 'Close' }).click();
-  await expect(scan).toBeHidden();
-
-  await expect(row.getByRole('button', { name: '人工复核' })).toBeEnabled({
-    timeout: 120_000,
-  });
-  await row.getByRole('button', { name: '人工复核' }).click();
-  await selectByLabel(page, '隐私复核', '通过');
-  await page.getByRole('checkbox', { name: /不含 PII 敏感字段/ }).check();
-  await selectByLabel(page, '防泄漏复核', '通过');
-  await page
+  await row.getByRole('button', { name: '发布向导' }).click({ timeout: 120_000 });
+  const wizard = page.getByRole('dialog', { name: '发布版本向导' });
+  const next = wizard.getByRole('button', { name: '下一步' });
+  const scan = wizard.getByRole('button', { name: /开始防泄漏扫描|重新发起扫描/ });
+  await expect(scan.or(wizard.getByText('样本量', { exact: true }))).toBeVisible();
+  if (!(await scan.isVisible())) {
+    await expect(next).toBeEnabled({ timeout: 120_000 });
+    await next.click();
+  }
+  await scan.click();
+  await expect(next).toBeEnabled({ timeout: 120_000 });
+  await next.click();
+  await selectByLabel(page, '隐私复核', '通过', wizard);
+  await wizard.getByRole('radio', { name: '人工确认无敏感字段' }).check();
+  await wizard.getByRole('checkbox', { name: /不含 PII 敏感字段/ }).check();
+  await selectByLabel(page, '防泄漏复核', '通过', wizard);
+  await wizard
     .getByLabel('复核依据')
     .fill('E2E 自动化：已核对真实导入数据不含敏感字段且防泄漏通过。');
-  await page.getByRole('button', { name: '记录审核' }).click();
-  const publish = row.getByRole('button', { name: /^发\s*布$/ });
-  await expect(publish).toBeEnabled();
-  await publish.click();
-  await page.getByRole('button', { name: '发布版本' }).click();
+  await next.click();
+  await wizard.getByRole('button', { name: '发布版本' }).click();
   await expect(row.getByText('已发布', { exact: true })).toBeVisible();
 });
 
@@ -173,39 +182,42 @@ test('登记 SUT 与评测套件并发起评测', async ({ page }) => {
   await page.goto('/suts');
   await selectProject(page);
   sutName = `E2E SUT ${Date.now()}`;
-  await page.getByRole('button', { name: '注册被测对象' }).click();
-  await page.getByLabel('名称').fill(sutName);
+  await page.locator('.page-actions').getByRole('button', { name: '注册被测对象' }).click();
+  await page
+    .getByRole('dialog', { name: '注册被测对象' })
+    .getByLabel('名称', { exact: true })
+    .fill(sutName);
   await page.getByLabel('服务版本').fill('1.0.0');
   await selectByLabel(page, '协议适配器', /http-rest/);
   await page.getByLabel('服务地址').fill(process.env.E2E_SUT_ENDPOINT!);
-  await page.getByLabel('参数配置').fill('{}');
   await page.getByRole('button', { name: /^创\s*建$/ }).click();
   await expect(page.getByText('创建成功')).toBeVisible();
 
   await page.goto('/suites');
   suiteName = `E2E 套件 ${Date.now()}`;
-  await page.getByRole('button', { name: '创建评测套件' }).click();
+  await page.locator('.page-actions').getByRole('button', { name: '创建评测套件' }).click();
   await page.getByLabel('套件名称').fill(suiteName);
   await selectByLabel(page, '数据集', datasetName);
   await selectByLabel(page, '已发布的评测数据版本', new RegExp(versionName));
   await selectByLabel(page, '评判器', /exact-match/);
-  await page.getByLabel('评判器参数与裁判配置').fill('{}');
   await page.getByRole('button', { name: /^创\s*建$/ }).click();
   await expect(page.getByText('创建成功')).toBeVisible();
 
   await page.goto('/evaluations');
   evaluationName = `E2E 评测 ${Date.now()}`;
-  await page.getByRole('button', { name: '发起评测' }).click();
-  await page.getByLabel('任务名称').fill(evaluationName);
-  await selectByLabel(page, '评测套件', suiteName);
-  await selectByLabel(page, '被测对象版本', new RegExp(sutName));
-  await page.getByRole('combobox', { name: '被测对象版本' }).press('Escape');
-  await page
-    .getByRole('dialog', { name: '发起评测任务' })
-    .getByRole('button', { name: '发起评测', exact: true })
-    .click();
-  await expect(page.getByText(evaluationName)).toBeVisible();
-  await expect(page.getByText('已完成').first()).toBeVisible({ timeout: 300_000 });
+  await page.locator('.page-actions').getByRole('button', { name: '发起评测' }).click();
+  const wizard = page.getByRole('dialog', { name: '发起评测任务' });
+  const next = wizard.getByRole('button', { name: '下一步' });
+  await wizard.getByLabel('任务名称').fill(evaluationName);
+  await selectByLabel(page, '评测套件', suiteName, wizard);
+  await next.click();
+  await selectByLabel(page, '被测对象版本（可多选）', new RegExp(sutName), wizard);
+  await wizard.getByRole('combobox', { name: /被测对象版本/ }).press('Escape');
+  await next.click();
+  await next.click();
+  await wizard.getByRole('button', { name: '发起评测', exact: true }).click();
+  await expect(page.getByRole('heading', { name: evaluationName })).toBeVisible();
+  await expect(page.getByRole('tab', { name: '评测报告' })).toBeVisible({ timeout: 300_000 });
 });
 
 test('查看报告、数据集 Diff 与门禁审计', async ({ page }) => {
@@ -214,8 +226,21 @@ test('查看报告、数据集 Diff 与门禁审计', async ({ page }) => {
   await selectProject(page);
   await expect(page.getByRole('link', { name: evaluationName })).toBeVisible();
   await page.getByRole('link', { name: evaluationName }).click();
-  await expect(page.getByText('多模型能力雷达')).toBeVisible();
+  await expect(page.getByRole('heading', { name: '多维评测结果' })).toBeVisible();
   await expect(page.getByRole('tab', { name: '难例与回流' })).toBeVisible();
+  const exportLink = page.getByRole('link', { name: '下载逐样本 JSONL' });
+  await expect(exportLink).toBeVisible();
+  const file = await page.request.get(
+    new URL((await exportLink.getAttribute('href'))!, page.url()).href,
+  );
+  expect(file.ok()).toBeTruthy();
+  expect(
+    (await file.text())
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line).sampleId)
+      .sort(),
+  ).toEqual(['e2e-1', 'e2e-2']);
 
   await page.goto('/datasets');
   await page.getByRole('link', { name: datasetName }).click();
@@ -227,4 +252,9 @@ test('查看报告、数据集 Diff 与门禁审计', async ({ page }) => {
   await expect(page.getByText('CI Webhook 绑定由部署侧配置')).toBeVisible();
   await page.getByRole('tab', { name: '判定记录' }).click();
   await expect(page.getByText('判定记录')).toBeVisible();
+  const overview = await page.request.get(
+    new URL(`/api/v1/projects/${projectId}/overview`, page.url()).href,
+  );
+  expect(overview.ok()).toBeTruthy();
+  expect(await overview.json()).toMatchObject({ gateStatsAvailable: true, gateDecisionCount: 0 });
 });

@@ -11,6 +11,7 @@ import com.hub.core.enums.GateStatus;
 import com.hub.core.exception.HubException;
 import com.hub.core.vo.common.PageVO;
 import com.hub.core.vo.gate.GateAuditVO;
+import com.hub.core.vo.gate.GateSummaryVO;
 import com.hub.core.vo.gate.GateConfigurationVO;
 import com.hub.core.vo.gate.GateRuleResult;
 import java.sql.ResultSet;
@@ -179,6 +180,22 @@ public class GateStore {
         Long total = jdbc.queryForObject("SELECT count(*) FROM gate_executions WHERE project_id = :project",
                 params, Long.class);
         return new PageVO<>(items, total, page, size);
+    }
+
+    /**
+     * 聚合项目在 UTC 统计区间内的真实完成判定。
+     *
+     * @param project 项目。
+     * @param from 包含该时刻。
+     * @param to 排除该时刻。
+     * @return 通过次数及总次数。
+     */
+    public GateSummaryVO summary(String project, OffsetDateTime from, OffsetDateTime to) {
+        return jdbc.queryForObject("""
+                SELECT count(*) FILTER (WHERE status = 'PASS') AS passed, count(*) AS total
+                FROM gate_executions WHERE project_id = :project AND evaluated_at >= :from AND evaluated_at < :to
+                """, Map.of("project", project, "from", from, "to", to),
+                (row, index) -> new GateSummaryVO(row.getLong("passed"), row.getLong("total")));
     }
 
     /**

@@ -96,6 +96,7 @@ import org.springframework.transaction.support.TransactionTemplate;
         properties = {
             "hub.clients.enabled=false",
             "hub.governance.secure-cookies=false",
+            "hub.governance.self-registration-enabled=true",
             "hub.governance.bootstrap-enabled=true",
             "hub.governance.bootstrap-username=root-admin",
             "hub.governance.bootstrap-name=测试管理员",
@@ -274,6 +275,45 @@ class GovernanceHttpIT {
         expect(401, forged);
         expect(204, send(anonymous, "POST", "/api/v1/auth/logout", null, true, false));
         expect(401, send(anonymous, "GET", "/api/v1/auth/me", null, false, false));
+    }
+
+    /**
+     * 真实 PostgreSQL 持久化普通账号及注册限流计数，并验证新账号登录权限。
+     *
+     * @throws Exception HTTP 调用失败。
+     */
+    @Test
+    void selfRegistrationPersistsAccountAndCountsConflicts() throws Exception {
+        var anonymous = browser();
+        String username = "signup-" + UUID.randomUUID();
+        String email = username + "@example.test";
+        var invitation = expect(201, send(admin, "POST", "/api/v1/users/registration-invitations",
+                Map.of("email", email), true, false));
+        var values = Map.of(
+                "username", username,
+                "name", "注册用户",
+                "email", email,
+                "password", PASSWORD,
+                "invitationCode", invitation.path("code").asText());
+        String path = "/api/v1/auth/register";
+
+        expect(401, send(anonymous, "GET", "/api/v1/auth/me", null, false, false));
+        var wrongEmail = new HashMap<>(values);
+        wrongEmail.put("email", "different@example.test");
+        expect(403, send(anonymous, "POST", path, wrongEmail, true, false));
+        var account = expect(201, send(anonymous, "POST", path, values, true, false));
+        assertEquals(0, account.path("permissions").size());
+
+        for (int attempt = 0; attempt < 8; attempt++) {
+            expect(403, send(anonymous, "POST", path, values, true, false));
+        }
+        expect(429, send(anonymous, "POST", path, values, true, false));
+
+        login(anonymous, username);
+        var projects = expect(200, send(anonymous, "GET", "/api/v1/projects", null, false, false));
+        assertEquals(0, projects.path("total").asInt(-1));
+        expect(403, send(anonymous, "POST", "/api/v1/users/registration-invitations",
+                Map.of("email", email), true, false));
     }
 
     /**

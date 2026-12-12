@@ -46,8 +46,8 @@ import org.springframework.stereotype.Service;
 @RequiredArgsConstructor
 public class EvaluationService {
 
-    /** 状态过滤每批读取的父运行数，每批最多对应 256 个子任务。 */
-    private static final int FILTER_BATCH_SIZE = 32;
+    /** 控制面不会再次转换的推理状态。 */
+    private static final Set<TaskStatus> CLOSED = Set.of(TaskStatus.SUCCEEDED, TaskStatus.FAILED, TaskStatus.CANCELLED);
 
     /** 评测持久化。 */
     private final EvaluationStore store;
@@ -134,6 +134,19 @@ public class EvaluationService {
         ProjectAuthorizationFilter.require(http, project, Permission.PROJECT_READ);
         return new PageVO<>(store.suites(project, query, size, (long) (page - 1) * size),
                 store.count(project, query, true), page, size);
+    }
+
+    /**
+     * 按稳定标识读取项目内任意不可变套件。
+     *
+     * @param project 项目。
+     * @param id 套件标识。
+     * @param http 当前请求。
+     * @return 已授权套件。
+     */
+    public EvalSuiteVO suite(String project, String id, HttpServletRequest http) {
+        ProjectAuthorizationFilter.require(http, project, Permission.PROJECT_READ);
+        return store.suite(project, id);
     }
 
     /**
@@ -293,34 +306,38 @@ public class EvaluationService {
      */
     public PageVO<EvalRunVO> runs(
             String project, int page, int size, String query, TaskStatus status, HttpServletRequest http) {
+        return runs(project, page, size, query, status, null, null, http);
+    }
+
+    /**
+     * 先用持久化状态和资源标识过滤，再按页批量读取子任务进度。
+     *
+     * @param project 项目。
+     * @param page 页码。
+     * @param size 页大小。
+     * @param query 搜索词。
+     * @param status 可选状态，使用最近的后台观测。
+     * @param suiteId 可选的精确套件标识。
+     * @param sutId 可选的精确被测版本标识。
+     * @param http 当前请求。
+     * @return 评测任务与总数。
+     */
+    public PageVO<EvalRunVO> runs(String project, int page, int size, String query, TaskStatus status,
+            String suiteId, String sutId, HttpServletRequest http) {
         ProjectAuthorizationFilter.require(http, project, Permission.PROJECT_READ);
-        long first = (long) (page - 1) * size;
-        if (status == TaskStatus.SUCCEEDED) {
-            var completed = store.succeeded(project, query, page, size);
-            return new PageVO<>(views(project, completed.getItems(), http), completed.getTotal(), page, size);
-        }
-        if (status == null) {
-            var runs = store.runs(project, query, size, first);
+        if (status == null && suiteId == null && sutId == null) {
+            var runs = store.runs(project, query, size, (page - 1L) * size);
             return new PageVO<>(views(project, runs, http), store.count(project, query, false), page, size);
         }
-
-        var matches = new ArrayList<EvalRunVO>(size);
-        long total = 0;
-        // 精确总量以实时父级状态为准。固定批次扫描，不把项目历史一次性读入内存。
-        for (long offset = 0; ; offset += FILTER_BATCH_SIZE) {
-            var batch = store.runs(project, query, FILTER_BATCH_SIZE, offset);
-            for (var run : views(project, batch, http)) {
-                if (run.getStatus() == status) {
-                    if (total >= first && matches.size() < size) {
-                        matches.add(run);
-                    }
-                    total++;
-                }
-            }
-            if (batch.size() < FILTER_BATCH_SIZE) {
-                return new PageVO<>(matches, total, page, size);
-            }
+        var matched = status == TaskStatus.SUCCEEDED && suiteId == null && sutId == null
+                ? store.succeeded(project, query, page, size)
+                : store.runsPage(project, query, status, suiteId, sutId, page, size);
+        var rows = views(project, matched.getItems(), http);
+        if (status != null) {
+            // 页内采用筛选所用的投影版本；详情仍返回实时状态。
+            rows.forEach(row -> row.setStatus(status));
         }
+        return new PageVO<>(rows, matched.getTotal(), page, size);
     }
 
     /**
@@ -335,6 +352,12 @@ public class EvaluationService {
     public EvalRunVO command(String project, String id, String action, HttpServletRequest http) {
         ProjectAuthorizationFilter.require(http, project, Permission.EVAL_WRITE);
         var run = store.run(project, id);
+        if (EvaluationStore.CANCELLED_SUBMISSION.equals(run.getSubmissionError())) {
+            return views(project, List.of(run), http).getFirst();
+        }
+        if ("cancel".equals(action) && incomplete(run)) {
+            return cancelIncomplete(project, run, http);
+        }
         if ("resume".equals(action) && run.getSubmissionError() != null
                 && run.getChildren().size() < run.getRequest().getSutIds().size()) {
             // 子任务的幂等键按提交者隔离，恢复必须保留原提交身份。
@@ -344,16 +367,66 @@ public class EvaluationService {
             var body = run.getRequest();
             return dispatch(project, run, verifiedSuite(project, body.getSuiteId(), http), samplingPercent(body), http);
         }
-        var terminal = Set.of(TaskStatus.SUCCEEDED, TaskStatus.FAILED, TaskStatus.CANCELLED);
         String cookie = http.getHeader("Cookie");
         for (String child : run.getChildren().values()) {
             var status = control.taskState(cookie, project, child).getStatus();
-            if ((action.equals("cancel") && !terminal.contains(status))
+            if ((action.equals("cancel") && !CLOSED.contains(status))
                     || (action.equals("resume") && status == TaskStatus.PAUSED)) {
                 control.taskCommand(cookie, http.getHeader("X-XSRF-TOKEN"), project, child, action);
             }
         }
+        store.scheduleReconciliation(project, id);
         return views(project, List.of(run), http).getFirst();
+    }
+
+    /**
+     * 串行取消已接收的推理任务，并禁止继续分发其余被测版本。
+     *
+     * @param project 已授权项目。
+     * @param run 部分分发失败的评测快照。
+     * @param http 当前操作者会话。
+     * @return 已重读的取消状态。
+     */
+    private EvalRunVO cancelIncomplete(String project, EvalRunSnapshot run, HttpServletRequest http) {
+        String id = run.getId();
+        var token = UUID.randomUUID();
+        if (!store.beginDispatch(project, id, token)) {
+            throw new HubException(ErrorCode.CONFLICT, "评测正在分发或取消，请稍后重试");
+        }
+        try {
+            var observations = control.evaluationChildren(authorization.getInternalToken(), project,
+                    new ReportTaskScopeRequest(List.of(id)));
+            var accepted = EvaluationReconciler.matchingChildren(store.submitter(project, id), run, observations);
+            accepted.values().forEach(child -> store.link(project, id, child.getTargetId(), child.getId()));
+            String cookie = http.getHeader("Cookie");
+            for (var child : store.run(project, id).getChildren().values()) {
+                if (!store.renewDispatch(project, id, token)) {
+                    throw new HubException(ErrorCode.CONFLICT, "取消租约已过期，请重试");
+                }
+                if (!CLOSED.contains(control.taskState(cookie, project, child).getStatus())) {
+                    control.taskCommand(cookie, http.getHeader("X-XSRF-TOKEN"), project, child, "cancel");
+                }
+            }
+            store.finishCancelledDispatch(project, id, token);
+        } catch (RuntimeException failure) {
+            try {
+                store.finishDispatch(project, id, token, true);
+            } catch (RuntimeException releaseFailure) {
+                failure.addSuppressed(releaseFailure);
+            }
+            throw failure;
+        }
+        return readRun(project, id, http);
+    }
+
+    /**
+     * 判断父任务是否还缺少已持久化的子任务关联。
+     *
+     * @param run 固定快照。
+     * @return 是否为部分分发失败。
+     */
+    private boolean incomplete(EvalRunSnapshot run) {
+        return run.getSubmissionError() != null && run.getChildren().size() < run.getRequest().getSutIds().size();
     }
 
     /**
@@ -407,30 +480,54 @@ public class EvaluationService {
         var children = body.getSutIds().stream().map(run.getChildren()::get)
                 .filter(Objects::nonNull).map(observations::get).toList();
         var states = children.stream().map(TaskRunVO::getStatus).collect(Collectors.toSet());
-        var status = states.contains(TaskStatus.RUNNING) ? TaskStatus.RUNNING : TaskStatus.QUEUED;
-        boolean incomplete = children.size() < body.getSutIds().size() && run.getSubmissionError() != null;
-        if (incomplete) {
-            status = TaskStatus.FAILED;
-        } else if (children.size() == body.getSutIds().size() && !states.contains(TaskStatus.QUEUED)
-                && !states.contains(TaskStatus.PENDING) && !states.contains(TaskStatus.RUNNING)) {
-            if (states.contains(TaskStatus.PAUSED)) {
-                status = TaskStatus.PAUSED;
-            } else if (states.contains(TaskStatus.FAILED)) {
-                status = TaskStatus.FAILED;
-            } else if (states.contains(TaskStatus.CANCELLED)) {
-                status = TaskStatus.CANCELLED;
-            } else {
-                status = TaskStatus.SUCCEEDED;
-            }
-        }
+        boolean cancelled = EvaluationStore.CANCELLED_SUBMISSION.equals(run.getSubmissionError());
+        boolean incomplete = !cancelled && incomplete(run);
+        var status = aggregateStatus(states, children.size() == body.getSutIds().size(), incomplete, cancelled);
         return EvalRunVO.builder().id(run.getId()).name(body.getName()).suiteId(body.getSuiteId())
                 .sutIds(body.getSutIds()).status(status).createdAt(run.getCreatedAt())
                 .progress(children.stream().mapToInt(TaskRunVO::getProgress).sum() / body.getSutIds().size())
                 .completedSamples(metricTotal(children, "completed")).totalSamples(metricTotal(children, "total"))
+                .cancellable(!cancelled && (incomplete || states.stream().anyMatch(state -> !CLOSED.contains(state))))
+                .childStatuses(run.getChildren().entrySet().stream().collect(Collectors.toMap(
+                        Map.Entry::getKey, entry -> observations.get(entry.getValue()).getStatus())))
                 .error(incomplete ? run.getSubmissionError()
                         : children.stream().map(TaskRunVO::getError).filter(Objects::nonNull).findFirst().orElse(null))
                 .updatedAt(children.stream().map(TaskRunVO::getUpdatedAt).filter(Objects::nonNull)
                         .max(OffsetDateTime::compareTo).orElse(run.getCreatedAt())).build();
+    }
+
+    /**
+     * 详情和后台索引沿用同一组父状态规则。
+     *
+     * @param states 已观测子任务状态。
+     * @param complete 是否已观测全部预期版本。
+     * @param incomplete 已确认本次分发缺少子任务。
+     * @param cancelled 部分分发已经取消。
+     * @return 权威观测对应的父状态。
+     */
+    static TaskStatus aggregateStatus(Set<TaskStatus> states, boolean complete, boolean incomplete, boolean cancelled) {
+        if (cancelled) {
+            return states.stream().allMatch(CLOSED::contains) ? TaskStatus.CANCELLED : TaskStatus.RUNNING;
+        }
+        if (incomplete) {
+            return TaskStatus.FAILED;
+        }
+        if (states.contains(TaskStatus.RUNNING)) {
+            return TaskStatus.RUNNING;
+        }
+        if (!complete || states.contains(TaskStatus.QUEUED)) {
+            return TaskStatus.QUEUED;
+        }
+        if (states.contains(TaskStatus.PENDING)) {
+            return TaskStatus.PENDING;
+        }
+        if (states.contains(TaskStatus.PAUSED)) {
+            return TaskStatus.PAUSED;
+        }
+        if (states.contains(TaskStatus.FAILED)) {
+            return TaskStatus.FAILED;
+        }
+        return states.contains(TaskStatus.CANCELLED) ? TaskStatus.CANCELLED : TaskStatus.SUCCEEDED;
     }
 
     /**

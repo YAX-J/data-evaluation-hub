@@ -3,6 +3,12 @@ package com.hub.eval.analytics;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 import com.hub.core.enums.ErrorCode;
 import com.hub.core.exception.HubException;
 import java.util.List;
@@ -19,10 +25,10 @@ import org.springframework.stereotype.Repository;
 @RequiredArgsConstructor
 public class ReportQueries {
 
-    /** 所有查询固定作用域且显式 FINAL，以即时排除较旧修订。 */
+    /** 用排序键先裁剪无关块；FINAL 仍负责排除同一样本的较旧修订。 */
     private static final String SCOPE = """
             FROM eval_sample_results FINAL
-            WHERE project_id = {project:String} AND eval_task_id IN splitByChar(',', {tasks:String})
+            PREWHERE project_id = {project:String} AND eval_task_id IN splitByChar(',', {tasks:String})
             """;
 
     /** 优先读取展示值，保留结构化响应，节选由展示层明确标注。 */
@@ -175,17 +181,43 @@ public class ReportQueries {
      */
     public List<JsonNode> metrics(String project, List<String> tasks) {
         return rows("""
-                WITH latest AS (SELECT eval_task_id, target_id, scores
+                WITH latest AS (SELECT eval_task_id, target_id, mapKeys(scores) AS score_keys, mapValues(scores) AS score_values
                 """ + SCOPE + """
-                ), aggregated AS (
-                    SELECT eval_task_id, target_id, avgMap(scores) AS means, countMap(scores) AS sizes,
-                        stddevSampMap(scores) AS deviations
-                    FROM latest GROUP BY eval_task_id, target_id
-                ) SELECT eval_task_id, target_id, metric, means[metric] AS value, sizes[metric] AS size,
-                    deviations[metric] AS deviation
-                FROM aggregated ARRAY JOIN mapKeys(sizes) AS metric
+                ) SELECT eval_task_id, target_id, metric, avg(score) AS value, count() AS size,
+                    stddevSampStable(score) AS deviation
+                FROM latest ARRAY JOIN score_keys AS metric, score_values AS score
+                GROUP BY eval_task_id, target_id, metric
                 ORDER BY metric, target_id, eval_task_id
                 """, scope(project, tasks));
+    }
+
+    /**
+     * 逐行输出已完成任务的完整结构化原始预测和评分。
+     *
+     * @param project 已授权项目。
+     * @param tasks 已核对的推理子任务。
+     * @param output 附件输出流。
+     * @throws IOException 读写流失败或客户端断开。
+     */
+    public void exportDetails(String project, List<String> tasks, OutputStream output) throws IOException {
+        String sql = """
+                SELECT sample_id AS sampleId, sample_hash AS sampleHash, target_id AS sutId,
+                    dataset_version_id AS datasetVersionId, split, prediction_json AS storedPrediction,
+                    scores, raw_scores AS rawScores, passed, reasons, error_code AS errorCode, error_message AS errorMessage
+                """ + SCOPE + """
+                ORDER BY project_id, eval_task_id, target_id, sample_id FORMAT JSONEachRow
+                """;
+        try (var input = new BufferedReader(new InputStreamReader(
+                clickHouse.stream(sql, scope(project, tasks)), StandardCharsets.UTF_8))) {
+            String line;
+            while ((line = input.readLine()) != null) {
+                var detail = json.readValue(line, ObjectNode.class);
+                var stored = detail.remove("storedPrediction").asText();
+                detail.set("prediction", stored.isEmpty() ? json.nullNode() : json.readTree(stored));
+                output.write(json.writeValueAsBytes(detail));
+                output.write('\n');
+            }
+        }
     }
 
     /**

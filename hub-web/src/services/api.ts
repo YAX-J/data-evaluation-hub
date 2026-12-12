@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import * as c from './contracts';
-import { json, projectPath, request, search, segment } from './http';
+import { API_BASE, json, projectPath, request, search, segment } from './http';
 
 export const api = {
   pluginCatalog: (p: string, signal?: AbortSignal) =>
@@ -19,9 +19,9 @@ export const api = {
       c.schemaValidationSchema,
       json({ parameters }),
     ),
-  credentials: (p: string, page: number, query: string, signal?: AbortSignal) =>
+  credentials: (p: string, page: number, query: string, signal?: AbortSignal, pageSize = 20) =>
     request(
-      projectPath(p, `/credentials${search({ page, pageSize: 20, query })}`),
+      projectPath(p, `/credentials${search({ page, pageSize, query })}`),
       c.page(c.credentialSchema),
       { signal },
     ),
@@ -52,6 +52,12 @@ export const api = {
       json({ expectedRevision }),
     ),
   me: (signal?: AbortSignal) => request('/auth/me', c.sessionSchema, { signal }),
+  registrationEnabled: (signal?: AbortSignal) =>
+    request('/auth/registration', c.registrationEnabledSchema, { signal }),
+  register: (values: z.infer<typeof c.registerSchema>) =>
+    request('/auth/register', c.sessionSchema, json(c.registerSchema.parse(values))),
+  issueRegistrationInvite: (values: z.infer<typeof c.registrationInviteRequestSchema>) =>
+    request('/users/registration-invitations', c.registrationInviteSchema, json(values)),
   login: (values: { username: string; password: string }) =>
     request('/auth/login', c.sessionSchema, json(values)),
   logout: () => request('/auth/logout', z.void(), { method: 'POST' }),
@@ -137,9 +143,9 @@ export const api = {
     ),
   revokeSharing: (p: string, d: string) =>
     request(projectPath(p, `/datasets/${segment(d)}/sharing/revoke`), z.undefined(), json({})),
-  sharedDatasets: (p: string, page: number, query: string, signal?: AbortSignal) =>
+  sharedDatasets: (p: string, page: number, query: string, signal?: AbortSignal, pageSize = 20) =>
     request(
-      projectPath(p, `/shared-datasets${search({ page, pageSize: 20, query })}`),
+      projectPath(p, `/shared-datasets${search({ page, pageSize, query })}`),
       c.page(c.sharedDatasetSchema),
       { signal },
     ),
@@ -160,9 +166,9 @@ export const api = {
       c.page(c.sampleSchema),
       { signal },
     ),
-  datasets: (p: string, page: number, query: string, signal?: AbortSignal) =>
+  datasets: (p: string, page: number, query: string, signal?: AbortSignal, pageSize = 20) =>
     request(
-      projectPath(p, `/datasets${search({ page, pageSize: 20, query })}`),
+      projectPath(p, `/datasets${search({ page, pageSize, query })}`),
       c.page(c.datasetSchema),
       { signal },
     ),
@@ -174,12 +180,16 @@ export const api = {
     ),
   dataset: (p: string, d: string, signal?: AbortSignal) =>
     request(projectPath(p, `/datasets/${segment(d)}`), c.datasetSchema, { signal }),
-  versions: (p: string, d: string, page: number, signal?: AbortSignal) =>
+  versions: (p: string, d: string, page: number, signal?: AbortSignal, query = '') =>
     request(
-      projectPath(p, `/datasets/${segment(d)}/versions${search({ page, pageSize: 20 })}`),
+      projectPath(p, `/datasets/${segment(d)}/versions${search({ page, pageSize: 20, query })}`),
       c.page(c.versionSchema),
       { signal },
     ),
+  version: (p: string, d: string, id: string, signal?: AbortSignal) =>
+    request(projectPath(p, `/datasets/${segment(d)}/versions/${segment(id)}`), c.versionSchema, {
+      signal,
+    }),
   importDataset: (p: string, d: string, body: FormData, key: string = crypto.randomUUID()) =>
     request(projectPath(p, `/datasets/${segment(d)}/imports`), c.taskRunSchema, {
       method: 'POST',
@@ -268,9 +278,9 @@ export const api = {
     ),
   lineage: (p: string, d: string, signal?: AbortSignal) =>
     request(projectPath(p, `/datasets/${segment(d)}/lineage`), c.lineageSchema, { signal }),
-  pipelines: (p: string, page: number, query: string, signal?: AbortSignal) =>
+  pipelines: (p: string, page: number, query: string, signal?: AbortSignal, pageSize = 20) =>
     request(
-      projectPath(p, `/pipelines${search({ page, pageSize: 20, query })}`),
+      projectPath(p, `/pipelines${search({ page, pageSize, query })}`),
       c.page(c.pipelineSchema),
       { signal },
     ),
@@ -318,10 +328,12 @@ export const api = {
       c.pipelineDryRunSchema,
       json(c.pipelineRunRequestSchema.parse({ datasetId, datasetVersionId: versionId })),
     ),
-  suts: (p: string, page: number, query: string, signal?: AbortSignal) =>
-    request(projectPath(p, `/suts${search({ page, pageSize: 20, query })}`), c.page(c.sutSchema), {
+  suts: (p: string, page: number, query: string, signal?: AbortSignal, pageSize = 20) =>
+    request(projectPath(p, `/suts${search({ page, pageSize, query })}`), c.page(c.sutSchema), {
       signal,
     }),
+  sut: (p: string, id: string, signal?: AbortSignal) =>
+    request(projectPath(p, `/suts/${segment(id)}`), c.sutSchema, { signal }),
   createSut: (p: string, values: z.infer<typeof c.createSutSchema>) =>
     request(projectPath(p, '/suts'), c.sutSchema, json(c.createSutSchema.parse(values))),
   testSut: (p: string, id: string) =>
@@ -334,12 +346,12 @@ export const api = {
       }),
       json({}),
     ),
-  suites: (p: string, page: number, query: string, signal?: AbortSignal) =>
-    request(
-      projectPath(p, `/suites${search({ page, pageSize: 20, query })}`),
-      c.page(c.suiteSchema),
-      { signal },
-    ),
+  suites: (p: string, page: number, query: string, signal?: AbortSignal, pageSize = 20) =>
+    request(projectPath(p, `/suites${search({ page, pageSize, query })}`), c.page(c.suiteSchema), {
+      signal,
+    }),
+  suite: (p: string, id: string, signal?: AbortSignal) =>
+    request(projectPath(p, `/suites/${segment(id)}`), c.suiteSchema, { signal }),
   createSuite: (p: string, values: z.infer<typeof c.createSuiteSchema>) =>
     request(projectPath(p, '/suites'), c.suiteSchema, json(c.createSuiteSchema.parse(values))),
   tasks: (
@@ -349,9 +361,10 @@ export const api = {
     signal?: AbortSignal,
     pageSize = 20,
     status?: c.Status,
+    scope?: { suiteId?: string; sutId?: string },
   ) =>
     request(
-      projectPath(p, `/evaluations${search({ page, pageSize, query, status })}`),
+      projectPath(p, `/evaluations${search({ page, pageSize, query, status, ...scope })}`),
       c.page(c.evalTaskSchema),
       { signal },
     ),
@@ -375,6 +388,8 @@ export const api = {
     }),
   report: (p: string, id: string, signal?: AbortSignal) =>
     request(projectPath(p, `/evaluations/${segment(id)}/report`), c.reportSchema, { signal }),
+  reportDetailsUrl: (p: string, id: string, sutId?: string) =>
+    `${API_BASE}${projectPath(p, `/evaluations/${segment(id)}/report/samples/export`)}${search({ sutId })}`,
   reportExport: (p: string, id: string, format: 'md' | 'xlsx' | 'pdf') =>
     request(
       projectPath(p, `/evaluations/${segment(id)}/report/export${search({ format })}`),
@@ -438,12 +453,10 @@ export const api = {
       c.page(c.leaderboardSchema),
       { signal },
     ),
-  gates: (p: string, page: number, query: string, signal?: AbortSignal) =>
-    request(
-      projectPath(p, `/gates${search({ page, pageSize: 20, query })}`),
-      c.page(c.gateSchema),
-      { signal },
-    ),
+  gates: (p: string, page: number, query: string, signal?: AbortSignal, pageSize = 20) =>
+    request(projectPath(p, `/gates${search({ page, pageSize, query })}`), c.page(c.gateSchema), {
+      signal,
+    }),
   createGate: (p: string, values: z.infer<typeof c.createGateSchema>) =>
     request(projectPath(p, '/gates'), c.gateSchema, json(c.createGateSchema.parse(values))),
   updateGate: (p: string, id: string, values: z.infer<typeof c.createGateSchema>) =>

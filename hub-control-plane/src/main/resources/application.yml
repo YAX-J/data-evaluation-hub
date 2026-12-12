@@ -168,6 +168,7 @@ hub:
     secret-key: ${HUB_S3_SECRET_KEY}
     bucket: ${HUB_S3_BUCKET:hub-datasets}
   governance:
+    self-registration-enabled: ${HUB_GOVERNANCE_SELF_REGISTRATION_ENABLED:false}
     bootstrap-enabled: ${HUB_BOOTSTRAP_ENABLED:false}
     bootstrap-username: ${HUB_BOOTSTRAP_USERNAME:}
     bootstrap-name: ${HUB_BOOTSTRAP_NAME:}

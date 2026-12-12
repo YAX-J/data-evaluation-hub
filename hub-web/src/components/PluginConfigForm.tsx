@@ -103,15 +103,29 @@ export function PluginConfigFields({
     return (
       <>
         {Object.entries(properties).map(([name, property]) => {
+          /** 优先用 schema 的 title/description，缺失时才回退字段名。 */
+          const title =
+            typeof property.title === 'string' && property.title.trim() ? property.title : name;
+          const description =
+            typeof property.description === 'string' ? property.description : undefined;
+          const enumNames = Array.isArray(property.enumNames)
+            ? (property.enumNames as unknown[]).map(String)
+            : undefined;
+          const defaultInitialValue =
+            property.default !== undefined
+              ? property.default
+              : property.type === 'boolean'
+                ? false
+                : undefined;
           const renderParameterInput = () => {
             if (Array.isArray(property.enum)) {
               return (
                 <Select
                   allowClear
                   disabled={disabled}
-                  options={property.enum.map((value) => ({
+                  options={property.enum.map((value, index) => ({
                     value: String(value),
-                    label: String(value),
+                    label: enumNames?.[index] ?? String(value),
                   }))}
                 />
               );
@@ -142,13 +156,15 @@ export function PluginConfigFields({
             <Form.Item
               key={name}
               name={[...prefix, name]}
-              label={name}
-              initialValue={property.type === 'boolean' ? false : undefined}
+              label={title}
+              tooltip={description}
+              extra={description}
+              initialValue={defaultInitialValue}
               valuePropName={property.type === 'boolean' ? 'checked' : 'value'}
               rules={[
                 {
                   required: required.includes(name),
-                  message: '请填写必填字段',
+                  message: `请填写「${title}」`,
                 },
               ]}
             >

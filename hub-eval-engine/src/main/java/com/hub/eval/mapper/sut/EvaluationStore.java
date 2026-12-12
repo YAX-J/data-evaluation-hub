@@ -9,6 +9,7 @@ import com.hub.core.bo.eval.EvalRunSnapshot;
 import com.hub.core.dto.eval.EvalRunRequest;
 import com.hub.core.dto.eval.EvalSuiteRequest;
 import com.hub.core.enums.ErrorCode;
+import com.hub.core.enums.TaskStatus;
 import com.hub.core.exception.HubException;
 import com.hub.core.vo.common.PageVO;
 import com.hub.core.vo.eval.EvalSampleScoreVO;
@@ -48,6 +49,9 @@ public class EvaluationStore {
 
     /** 可由原幂等提交继续分发的父任务错误。 */
     private static final String INCOMPLETE_SUBMISSION = "EVALUATION_SUBMISSION_INCOMPLETE";
+
+    /** 缺失版本已放弃补提，已接收版本正在或已经停止。 */
+    public static final String CANCELLED_SUBMISSION = "EVALUATION_SUBMISSION_CANCELLED";
 
     /** 评测库专用 JDBC。 */
     private final NamedParameterJdbcTemplate jdbc;
@@ -178,8 +182,9 @@ public class EvaluationStore {
         return jdbc.update("""
                 UPDATE eval_tasks SET dispatch_token = :token, dispatch_until = now() + interval '2 minutes'
                 WHERE project_id = :project AND task_id = :id AND status <> 'SUCCEEDED'
+                  AND error_code IS DISTINCT FROM :cancelled
                   AND (dispatch_until IS NULL OR dispatch_until <= now())
-                """, Map.of("project", project, "id", id, "token", token)) == 1;
+                """, Map.of("project", project, "id", id, "token", token, "cancelled", CANCELLED_SUBMISSION)) == 1;
     }
 
     /**
@@ -209,11 +214,42 @@ public class EvaluationStore {
         jdbc.update("""
                 UPDATE eval_tasks SET dispatch_token = NULL, dispatch_until = NULL,
                     reconcile_at = CASE WHEN status = 'SUCCEEDED' THEN NULL ELSE now() END,
+                    status = CASE WHEN :failed AND (SELECT count(*) FROM evaluation_inference_runs child
+                        WHERE child.project_id = :project AND child.eval_task_id = :id)
+                        < jsonb_array_length(config_snapshot->'sutIds') THEN 'FAILED' ELSE status END,
                     error_code = CASE WHEN :failed AND (SELECT count(*) FROM evaluation_inference_runs child
                         WHERE child.project_id = :project AND child.eval_task_id = :id)
                         < jsonb_array_length(config_snapshot->'sutIds') THEN :error ELSE NULL END
                 WHERE project_id = :project AND task_id = :id AND dispatch_token = :token
                 """, Map.of("project", project, "id", id, "token", token, "failed", failed, "error", INCOMPLETE_SUBMISSION));
+    }
+
+    /**
+     * 完成部分提交的取消，防止旧幂等请求再次创建缺失任务。
+     *
+     * @param project 项目。
+     * @param id 评测任务。
+     * @param token 分发互斥租约。
+     */
+    public void finishCancelledDispatch(String project, String id, UUID token) {
+        jdbc.update("""
+                UPDATE eval_tasks SET dispatch_token = NULL, dispatch_until = NULL, reconcile_at = now(),
+                    status = 'RUNNING', error_code = :error
+                WHERE project_id = :project AND task_id = :id AND dispatch_token = :token
+                """, Map.of("project", project, "id", id, "token", token, "error", CANCELLED_SUBMISSION));
+    }
+
+    /**
+     * 获取子任务回执核对所需的固定提交主体。
+     *
+     * @param project 已授权项目。
+     * @param id 已存在的评测任务。
+     * @return 原提交者。
+     */
+    public String submitter(String project, String id) {
+        return jdbc.queryForObject("""
+                SELECT requested_by FROM eval_tasks WHERE project_id = :project AND task_id = :id
+                """, Map.of("project", project, "id", id), String.class);
     }
 
     /**
@@ -244,20 +280,35 @@ public class EvaluationStore {
      *
      * @param candidate 本次领取的父运行及到期令牌。
      * @param incomplete 控制面尚无部分子任务。
-     * @param succeeded 全部预期子任务已成功。
+     * @param status 根据权威回执计算的父任务状态。
      * @param settled 当前父运行无需再后台轮询。
      */
-    public void reconcile(EvalReconcileCandidate candidate, boolean incomplete, boolean succeeded, boolean settled) {
+    public void reconcile(EvalReconcileCandidate candidate, boolean incomplete, TaskStatus status, boolean settled) {
         jdbc.update("""
                 UPDATE eval_tasks SET
-                    status = CASE WHEN :succeeded THEN 'SUCCEEDED' ELSE status END,
-                    error_code = CASE WHEN :incomplete THEN :error ELSE NULL END,
+                    status = :status,
+                    error_code = CASE WHEN error_code = :cancelled THEN error_code
+                        WHEN :incomplete THEN :error ELSE NULL END,
                     reconcile_at = CASE WHEN :settled THEN NULL ELSE reconcile_at END
                 WHERE project_id = :project AND task_id = :id AND status <> 'SUCCEEDED' AND reconcile_at = :claimedUntil
                   AND (dispatch_until IS NULL OR dispatch_until <= now())
                 """, Map.of("project", candidate.getProjectId(), "id", candidate.getId(), "incomplete", incomplete,
-                "succeeded", succeeded, "settled", settled, "error", INCOMPLETE_SUBMISSION,
+                "status", status.name(), "settled", settled, "error", INCOMPLETE_SUBMISSION,
+                "cancelled", CANCELLED_SUBMISSION,
                 "claimedUntil", candidate.getRetryAt()));
+    }
+
+    /**
+     * 调度用户操作后的状态投影刷新。
+     *
+     * @param project 项目。
+     * @param id 父评测。
+     */
+    public void scheduleReconciliation(String project, String id) {
+        jdbc.update("""
+                UPDATE eval_tasks SET reconcile_at = now()
+                WHERE project_id = :project AND task_id = :id AND status <> 'SUCCEEDED'
+                """, Map.of("project", project, "id", id));
     }
 
     /**
@@ -319,6 +370,42 @@ public class EvaluationStore {
     }
 
     /**
+     * 在数据库分页前应用固定套件、被测版本和最近一次父状态观测。
+     *
+     * @param project 已授权项目。
+     * @param query 搜索词。
+     * @param status 可选状态。
+     * @param suite 可选套件。
+     * @param sut 可选被测版本。
+     * @param page 页码。
+     * @param size 页大小。
+     * @return 过滤后的父运行和总数。
+     */
+    public PageVO<EvalRunSnapshot> runsPage(
+            String project, String query, TaskStatus status, String suite, String sut, int page, int size) {
+        var values = new LinkedHashMap<String, Object>(
+                Map.of("project", project, "query", query, "size", size, "offset", (page - 1L) * size));
+        var filter = new StringBuilder(RUN_SEARCH);
+        if (status != null) {
+            filter.append(" AND t.status = :status");
+            values.put("status", status.name());
+        }
+        if (suite != null) {
+            filter.append(" AND t.suite_id = :suite");
+            values.put("suite", suite);
+        }
+        if (sut != null) {
+            filter.append(" AND jsonb_exists(t.config_snapshot->'sutIds', :sut)");
+            values.put("sut", sut);
+        }
+        var pageItems = jdbc.query(RUN_SNAPSHOT + filter + "\n" + """
+                ORDER BY t.created_at DESC, t.task_id LIMIT :size OFFSET :offset
+                """, values, this::runRow);
+        long total = jdbc.queryForObject("SELECT count(*) FROM eval_tasks t " + filter, values, Long.class);
+        return new PageVO<>(pageItems, total, page, size);
+    }
+
+    /**
      * 直接从已成功的父运行索引读取一页报告。
      *
      * @param project 项目。
@@ -328,13 +415,7 @@ public class EvaluationStore {
      * @return 报告对应的父运行快照与总数。
      */
     public PageVO<EvalRunSnapshot> succeeded(String project, String query, int page, int size) {
-        String filter = RUN_SEARCH + " AND t.status = 'SUCCEEDED'";
-        var values = Map.of("project", project, "query", query, "size", size, "offset", (long) (page - 1) * size);
-        var records = jdbc.query(RUN_SNAPSHOT + filter + """
-                ORDER BY t.created_at DESC, t.task_id LIMIT :size OFFSET :offset
-                """, values, this::runRow);
-        long total = jdbc.queryForObject("SELECT count(*) FROM eval_tasks t " + filter, values, Long.class);
-        return new PageVO<>(records, total, page, size);
+        return runsPage(project, query, TaskStatus.SUCCEEDED, null, null, page, size);
     }
 
     /**
@@ -413,7 +494,7 @@ public class EvaluationStore {
                 decode(row.getString("config_snapshot"), new TypeReference<EvalRunRequest>() {}),
                 row.getString("request_hash"), decode(row.getString("children"), new TypeReference<LinkedHashMap<String, String>>() {}),
                 row.getObject("created_at", OffsetDateTime.class),
-                INCOMPLETE_SUBMISSION.equals(error) ? error : null);
+                INCOMPLETE_SUBMISSION.equals(error) || CANCELLED_SUBMISSION.equals(error) ? error : null);
     }
 
     /**

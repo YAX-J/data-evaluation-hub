@@ -7,12 +7,10 @@ import {
   ConfigProvider,
   Drawer,
   Dropdown,
-  Form,
-  Input,
-  Modal,
   Select,
   Skeleton,
   Tooltip,
+  theme as antdTheme,
 } from 'antd';
 import zhCN from 'antd/locale/zh_CN';
 import { BrowserRouter, NavLink, Route, Routes, useLocation, Link } from 'react-router-dom';
@@ -24,31 +22,42 @@ import {
 } from '@tanstack/react-query';
 import {
   Activity,
-  Blocks,
   BookOpen,
-  Bot,
   ChevronDown,
-  Database,
-  FileText,
-  FlaskConical,
-  GitBranch,
-  LayoutDashboard,
-  LogIn,
   LogOut,
   Menu,
+  Moon,
   PanelLeftClose,
-  Settings,
-  ShieldCheck,
-  Trophy,
-  Users,
-  Workflow,
+  Search,
+  Sun,
   X,
 } from 'lucide-react';
-import { WorkspaceProvider, errorMessage, clearStoredProject, useWorkspace } from './context';
+import {
+  BreadcrumbProvider,
+  WorkspaceProvider,
+  errorMessage,
+  clearStoredProject,
+  useBreadcrumbEntity,
+  useWorkspace,
+} from './context';
+import { projectRoleLabels } from './lib/labels';
 import { API_BASE, clearPendingOperations } from './services/http';
 import { api } from './services/api';
 import { replaceSession } from './services/session';
 import { CreateModal, NameFields, NotFound } from './components/common';
+import { LoginScreen } from './components/LoginScreen';
+import { TaskCenter } from './components/TaskCenter';
+import { CommandPalette } from './components/CommandPalette';
+import { navGroups } from './lib/nav';
+import { prefetchRoute } from './lib/prefetch';
+import {
+  applyThemeMode,
+  readThemeMode,
+  resolveTheme,
+  themeModes,
+  type ThemeMode,
+} from './lib/theme-mode';
+import { colors } from './theme';
 
 const Overview = lazy(() => import('./pages/Overview'));
 
@@ -62,7 +71,11 @@ const PipelineEditor = lazy(() => import('./pages/PipelineEditor'));
 
 const Suts = lazy(() => import('./pages/Suts'));
 
+const SutDetail = lazy(() => import('./pages/SutDetail'));
+
 const Suites = lazy(() => import('./pages/Suites'));
+
+const SuiteDetail = lazy(() => import('./pages/SuiteDetail'));
 
 const Evaluations = lazy(() => import('./pages/Evaluations'));
 
@@ -82,54 +95,35 @@ const Credentials = lazy(() => import('./pages/Credentials'));
 
 const SettingsPage = lazy(() => import('./pages/Settings'));
 
-const groups = [
-  {
-    title: '工作空间',
-    items: [
-      { to: '/', label: '项目概览', icon: LayoutDashboard },
-      { to: '/datasets', label: '数据资产', icon: Database },
-      { to: '/pipelines', label: '加工流水线', icon: Workflow },
-    ],
-  },
-  {
-    title: '评测中心',
-    items: [
-      { to: '/suts', label: '被测对象', icon: Bot },
-      { to: '/suites', label: '评测套件', icon: Blocks },
-      { to: '/evaluations', label: '评测任务', icon: FlaskConical },
-      { to: '/reports', label: '报告汇总', icon: FileText },
-      { to: '/leaderboard', label: '效果榜单', icon: Trophy },
-      { to: '/arena', label: '人工盲测', icon: Users },
-      { to: '/gates', label: '质量门禁', icon: ShieldCheck },
-    ],
-  },
-  {
-    title: '管理',
-    items: [
-      { to: '/plugins', label: '插件中心', icon: GitBranch },
-      { to: '/credentials', label: '凭证托管', icon: ShieldCheck },
-      { to: '/settings', label: '空间设置', icon: Settings },
-    ],
-  },
-];
+const groups = navGroups;
 
-function Navigation({ onNavigate }: { onNavigate?: () => void }) {
+export function Navigation({
+  onNavigate,
+  collapsed = false,
+}: {
+  onNavigate?: () => void;
+  collapsed?: boolean;
+}) {
   return (
     <nav aria-label="主导航">
       {groups.map((group) => (
         <div className="nav-group" key={group.title}>
           <div className="nav-label">{group.title}</div>
           {group.items.map((item) => (
-            <NavLink
-              key={item.to}
-              to={item.to}
-              end={item.to === '/'}
-              onClick={onNavigate}
-              className={({ isActive }) => `nav-item${isActive ? ' active' : ''}`}
-            >
-              <item.icon size={19} strokeWidth={1.7} />
-              <span>{item.label}</span>
-            </NavLink>
+            <Tooltip key={item.to} title={collapsed ? item.label : undefined} placement="right">
+              <NavLink
+                to={item.to}
+                end={item.to === '/'}
+                onClick={onNavigate}
+                aria-label={item.label}
+                onMouseEnter={() => prefetchRoute(item.to)}
+                onFocus={() => prefetchRoute(item.to)}
+                className={({ isActive }) => `nav-item${isActive ? ' active' : ''}`}
+              >
+                <item.icon size={19} strokeWidth={1.7} />
+                <span className="nav-text">{item.label}</span>
+              </NavLink>
+            </Tooltip>
           ))}
         </div>
       ))}
@@ -137,73 +131,53 @@ function Navigation({ onNavigate }: { onNavigate?: () => void }) {
   );
 }
 
-function LoginDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const client = useQueryClient();
-  const { message } = AntApp.useApp();
-  const [form] = Form.useForm();
-  const mutation = useMutation({
-    mutationFn: api.login,
-    onSuccess: async (session) => {
-      clearPendingOperations();
-      await replaceSession(client, session);
-      void client.invalidateQueries({ queryKey: ['projects'] });
-      form.resetFields();
-      onClose();
-      void message.success('登录成功');
-    },
-  });
-  return (
-    <Modal
-      title="登录数据·评测中心"
-      open={open}
-      footer={null}
-      onCancel={() => {
-        if (!mutation.isPending) {
-          form.resetFields();
-          mutation.reset();
-          onClose();
-        }
-      }}
-      maskClosable={!mutation.isPending}
-    >
-      <p className="muted">使用组织账号访问已授权的项目空间。</p>
-      {mutation.isError && <Alert type="error" showIcon message={errorMessage(mutation.error)} />}
-      <Form
-        form={form}
-        layout="vertical"
-        onFinish={(values) => mutation.mutate(values)}
-        disabled={mutation.isPending}
-      >
-        <Form.Item name="username" label="账号" rules={[{ required: true, whitespace: true }]}>
-          <Input autoComplete="username" />
-        </Form.Item>
-        <Form.Item name="password" label="密码" rules={[{ required: true }]}>
-          <Input.Password autoComplete="current-password" />
-        </Form.Item>
-        <Button type="primary" htmlType="submit" block loading={mutation.isPending}>
-          登录
-        </Button>
-      </Form>
-    </Modal>
-  );
-}
-
-function Shell() {
+function Shell({
+  themeMode,
+  onThemeChange,
+}: {
+  themeMode: ThemeMode;
+  onThemeChange: (mode: ThemeMode) => void;
+}) {
   const workspace = useWorkspace();
   const { project, session, projects, projectId, can } = workspace;
   const client = useQueryClient();
   const { message } = AntApp.useApp();
-  const [login, setLogin] = useState(false);
   const [createProject, setCreateProject] = useState(false);
   const [mobile, setMobile] = useState(false);
-  const [collapsed, setCollapsed] = useState(false);
+  /** 全局命令面板开关。 */
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  // 折叠状态持久化，避免每次刷新都弹回完整侧栏。
+  const [collapsed, setCollapsed] = useState(() => {
+    try {
+      return localStorage.getItem('hub:rail') === 'collapsed';
+    } catch {
+      return false;
+    }
+  });
+  const toggleCollapsed = () =>
+    setCollapsed((value) => {
+      const next = !value;
+      try {
+        localStorage.setItem('hub:rail', next ? 'collapsed' : 'expanded');
+      } catch {
+        // 浏览器存储不可用时只影响持久化，不影响本次折叠。
+      }
+      return next;
+    });
   const location = useLocation();
+  const breadcrumbEntity = useBreadcrumbEntity();
+  const currentSection =
+    groups
+      .flatMap((group) => group.items)
+      .find((item) => item.to !== '/' && location.pathname.startsWith(item.to))?.label ||
+    '项目概览';
   useEffect(() => {
-    const item = groups
-      .flatMap((g) => g.items)
-      .find((item) => item.to !== '/' && location.pathname.startsWith(item.to));
-    document.title = `${item?.label || '项目概览'} · 数据评测中心`;
+    // 路由切换回到页面顶部；仅查询参数变化（如切换 Tab）时保持当前位置。
+    window.scrollTo({ top: 0, behavior: 'auto' });
   }, [location.pathname]);
+  useEffect(() => {
+    document.title = `${currentSection} · 数据评测中心`;
+  }, [currentSection]);
   const logout = useMutation({
     mutationFn: api.logout,
     onSuccess: async () => {
@@ -216,23 +190,21 @@ function Shell() {
     },
     onError: (error) => void message.error(errorMessage(error)),
   });
-  const isUnauthorized =
-    session.data === null ||
-    (session.error && 'status' in session.error && session.error.status === 401);
   const projectOptions = projects.data?.items.map((p) => ({ value: p.id, label: p.name })) || [];
   if (project && !projectOptions.some((option) => option.value === project.id)) {
     projectOptions.unshift({ value: project.id, label: project.name });
   }
-  const connectionProblem = session.isError || isUnauthorized || projects.isError;
-  const nav = (
+  const connectionProblem = session.isError || projects.isError;
+  // 桌面侧栏按折叠态渲染；移动端抽屉始终显示完整文字，不受桌面折叠状态影响。
+  const renderNav = (navCollapsed: boolean) => (
     <>
-      <Link className="brand" to="/">
+      <Link className="brand" to="/" aria-label="数据·评测中心 首页">
         <img src="/favicon.svg" alt="" />
         <div>
           数据·评测中心<small>Data & Evaluation Hub</small>
         </div>
       </Link>
-      <Navigation onNavigate={() => setMobile(false)} />
+      <Navigation onNavigate={() => setMobile(false)} collapsed={navCollapsed} />
       <div className="rail-footer">
         <span className="rail-symbol">
           <Activity size={17} />
@@ -258,7 +230,7 @@ function Shell() {
       <a href="#main-content" className="skip-link">
         跳到主要内容
       </a>
-      <aside className="sidebar">{nav}</aside>
+      <aside className="sidebar">{renderNav(collapsed)}</aside>
       <Drawer
         className="mobile-nav"
         open={mobile}
@@ -267,7 +239,7 @@ function Shell() {
         closeIcon={<X size={20} />}
         onClose={() => setMobile(false)}
       >
-        {nav}
+        {renderNav(false)}
       </Drawer>
       <div className="workspace-body">
         <header className="topbar">
@@ -284,7 +256,7 @@ function Shell() {
               type="text"
               aria-label="收起或展开导航"
               icon={<PanelLeftClose size={18} />}
-              onClick={() => setCollapsed((v) => !v)}
+              onClick={toggleCollapsed}
             />
             <span className="workspace-label">项目空间</span>
             <Select
@@ -340,6 +312,43 @@ function Shell() {
             />
           </div>
           <div className="topbar-right">
+            <Dropdown
+              trigger={['click']}
+              menu={{
+                selectable: true,
+                selectedKeys: [themeMode],
+                items: themeModes.map((item) => ({ key: item.value, label: item.label })),
+                onClick: ({ key }) => onThemeChange(key as ThemeMode),
+              }}
+            >
+              <Button
+                type="text"
+                aria-label={`切换主题（当前：${
+                  themeModes.find((item) => item.value === themeMode)?.label
+                }）`}
+                icon={
+                  resolveTheme(
+                    themeMode,
+                    window.matchMedia('(prefers-color-scheme: dark)').matches,
+                  ) === 'dark' ? (
+                    <Moon size={17} />
+                  ) : (
+                    <Sun size={17} />
+                  )
+                }
+              />
+            </Dropdown>
+            <Button
+              type="text"
+              className="command-trigger"
+              icon={<Search size={17} />}
+              aria-label="全局搜索（Ctrl+K）"
+              onClick={() => setPaletteOpen(true)}
+            >
+              <span>搜索</span>
+              <kbd>⌘K</kbd>
+            </Button>
+            <TaskCenter />
             <Tooltip title={API_BASE}>
               <span className={`connection-badge ${workspace.authenticated ? 'connected' : ''}`}>
                 <span />
@@ -348,7 +357,7 @@ function Shell() {
             </Tooltip>
             <Link className="help-link" to="/settings">
               <BookOpen size={17} />
-              <span>接入设置</span>
+              <span>空间设置</span>
             </Link>
             {session.data ? (
               <Dropdown
@@ -365,53 +374,42 @@ function Shell() {
                 }}
               >
                 <Button type="text" className="user-button">
-                  <Avatar size={28} style={{ background: '#e7edff', color: '#244bc5' }}>
+                  <Avatar size={28} style={{ background: colors.brandWeak, color: colors.brand }}>
                     {session.data.name.slice(0, 1)}
                   </Avatar>
                   <span>{session.data.name}</span>
                   <ChevronDown size={13} />
                 </Button>
               </Dropdown>
-            ) : (
-              <Button icon={<LogIn size={16} />} onClick={() => setLogin(true)}>
-                登录
-              </Button>
-            )}
+            ) : null}
           </div>
         </header>
         <main id="main-content" className="main-content">
           <div className="breadcrumb">
             <span>工作台</span>
             <span>/</span>
-            <strong>
-              {groups
-                .flatMap((g) => g.items)
-                .find((item) => item.to !== '/' && location.pathname.startsWith(item.to))?.label ||
-                '项目概览'}
-            </strong>
-            {project && <span className="project-role">{project.role}</span>}
+            <strong>{currentSection}</strong>
+            {breadcrumbEntity && (
+              <>
+                <span>/</span>
+                <strong className="breadcrumb-entity">{breadcrumbEntity}</strong>
+              </>
+            )}
+            {project && <span className="project-role">{projectRoleLabels[project.role]}</span>}
           </div>
           {connectionProblem && (
             <Alert
               className="connection-alert"
               showIcon
-              type={isUnauthorized ? 'info' : 'warning'}
-              message={isUnauthorized ? '登录后访问项目空间' : '控制面服务暂不可用'}
-              description={
-                isUnauthorized
-                  ? '请登录组织账号，系统将加载你有权限访问的项目。'
-                  : errorMessage(session.error || projects.error)
-              }
+              type="warning"
+              message="控制面服务暂不可用"
+              description={errorMessage(session.error || projects.error)}
               action={
                 <Button
                   size="small"
-                  onClick={() =>
-                    isUnauthorized
-                      ? setLogin(true)
-                      : void (session.isError ? session.refetch() : projects.refetch())
-                  }
+                  onClick={() => void (session.isError ? session.refetch() : projects.refetch())}
                 >
-                  {isUnauthorized ? '登录' : '重试连接'}
+                  重试连接
                 </Button>
               }
             />
@@ -447,7 +445,9 @@ function Shell() {
                 <Route path="/pipelines/new" element={<PipelineEditor />} />
                 <Route path="/pipelines/:pipelineId" element={<PipelineEditor />} />
                 <Route path="/suts" element={<Suts />} />
+                <Route path="/suts/:sutId" element={<SutDetail />} />
                 <Route path="/suites" element={<Suites />} />
+                <Route path="/suites/:suiteId" element={<SuiteDetail />} />
                 <Route path="/evaluations" element={<Evaluations />} />
                 <Route path="/evaluations/:taskId" element={<EvaluationDetail />} />
                 <Route path="/reports" element={<Reports />} />
@@ -462,12 +462,12 @@ function Shell() {
             </Suspense>
           </div>
           <footer className="page-footer">
-            <span>数据·评测中心</span>
-            <span>数据资产 → 加工编排 → 自动评测 → 质量反馈</span>
+            <span>数据·评测中心 v0.1.0</span>
+            <span>{import.meta.env.MODE === 'production' ? '生产环境' : '开发环境'}</span>
           </footer>
         </main>
       </div>
-      <LoginDialog open={login} onClose={() => setLogin(false)} />
+      <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} />
       <CreateModal
         open={createProject}
         onClose={() => setCreateProject(false)}
@@ -509,24 +509,84 @@ const client = new QueryClient({
   },
 });
 
+/**
+ * 认证闸门：未登录时整页显示登录页，登录后才挂载工作台。
+ *
+ * 这样未认证用户不会看到不可用的导航与空面板；会话过期由 `hub:unauthorized`
+ * 清空会话，会自动回到这里。
+ */
+function AuthGate({
+  themeMode,
+  onThemeChange,
+}: {
+  themeMode: ThemeMode;
+  onThemeChange: (mode: ThemeMode) => void;
+}) {
+  const { session } = useWorkspace();
+  if (session.isPending) {
+    return (
+      <div className="login-splash" role="status">
+        正在连接控制面…
+      </div>
+    );
+  }
+  if (!session.data) {
+    return (
+      <LoginScreen
+        connectionError={session.isError ? session.error : undefined}
+        onRetry={() => session.refetch()}
+      />
+    );
+  }
+  return (
+    <BreadcrumbProvider>
+      <Shell themeMode={themeMode} onThemeChange={onThemeChange} />
+    </BreadcrumbProvider>
+  );
+}
+
 export default function App() {
+  const [mode, setMode] = useState<ThemeMode>(readThemeMode);
+  const [systemDark, setSystemDark] = useState(
+    () => window.matchMedia('(prefers-color-scheme: dark)').matches,
+  );
+  const dark = resolveTheme(mode, systemDark) === 'dark';
+  useEffect(() => {
+    applyThemeMode(mode);
+  }, [mode, systemDark]);
+  useEffect(() => {
+    const media = window.matchMedia('(prefers-color-scheme: dark)');
+    const handler = (event: MediaQueryListEvent) => setSystemDark(event.matches);
+    media.addEventListener('change', handler);
+    return () => media.removeEventListener('change', handler);
+  }, []);
   return (
     <ErrorBoundary>
       <ConfigProvider
         locale={zhCN}
         theme={{
+          algorithm: dark ? antdTheme.darkAlgorithm : antdTheme.defaultAlgorithm,
           token: {
-            colorPrimary: '#244bc5',
-            colorInfo: '#244bc5',
-            borderRadius: 7,
+            colorPrimary: dark ? '#7d9bff' : colors.brand,
+            colorInfo: dark ? '#7d9bff' : colors.brand,
+            // 与 styles.css 的 --radius-md 对齐，避免 antd 控件与自绘卡片圆角不一致。
+            borderRadius: 8,
             fontFamily: '"Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif',
             fontSize: 14,
             controlHeight: 36,
-            colorText: '#26334b',
-            colorBgLayout: '#f4f6fa',
+            colorText: dark ? '#e6ebf3' : colors.textPrimary,
+            colorBgLayout: dark ? '#141a24' : colors.bgCanvas,
+            // 显式给容器/浮层/边框设暗色值，避免浏览器强制深色把输入框染成暖色。
+            colorBgContainer: dark ? '#161c26' : '#ffffff',
+            colorBgElevated: dark ? '#1b222e' : '#ffffff',
+            colorBorder: dark ? '#2c3646' : '#d6dce8',
           },
           components: {
-            Table: { headerBg: '#f8f9fc', headerColor: '#63718a', rowHoverBg: '#f6f8ff' },
+            Table: {
+              headerBg: dark ? '#202836' : colors.surfaceMuted,
+              headerColor: dark ? '#aab6c8' : colors.textSecondary,
+              rowHoverBg: dark ? '#232d3d' : colors.surfaceHighlight,
+            },
             Button: { primaryShadow: 'none' },
           },
         }}
@@ -535,7 +595,7 @@ export default function App() {
           <QueryClientProvider client={client}>
             <BrowserRouter>
               <WorkspaceProvider>
-                <Shell />
+                <AuthGate themeMode={mode} onThemeChange={setMode} />
               </WorkspaceProvider>
             </BrowserRouter>
           </QueryClientProvider>

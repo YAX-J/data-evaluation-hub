@@ -3,6 +3,7 @@ import { Button, Descriptions, Form, Input, Select } from 'antd';
 import { api } from '../services/api';
 import { useProjectQuery, useWorkspace } from '../context';
 import { CreateModal, EmptyState, JsonView, QueryState } from '../components/common';
+import { ResourceSelect } from '../components/ResourceSelect';
 
 /** 管理已发布快照的分支和标签，移动分支时提交当前绑定以防覆盖并发修改。 */
 export function DatasetReferences({ datasetId }: { datasetId: string }) {
@@ -70,8 +71,8 @@ export function DatasetReferences({ datasetId }: { datasetId: string }) {
         >
           <Input placeholder="字母、数字、点、下划线或短横线" />
         </Form.Item>
-        <Form.Item name="versionId" label="已发布版本 ID" rules={[{ required: true }]}>
-          <Input placeholder="从版本快照中复制版本 ID" />
+        <Form.Item name="versionId" label="已发布版本" rules={[{ required: true }]}>
+          <ResourceSelect kind="versions" datasetId={datasetId} placeholder="搜索版本号并选择" />
         </Form.Item>
       </CreateModal>
     </>
@@ -92,11 +93,11 @@ export function DatasetDifference({ datasetId }: { datasetId: string }) {
         layout="inline"
         onFinish={(values: { from: string; to: string }) => setSelection(values)}
       >
-        <Form.Item name="from" label="原版本 ID" rules={[{ required: true }]}>
-          <Input />
+        <Form.Item name="from" label="原版本" rules={[{ required: true }]}>
+          <ResourceSelect kind="versions" datasetId={datasetId} placeholder="选择原版本" />
         </Form.Item>
-        <Form.Item name="to" label="目标版本 ID" rules={[{ required: true }]}>
-          <Input />
+        <Form.Item name="to" label="目标版本" rules={[{ required: true }]}>
+          <ResourceSelect kind="versions" datasetId={datasetId} placeholder="选择目标版本" />
         </Form.Item>
         <Button htmlType="submit" loading={query.isFetching}>
           比较版本

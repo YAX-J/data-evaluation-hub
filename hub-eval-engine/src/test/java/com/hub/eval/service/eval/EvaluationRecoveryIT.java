@@ -29,10 +29,10 @@ import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
-/** 在真实 PostgreSQL 上验证重启补偿、租约隔离与成功报告分页。 */
+/** 在真实 PostgreSQL 上验证重启补偿、取消状态持久化和报告分页。 */
 class EvaluationRecoveryIT {
 
-    /** 两项已接收子任务可自动补回，缺少回执的父任务退出排队状态。 */
+    /** 两项已接收的子任务可自动补回，部分取消的父任务禁止再次分发。 */
     @Test
     void reconcilesExpiredDispatchAndIndexesReports() throws Exception {
         String url = Objects.requireNonNull(System.getenv("HUB_IT_PG_URL"));
@@ -72,6 +72,7 @@ class EvaluationRecoveryIT {
                 body.setSutIds(List.of("first", "second"));
                 String parent = store.reserve("project", "author", "complete", body, "a".repeat(64)).getId();
                 String missing = store.reserve("project", "author", "missing", body, "b".repeat(64)).getId();
+                String cancelled = store.reserve("project", "author", "cancelled", body, "c".repeat(64)).getId();
                 var token = UUID.randomUUID();
                 assertThat(store.beginDispatch("project", parent, token)).isTrue();
                 assertThat(store.beginDispatch("project", parent, UUID.randomUUID())).isFalse();
@@ -81,12 +82,19 @@ class EvaluationRecoveryIT {
                             dispatch_until = CASE WHEN dispatch_token IS NULL THEN NULL ELSE now() - interval '1 second' END
                         """, Map.of());
                 assertThat(store.renewDispatch("project", parent, token)).isFalse();
+                store.link("project", cancelled, "first", "cancelled-task");
+                assertThat(store.beginDispatch("project", cancelled, token)).isTrue();
+                store.finishCancelledDispatch("project", cancelled, token);
+                assertThat(store.run("project", cancelled).getSubmissionError())
+                        .isEqualTo(EvaluationStore.CANCELLED_SUBMISSION);
+                assertThat(store.beginDispatch("project", cancelled, UUID.randomUUID())).isFalse();
 
                 var control = mock(ControlPlaneClient.class);
                 when(control.evaluationChildren(any(), eq("project"), any())).thenReturn(List.of(
                         observation(parent, "first", "first-task", "author"),
                         observation(parent, "second", "second-task", "author"),
-                        observation(missing, "first", "foreign-task", "other-user")));
+                        observation(missing, "first", "foreign-task", "other-user"),
+                        observation(cancelled, "first", "cancelled-task", "author")));
                 new EvaluationReconciler(new EvaluationStore(jdbc, new ObjectMapper()), control,
                         new AuthorizationProperties()).reconcile();
 
@@ -96,6 +104,10 @@ class EvaluationRecoveryIT {
                 assertThat(recovered.getSubmissionError()).isNull();
                 assertThat(store.run("project", missing).getSubmissionError()).isEqualTo("EVALUATION_SUBMISSION_INCOMPLETE");
                 assertThat(store.run("project", missing).getChildren()).isEmpty();
+                var cancelledPage = store.runsPage("project", "", TaskStatus.CANCELLED,
+                        saved.getId(), "first", 1, 1);
+                assertThat(cancelledPage.getItems()).singleElement()
+                        .satisfies(run -> assertThat(run.getId()).isEqualTo(cancelled));
                 var page = store.succeeded("project", "验收", 1, 1);
                 assertThat(page.getTotal()).isEqualTo(1);
                 assertThat(page.getItems().getFirst().getId()).isEqualTo(parent);

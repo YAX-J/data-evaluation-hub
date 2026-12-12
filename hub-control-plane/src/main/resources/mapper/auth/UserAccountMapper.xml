@@ -26,8 +26,13 @@
 
     <!-- 按组织账号作用域读取email，该表不属于任何项目。 -->
     <select id="findByEmail" resultMap="UserAccountEntityMap">
-        SELECT * FROM user_accounts WHERE lower(email)=lower(#{email}) AND enabled
+        SELECT * FROM user_accounts WHERE lower(email)=lower(#{email}) AND enabled AND identity_confirmed
     </select>
+
+    <update id="confirmIdentity">
+        UPDATE user_accounts SET identity_confirmed = true
+        WHERE subject_id = #{id} AND enabled AND NOT identity_confirmed
+    </update>
 
     <!-- 保留首次账号初始化的事务级 advisory lock。 -->
     <select id="lockAccounts" resultType="string">
@@ -42,8 +47,8 @@
     <!-- 插入业务已哈希并生成标识的组织账号。 -->
     <insert id="insert">
         INSERT INTO user_accounts(subject_id,username,display_name,email,password_hash,
-        enabled,platform_admin,project_creator)
-        VALUES (#{entity.id},#{entity.username},#{entity.name},#{entity.email},#{entity.passwordHash},#{entity.enabled},#{entity.platformAdmin},#{entity.projectCreator})
+        enabled,platform_admin,project_creator,identity_confirmed)
+        VALUES (#{entity.id},#{entity.username},#{entity.name},#{entity.email},#{entity.passwordHash},#{entity.enabled},#{entity.platformAdmin},#{entity.projectCreator},true)
     </insert>
 
 </mapper>

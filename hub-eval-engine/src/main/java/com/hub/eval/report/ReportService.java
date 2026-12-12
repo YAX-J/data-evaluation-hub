@@ -34,6 +34,8 @@ import com.hub.eval.sut.SutFingerprint;
 import com.hub.infra.security.AuthorizationProperties;
 import com.hub.infra.security.ProjectAuthorizationFilter;
 import jakarta.servlet.http.HttpServletRequest;
+import java.util.Objects;
+import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
 import java.math.BigDecimal;
 import java.math.MathContext;
 import java.time.LocalDateTime;
@@ -152,6 +154,28 @@ public class ReportService {
         var usage = new ReportUsageVO(tokens(engineering, "input_tokens"), tokens(engineering, "output_tokens"),
                 observations == 0 ? null : (double) hit / observations, cost, currency);
         return new EvalReportVO(task, run.getRequest().getName(), OffsetDateTime.now(ZoneOffset.UTC), metrics, usage);
+    }
+
+    /**
+     * 先校验项目和真实子任务终态，再把完整明细写入下载流。
+     *
+     * @param project 项目。
+     * @param task 父评测。
+     * @param sutId 可选的被测版本。
+     * @param http 当前用户请求。
+     * @return 已授权的下载流。
+     */
+    public StreamingResponseBody exportDetails(String project, String task, String sutId, HttpServletRequest http) {
+        ProjectAuthorizationFilter.require(http, project, Permission.PROJECT_READ);
+        var run = evaluations.run(project, task);
+        var targets = sutId == null ? run.getRequest().getSutIds() : List.of(choose(run, sutId));
+        var children = targets.stream().map(run.getChildren()::get).filter(Objects::nonNull).toList();
+        if (children.isEmpty() || children.size() != targets.size()
+                || completed(project, children, http).size() != children.size()) {
+            throw new HubException(ErrorCode.CONFLICT, "请等待请求范围内的被测版本成功完成");
+        }
+        var reportQueries = queries();
+        return output -> reportQueries.exportDetails(project, children, output);
     }
 
     /**

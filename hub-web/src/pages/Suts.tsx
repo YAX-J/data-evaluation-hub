@@ -1,6 +1,7 @@
 import { useState } from 'react';
-import { App, Button, Form, Input, Modal, Tag } from 'antd';
+import { App, Button, Form, Input, Tag } from 'antd';
 import { useMutation } from '@tanstack/react-query';
+import { Link } from 'react-router-dom';
 import { Bot, PlugZap } from 'lucide-react';
 import { api } from '../services/api';
 import { useProjectQuery, useWorkspace, errorMessage } from '../context';
@@ -8,14 +9,13 @@ import {
   CreateModal,
   DataTable,
   JsonField,
-  JsonView,
   ListToolbar,
-  PageHeader,
   PermissionButton,
   StatusTag,
   plusIcon,
   useListState,
 } from '../components/common';
+import { ListPage } from '../components/templates';
 import { ResourceSelect } from '../components/ResourceSelect';
 import { formatDate, parseObject } from '../lib/pipeline';
 import type { Sut } from '../services/contracts';
@@ -24,11 +24,10 @@ export default function Suts() {
   const { projectId, can } = useWorkspace();
   const { message } = App.useApp();
   const list = useListState();
-  const query = useProjectQuery(['suts', list.page, list.query], (p, signal) =>
-    api.suts(p, list.page, list.query, signal),
+  const query = useProjectQuery(['suts', list.page, list.query, list.pageSize], (p, signal) =>
+    api.suts(p, list.page, list.query, signal, list.pageSize),
   );
   const [open, setOpen] = useState(false);
-  const [detail, setDetail] = useState<Sut>();
   const test = useMutation({
     mutationFn: (id: string) => api.testSut(projectId, id),
     onSuccess: (result) =>
@@ -39,10 +38,10 @@ export default function Suts() {
   });
   return (
     <>
-      <PageHeader
+      <ListPage
         title="被测对象"
         description="通过适配器接入模型、RAG、Agent 与业务服务，统一管理可复现的服务版本。"
-        action={
+        primaryAction={
           <PermissionButton
             permission="SUT_WRITE"
             type="primary"
@@ -52,19 +51,37 @@ export default function Suts() {
             注册被测对象
           </PermissionButton>
         }
-      />
-      <section className="panel table-panel">
-        <ListToolbar
-          search={list.query}
-          onSearch={list.setQuery}
-          onRefresh={query.refetch}
-          refreshing={query.isFetching}
-        />
+        toolbar={
+          <ListToolbar
+            search={list.query}
+            onSearch={list.setQuery}
+            onRefresh={query.refetch}
+            refreshing={query.isFetching}
+          />
+        }
+      >
         <DataTable<Sut>
           query={query}
           page={list.page}
           setPage={list.setPage}
+          pageSize={list.pageSize}
+          setPageSize={list.setPageSize}
           emptyText="暂无被测对象，先注册适配器与服务版本。"
+          emptyDescription="登记服务地址与适配器后，可用「测试连接」验证连通性，再参与评测。"
+          emptyAction={
+            can('SUT_WRITE') ? (
+              <PermissionButton
+                permission="SUT_WRITE"
+                type="primary"
+                icon={plusIcon}
+                onClick={() => setOpen(true)}
+              >
+                注册被测对象
+              </PermissionButton>
+            ) : (
+              <span className="muted">需要被测对象写入权限，请联系项目管理员。</span>
+            )
+          }
           columns={[
             {
               title: '被测对象',
@@ -74,9 +91,7 @@ export default function Suts() {
                   <span className="entity-icon">
                     <Bot size={19} />
                   </span>
-                  <Button type="link" onClick={() => setDetail(row)}>
-                    {value}
-                  </Button>
+                  <Link to={`/suts/${encodeURIComponent(row.id)}`}>{value}</Link>
                 </div>
               ),
             },
@@ -101,7 +116,7 @@ export default function Suts() {
             },
           ]}
         />
-      </section>
+      </ListPage>
       <CreateModal<
         {
           name: string;
@@ -149,14 +164,6 @@ export default function Suts() {
         </Form.Item>
         <JsonField />
       </CreateModal>
-      <Modal
-        open={!!detail}
-        title={detail?.name}
-        onCancel={() => setDetail(undefined)}
-        footer={null}
-      >
-        {detail && <JsonView value={detail} />}
-      </Modal>
     </>
   );
 }

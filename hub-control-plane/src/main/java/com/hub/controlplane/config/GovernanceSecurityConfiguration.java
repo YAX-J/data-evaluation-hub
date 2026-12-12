@@ -170,7 +170,12 @@ public class GovernanceSecurityConfiguration {
                                                 "/internal/v1/projects/*/evaluation-reporting/gate-evidence/*",
                                                 "/internal/v1/projects/*/inference-tasks/*/credential")
                                         .permitAll()
-                                        .requestMatchers("/api/v1/auth/me", "/api/v1/auth/login", "/api/v1/auth/token/session")
+                                        .requestMatchers(
+                                                "/api/v1/auth/me",
+                                                "/api/v1/auth/login",
+                                                "/api/v1/auth/registration",
+                                                "/api/v1/auth/register",
+                                                "/api/v1/auth/token/session")
                                         .permitAll()
                                         .anyRequest()
                                         .authenticated())

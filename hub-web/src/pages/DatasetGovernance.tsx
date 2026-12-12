@@ -13,6 +13,9 @@ import {
   useListState,
 } from '../components/common';
 import { formatDate, isRunning } from '../lib/pipeline';
+import { labelOf, visibilityLabels } from '../lib/labels';
+import { PollStatus } from '../components/PollStatus';
+import { ResourceSelect } from '../components/ResourceSelect';
 import type { DatasetVersion } from '../services/contracts';
 
 /** 查询扫描真实任务及疑似项，任务失败或取消后停止轮询。 */
@@ -71,6 +74,7 @@ export function LeakageScan({
         description="与本项目已发布训练集进行精确和近重复比较。训练基线变化后须重新扫描；人工审核不能覆盖扫描失败。"
       />
       <div className="inline-actions">
+        <PollStatus query={report} active={polling} label="扫描任务" />
         <Button
           type="primary"
           loading={scan.isPending}
@@ -202,7 +206,11 @@ export function DatasetSharing({
             dataSource={data}
             columns={[
               { title: '版本 ID', dataIndex: 'versionId' },
-              { title: '目标范围', dataIndex: 'targetVisibility' },
+              {
+                title: '目标范围',
+                dataIndex: 'targetVisibility',
+                render: (value) => labelOf(visibilityLabels, value),
+              },
               {
                 title: '审批状态',
                 dataIndex: 'status',
@@ -241,8 +249,8 @@ export function DatasetSharing({
         initialValues={{ targetVisibility: visibility === 'PRIVATE' ? 'SHARED' : 'PUBLIC' }}
         mutation={(values) => api.requestSharing(projectId, datasetId, values)}
       >
-        <Form.Item name="versionId" label="已发布版本 ID" rules={[{ required: true }]}>
-          <Input />
+        <Form.Item name="versionId" label="已发布版本" rules={[{ required: true }]}>
+          <ResourceSelect kind="versions" datasetId={datasetId} placeholder="搜索版本号并选择" />
         </Form.Item>
         <Form.Item name="targetVisibility" label="共享范围" rules={[{ required: true }]}>
           <Select
@@ -302,8 +310,9 @@ export function SharedDatasetMarket() {
   const [referencePage, setReferencePage] = useState(1);
   const [selected, setSelected] = useState<string>();
   const [samplePage, setSamplePage] = useState(1);
-  const catalog = useProjectQuery(['shared-market', list.page, list.query], (project, signal) =>
-    api.sharedDatasets(project, list.page, list.query, signal),
+  const catalog = useProjectQuery(
+    ['shared-market', list.page, list.query, list.pageSize],
+    (project, signal) => api.sharedDatasets(project, list.page, list.query, signal, list.pageSize),
   );
   const references = useProjectQuery(['readonly-references', referencePage], (project, signal) =>
     api.readonlyReferences(project, referencePage, signal),
@@ -348,12 +357,18 @@ export function SharedDatasetMarket() {
                   query={catalog}
                   page={list.page}
                   setPage={list.setPage}
+                  pageSize={list.pageSize}
+                  setPageSize={list.setPageSize}
                   rowKey={(row) => `${row.sourceProjectId}/${row.versionId}`}
                   columns={[
                     { title: '数据集', dataIndex: 'name' },
                     { title: '批准版本', dataIndex: 'version' },
                     { title: '样本数', dataIndex: 'sampleCount' },
-                    { title: '可见范围', dataIndex: 'visibility' },
+                    {
+                      title: '可见范围',
+                      dataIndex: 'visibility',
+                      render: (value) => labelOf(visibilityLabels, value),
+                    },
                     {
                       title: '操作',
                       render: (_, row) => (

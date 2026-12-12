@@ -3,6 +3,7 @@ package com.hub.clients.eval;
 import com.hub.core.contract.registry.PluginDescriptor;
 import com.hub.core.vo.common.PageVO;
 import com.hub.core.vo.eval.EvalRunVO;
+import com.hub.core.vo.gate.GateSummaryVO;
 import com.hub.core.vo.system.ServiceHealthVO;
 import java.util.List;
 import org.springframework.cloud.openfeign.FeignClient;
@@ -40,6 +41,16 @@ public interface EvaluationClient {
             @PathVariable("projectId") String projectId,
             @RequestHeader("Cookie") String cookie,
             @RequestParam("pageSize") int pageSize);
+
+    /**
+     * 以原会话读取同项目门禁判定计数。
+     *
+     * @param projectId 项目。
+     * @param cookie 用户会话。
+     * @return 近 14 天判定汇总。
+     */
+    @GetMapping("/api/v1/projects/{projectId}/gate-results/summary")
+    GateSummaryVO gateSummary(@PathVariable("projectId") String projectId, @RequestHeader("Cookie") String cookie);
 
     /**
      * 查询评测服务实例的实际存活状态。

@@ -18,6 +18,9 @@ import com.hub.core.enums.TaskStatus;
 import com.hub.core.exception.HubException;
 import com.hub.core.vo.common.PageVO;
 import com.hub.core.vo.gate.GateAuditVO;
+import com.hub.core.vo.gate.GateSummaryVO;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
 import com.hub.core.vo.gate.GateConfigurationVO;
 import com.hub.core.vo.gate.GateRuleResult;
 import com.hub.core.vo.task.TaskRunVO;
@@ -152,6 +155,20 @@ public class GateService {
     public PageVO<GateAuditVO> audits(String project, int page, int size, HttpServletRequest http) {
         ProjectAuthorizationFilter.require(http, project, Permission.PROJECT_READ);
         return gates.audits(project, page, size);
+    }
+
+    /**
+     * 为项目概览读取含今天在内的近 14 个 UTC 自然日门禁汇总。
+     *
+     * @param project 项目。
+     * @param http 当前请求。
+     * @return 判定计数。
+     */
+    public GateSummaryVO summary(String project, HttpServletRequest http) {
+        ProjectAuthorizationFilter.require(http, project, Permission.PROJECT_READ);
+        var today = LocalDate.now(ZoneOffset.UTC);
+        return gates.summary(project, today.minusDays(13).atStartOfDay().atOffset(ZoneOffset.UTC),
+                today.plusDays(1).atStartOfDay().atOffset(ZoneOffset.UTC));
     }
 
     /**

@@ -2,6 +2,7 @@ package com.hub.eval.service.eval;
 
 import com.hub.clients.controlplane.ControlPlaneClient;
 import com.hub.core.bo.eval.EvalReconcileCandidate;
+import com.hub.core.bo.eval.EvalRunSnapshot;
 import com.hub.core.dto.report.ReportTaskScopeRequest;
 import com.hub.core.enums.TaskStatus;
 import com.hub.core.vo.eval.EvalChildObservation;
@@ -9,6 +10,7 @@ import com.hub.eval.mapper.sut.EvaluationStore;
 import com.hub.eval.service.sut.SutRegistryService;
 import com.hub.infra.security.AuthorizationProperties;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -71,11 +73,7 @@ public class EvaluationReconciler {
         String parent = candidate.getId();
         var run = store.run(project, parent);
         var targets = run.getRequest().getSutIds();
-        var accepted = children.stream()
-                .filter(child -> candidate.getSubject().equals(child.getSubject()) && targets.contains(child.getTargetId()))
-                .filter(child -> SutRegistryService.inferenceKey(EvaluationService.childKey(parent, child.getTargetId()))
-                        .equals(child.getRequestKey()))
-                .collect(Collectors.toMap(EvalChildObservation::getTargetId, child -> child));
+        var accepted = matchingChildren(candidate.getSubject(), run, children);
 
         var linked = run.getChildren();
         for (var child : accepted.values()) {
@@ -90,8 +88,29 @@ public class EvaluationReconciler {
                 .map(EvalChildObservation::getStatus)
                 .toList();
         boolean complete = states.size() == targets.size();
-        boolean succeeded = complete && states.stream().allMatch(TaskStatus.SUCCEEDED::equals);
-        boolean settled = incomplete || (complete && states.stream().allMatch(TERMINAL::contains));
-        store.reconcile(candidate, incomplete, succeeded, settled);
+        boolean cancelled = EvaluationStore.CANCELLED_SUBMISSION.equals(run.getSubmissionError());
+        var status = EvaluationService.aggregateStatus(Set.copyOf(states), complete, incomplete, cancelled);
+        boolean settled = cancelled ? status == TaskStatus.CANCELLED
+                : incomplete || (complete && states.stream().allMatch(TERMINAL::contains));
+        store.reconcile(candidate, incomplete, status, settled);
+    }
+
+    /**
+     * 核对控制面的真实回执归属与固定幂等键，取消与后台恢复使用相同规则。
+     *
+     * @param subject 原提交者。
+     * @param run 固定评测快照。
+     * @param children 候选回执。
+     * @return 按被测版本索引的已接收任务。
+     */
+    static Map<String, EvalChildObservation> matchingChildren(
+            String subject, EvalRunSnapshot run, List<EvalChildObservation> children) {
+        return children.stream()
+                .filter(child -> Objects.equals(subject, child.getSubject())
+                        && run.getId().equals(child.getParentId())
+                        && run.getRequest().getSutIds().contains(child.getTargetId()))
+                .filter(child -> SutRegistryService.inferenceKey(EvaluationService.childKey(run.getId(), child.getTargetId()))
+                        .equals(child.getRequestKey()))
+                .collect(Collectors.toMap(EvalChildObservation::getTargetId, child -> child));
     }
 }

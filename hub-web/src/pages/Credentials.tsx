@@ -4,15 +4,18 @@ import { useQueryClient } from '@tanstack/react-query';
 import { z } from 'zod';
 import { api } from '../services/api';
 import { credentialSchema, credentialWriteSchema } from '../services/contracts';
-import { errorMessage, useProjectQuery, useWorkspace } from '../context';
+import { useProjectQuery, useWorkspace } from '../context';
 import {
   DataTable,
   ErrorPanel,
   ListToolbar,
-  PageHeader,
+  PermissionButton,
   StatusTag,
+  plusIcon,
   useListState,
 } from '../components/common';
+import { useDangerAction } from '../components/DangerAction';
+import { ListPage } from '../components/templates';
 
 type Credential = z.infer<typeof credentialSchema>;
 
@@ -22,8 +25,8 @@ type Write = z.infer<typeof credentialWriteSchema>;
 export default function Credentials() {
   const { projectId, can, ready } = useWorkspace();
   const list = useListState();
-  const query = useProjectQuery(['credentials', list.page, list.query], (p, s) =>
-    api.credentials(p, list.page, list.query, s),
+  const query = useProjectQuery(['credentials', list.page, list.query, list.pageSize], (p, s) =>
+    api.credentials(p, list.page, list.query, s, list.pageSize),
   );
   const vault = useProjectQuery(['vault-status'], api.vaultStatus);
   const client = useQueryClient();
@@ -31,6 +34,8 @@ export default function Credentials() {
   const [open, setOpen] = useState(false);
   const [selected, setSelected] = useState<Credential>();
   const [busy, setBusy] = useState(false);
+  /** 行级操作键（`id:kind`），用于只锁当前行并显示 loading。 */
+  const [pendingRow, setPendingRow] = useState<string>();
   const [error, setError] = useState<unknown>();
   const [form] = Form.useForm<Write>();
   const current = useRef(projectId);
@@ -94,7 +99,8 @@ export default function Credentials() {
   }
   async function action(row: Credential, kind: 'status' | 'rewrap') {
     const project = projectId;
-    setBusy(true);
+    // 行级 loading：只锁当前行，其他凭证仍可操作。
+    setPendingRow(`${row.id}:${kind}`);
     try {
       if (kind === 'status') {
         await api.credentialStatus(project, row.id, {
@@ -106,18 +112,17 @@ export default function Credentials() {
       }
       void client.invalidateQueries({ queryKey: ['project', project] });
       void message.success(kind === 'rewrap' ? '已使用活动主密钥重包' : '状态已更新');
-    } catch (e) {
-      void message.error(errorMessage(e));
     } finally {
-      setBusy(false);
+      setPendingRow(undefined);
     }
   }
+  const danger = useDangerAction();
   return (
     <>
-      <PageHeader
+      <ListPage
         title="凭证托管"
         description="秘密值仅在创建或替换时输入；任务使用稳定引用，列表只展示固定掩码。"
-        action={
+        primaryAction={
           <Button
             type="primary"
             disabled={!ready || !can('CREDENTIAL_MANAGE') || !vault.data?.available || busy}
@@ -126,31 +131,57 @@ export default function Credentials() {
             新建凭证
           </Button>
         }
-      />
-      {vault.isError && <ErrorPanel error={vault.error} retry={vault.refetch} />}
-      {vault.data && !vault.data.available && (
-        <Alert
-          showIcon
-          type="info"
-          message="凭证托管尚未启用"
-          description="请由维护者在部署环境配置主密钥并启用托管后，再创建或替换凭证。"
-        />
-      )}
-      <section className="panel table-panel">
-        <ListToolbar
-          search={list.query}
-          onSearch={list.setQuery}
-          onRefresh={() => {
-            void query.refetch();
-            void vault.refetch();
-          }}
-          refreshing={query.isFetching}
-        />
+        note={
+          <>
+            {vault.isError && <ErrorPanel error={vault.error} retry={vault.refetch} />}
+            {vault.data && !vault.data.available && (
+              <Alert
+                showIcon
+                type="info"
+                message="凭证托管尚未启用"
+                description="请由维护者在部署环境配置主密钥并启用托管后，再创建或替换凭证。"
+              />
+            )}
+          </>
+        }
+        toolbar={
+          <ListToolbar
+            search={list.query}
+            onSearch={list.setQuery}
+            onRefresh={() => {
+              void query.refetch();
+              void vault.refetch();
+            }}
+            refreshing={query.isFetching}
+          />
+        }
+      >
         <DataTable<Credential>
           query={query}
           page={list.page}
           setPage={list.setPage}
+          pageSize={list.pageSize}
+          setPageSize={list.setPageSize}
           emptyText="项目还没有托管凭证。"
+          emptyDescription="凭证只用于服务端调用外部模型；控制台只显示固定掩码与稳定引用。"
+          emptyAction={
+            can('CREDENTIAL_MANAGE') && vault.data?.available ? (
+              <PermissionButton
+                permission="CREDENTIAL_MANAGE"
+                type="primary"
+                icon={plusIcon}
+                onClick={() => setOpen(true)}
+              >
+                托管新凭证
+              </PermissionButton>
+            ) : (
+              <span className="muted">
+                {vault.data?.available
+                  ? '需要凭证管理权限，请联系项目管理员。'
+                  : '凭证托管未启用，请联系维护者配置部署主密钥。'}
+              </span>
+            )
+          }
           columns={[
             {
               title: '名称',
@@ -190,15 +221,38 @@ export default function Credentials() {
                   </Button>
                   <Button
                     type="link"
-                    disabled={!can('CREDENTIAL_MANAGE') || busy}
-                    onClick={() => void action(row, 'status')}
+                    disabled={!can('CREDENTIAL_MANAGE') || !!pendingRow}
+                    loading={pendingRow === `${row.id}:status`}
+                    onClick={() =>
+                      danger({
+                        title:
+                          row.status === 'ACTIVE'
+                            ? `停用凭证「${row.name}」？`
+                            : `启用凭证「${row.name}」？`,
+                        impact:
+                          row.status === 'ACTIVE'
+                            ? '停用后，引用该凭证的被测对象在调用外部服务时会被拒绝，直到重新启用。'
+                            : '启用后，引用该凭证的被测对象可以恢复调用外部服务；请确认对应秘密仍然有效。',
+                        okText: row.status === 'ACTIVE' ? '停用凭证' : '启用凭证',
+                        onConfirm: () => action(row, 'status'),
+                      })
+                    }
                   >
                     {row.status === 'ACTIVE' ? '停用' : '启用'}
                   </Button>
                   <Button
                     type="link"
-                    disabled={!can('CREDENTIAL_MANAGE') || !vault.data?.available || busy}
-                    onClick={() => void action(row, 'rewrap')}
+                    disabled={!can('CREDENTIAL_MANAGE') || !vault.data?.available}
+                    loading={pendingRow === `${row.id}:rewrap`}
+                    onClick={() =>
+                      danger({
+                        title: `重包凭证「${row.name}」？`,
+                        impact:
+                          '将使用当前活动主密钥重新加密秘密值，引用关系与修订号保持不变；请确认部署主密钥已就绪，否则后续解密会失败。',
+                        okText: '重包凭证',
+                        onConfirm: () => action(row, 'rewrap'),
+                      })
+                    }
                   >
                     重包
                   </Button>
@@ -207,7 +261,7 @@ export default function Credentials() {
             },
           ]}
         />
-      </section>
+      </ListPage>
       <Modal
         open={open}
         title={selected ? '替换凭证秘密' : '新建托管凭证'}

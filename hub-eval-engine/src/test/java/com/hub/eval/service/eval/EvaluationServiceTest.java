@@ -132,6 +132,33 @@ class EvaluationServiceTest {
         verify(store).finishDispatch(eq("p"), eq("run"), any(), eq(false));
     }
 
+    /** 失败父任务取消已接收的真实子任务，取消后的补提命令不会重新分发。 */
+    @Test
+    void cancelsAcceptedChildrenOfPartialRun() {
+        var body = input();
+        var children = Map.of("a", "child-a");
+        var pending = snapshot("run", body, children, INCOMPLETE);
+        var cancelled = snapshot("run", body, children, EvaluationStore.CANCELLED_SUBMISSION);
+        when(store.run("p", "run")).thenReturn(pending, pending, pending, cancelled, cancelled);
+        when(store.beginDispatch(eq("p"), eq("run"), any())).thenReturn(true);
+        when(store.renewDispatch(eq("p"), eq("run"), any())).thenReturn(true);
+        when(control.evaluationChildren(any(), eq("p"), any())).thenReturn(List.of());
+        when(control.taskState("session", "p", "child-a")).thenReturn(task("child-a", TaskStatus.RUNNING));
+        when(control.inferenceStates(any(), eq("session"), eq("p"), any()))
+                .thenReturn(List.of(task("child-a", TaskStatus.RUNNING)))
+                .thenReturn(List.of(task("child-a", TaskStatus.CANCELLED)));
+        var request = request(Permission.EVAL_WRITE);
+        request.addHeader("X-XSRF-TOKEN", "csrf");
+        var failed = service.run("p", "run", request(Permission.PROJECT_READ));
+        assertThat(failed.isCancellable()).isTrue();
+        assertThat(failed.getChildStatuses()).containsEntry("a", TaskStatus.RUNNING);
+
+        assertThat(service.command("p", "run", "cancel", request).getStatus()).isEqualTo(TaskStatus.CANCELLED);
+        assertThat(service.command("p", "run", "resume", request).isCancellable()).isFalse();
+        verify(control).taskCommand("session", "csrf", "p", "child-a", "cancel");
+        verify(store).finishCancelledDispatch(eq("p"), eq("run"), any());
+    }
+
     /** 固定套件标识与数据版本。 */
     private void mockSuite() {
         var suite = mock(EvalSuiteVO.class);
