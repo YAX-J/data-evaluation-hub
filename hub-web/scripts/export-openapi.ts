@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { schemas } from '../src/services/contracts';
 
-// 统一导出前后端契约；D1~D12 已有实现，仅 `GET /projects/{projectId}/overview` 待补齐。
+// 统一导出前后端契约。
 type Operation = {
   method: 'get' | 'post' | 'put' | 'delete';
   path: string;
@@ -382,6 +382,18 @@ const operations: Operation[] = [
     path: '/projects/{projectId}/overview',
     summary: '读取项目真实聚合与趋势',
     response: 'Overview',
+  },
+  {
+    method: 'get',
+    path: '/projects/{projectId}/operations',
+    summary: '项目管理员读取任务、分析投递积压和告警',
+    response: 'ProjectOperations',
+  },
+  {
+    method: 'get',
+    path: '/projects/{projectId}/evaluations/operations/backlog',
+    summary: '项目管理员读取当前未投递的样本修订数',
+    response: 'AnalyticsBacklog',
   },
   {
     method: 'get',
@@ -1123,7 +1135,7 @@ const spec = {
     title: '数据·评测中心控制面契约（前端先行）',
     version: '0.1.0',
     description:
-      '数据·评测中心公开契约，覆盖 F1~F6。除 `GET /projects/{projectId}/overview` 待补齐外，其余操作均有后端实现。所有项目资源读写必须在服务层验证项目归属与 RBAC。无数据返回空列表，未知统计返回显式 null。凭证响应只含固定掩码和稳定引用。',
+      '数据·评测中心公开契约，覆盖 F1~F6。所有项目资源读写必须在服务层验证项目归属与 RBAC。无数据返回空列表，未知统计返回显式 null。凭证响应只含固定掩码和稳定引用。',
   },
   servers: [{ url: '/api/v1' }],
   paths,

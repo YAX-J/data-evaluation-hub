@@ -59,4 +59,14 @@ public interface EvaluationClient {
      */
     @GetMapping("/actuator/health")
     ServiceHealthVO health();
+
+    /**
+     * 以原用户会话查询当前项目待投递修订数。
+     *
+     * @param projectId 项目。
+     * @param cookie 管理员会话。
+     * @return 当前积压数。
+     */
+    @GetMapping("/api/v1/projects/{projectId}/evaluations/operations/backlog")
+    Long pendingAnalytics(@PathVariable("projectId") String projectId, @RequestHeader("Cookie") String cookie);
 }

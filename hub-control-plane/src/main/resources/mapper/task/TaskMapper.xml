@@ -176,4 +176,36 @@
         ORDER BY 1
     </select>
 
+    <!-- 分开裁剪在途与终态任务。续跑只计算本轮排队，失败重试不会累加历史状态。 -->
+    <select id="operations" resultType="com.hub.core.bo.ProjectTaskMetrics">
+        WITH active AS (
+            SELECT count(*) FILTER (WHERE status IN ('QUEUED','PENDING')) AS queued,
+                count(*) FILTER (WHERE status='RUNNING' AND lease_until &lt; now()) AS "expiredLeases",
+                coalesce(max(floor(extract(epoch FROM now() - coalesce((
+                    SELECT max(e.occurred_at) FROM task_events e
+                    WHERE e.project_id=t.project_id AND e.task_id=t.task_id AND e.status=t.status
+                ),t.created_at)))) FILTER (WHERE status IN ('QUEUED','PENDING')),0)::bigint AS "oldestWaitSeconds"
+            FROM async_tasks t
+            WHERE project_id=#{projectId} AND status IN ('QUEUED','PENDING','RUNNING')
+        ), recent AS (
+            SELECT count(*) FILTER (WHERE t.status!='CANCELLED') AS finished,
+                count(*) FILTER (WHERE t.status='FAILED') AS failed,
+                ceil(percentile_disc(0.95) WITHIN GROUP (
+                    ORDER BY extract(epoch FROM t.updated_at-t.created_at)
+                ) FILTER (WHERE t.status!='CANCELLED'))::bigint AS "p95DurationSeconds",
+                coalesce(sum(greatest(q.actual_tokens-q.tokens,0)) FILTER (
+                    WHERE t.type='EVALUATION' AND q.settled
+                ),0)::bigint AS "overageTokens",
+                count(*) FILTER (WHERE t.type='DATASET_IMPORT' AND t.status='FAILED' AND EXISTS (
+                    SELECT 1 FROM dataset_versions v JOIN dataset_feedback_versions f
+                        ON f.project_id=v.project_id AND f.version_id=v.version_id
+                    WHERE v.project_id=t.project_id AND v.import_task_id=t.task_id
+                )) AS "feedbackFailures"
+            FROM async_tasks t JOIN quota_reservations q
+                ON q.project_id=t.project_id AND q.reservation_id=t.quota_reservation_id
+            WHERE t.project_id=#{projectId} AND t.status IN ('SUCCEEDED','FAILED','CANCELLED')
+                AND t.updated_at >= now() - interval '24 hours'
+        )
+        SELECT * FROM active CROSS JOIN recent
+    </select>
 </mapper>

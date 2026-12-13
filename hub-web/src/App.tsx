@@ -373,7 +373,11 @@ function Shell({
                   ],
                 }}
               >
-                <Button type="text" className="user-button">
+                <Button
+                  type="text"
+                  className="user-button"
+                  aria-label={`用户菜单，${session.data.name}`}
+                >
                   <Avatar size={28} style={{ background: colors.brandWeak, color: colors.brand }}>
                     {session.data.name.slice(0, 1)}
                   </Avatar>

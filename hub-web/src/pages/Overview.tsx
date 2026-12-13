@@ -7,6 +7,7 @@ import type { EChartsOption } from 'echarts';
 import { useProjectQuery, useWorkspace } from '../context';
 import { api } from '../services/api';
 import { Chart, EmptyState, QueryState, StatusTag } from '../components/common';
+import { ProjectOperationsPanel } from '../components/ProjectOperationsPanel';
 import { GettingStarted } from '../components/GettingStarted';
 import { PollStatus } from '../components/PollStatus';
 import { chartAxisColors, chartPalette } from '../theme';
@@ -28,7 +29,12 @@ type Metric = {
 };
 
 export default function Overview() {
-  const { project } = useWorkspace();
+  const { project, can } = useWorkspace();
+  const showOperations = !!project && can('PROJECT_MANAGE');
+  const operations = useProjectQuery(['operations'], api.operations, {
+    enabled: showOperations,
+    poll: true,
+  });
   const query = useProjectQuery(['overview'], api.overview, { poll: true });
   const data = query.data;
   const overviewUnavailable = query.error instanceof ApiError && query.error.status === 404;
@@ -137,8 +143,11 @@ export default function Overview() {
           </Link>
           <Button
             icon={<RefreshCw size={15} />}
-            loading={query.isFetching}
-            onClick={() => void query.refetch()}
+            loading={query.isFetching || operations.isFetching}
+            onClick={() => {
+              void query.refetch();
+              if (showOperations) void operations.refetch();
+            }}
             disabled={!project}
           >
             刷新概览
@@ -168,6 +177,9 @@ export default function Overview() {
           </div>
         ))}
       </div>
+      {showOperations && (
+        <ProjectOperationsPanel data={operations.data} failed={operations.isError} />
+      )}
       <GettingStarted />
       {overviewUnavailable && (
         <Alert

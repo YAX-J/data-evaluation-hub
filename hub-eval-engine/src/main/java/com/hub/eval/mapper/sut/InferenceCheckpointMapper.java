@@ -167,4 +167,17 @@ public class InferenceCheckpointMapper {
                   AND revision = :revision AND published_revision < :revision
                 """, Map.of("project", project, "task", task, "sample", sample, "revision", revision));
     }
+
+    /**
+     * 通过未投递修订的部分索引统计项目积压，不受单次投递批量上限影响。
+     *
+     * @param project 已授权项目。
+     * @return 尚未收到当前修订投递确认的断点数。
+     */
+    public long pendingCount(String project) {
+        return jdbc.queryForObject("""
+                SELECT count(*) FROM inference_sample_checkpoints
+                WHERE project_id = :project AND published_revision < revision
+                """, Map.of("project", project), Long.class);
+    }
 }

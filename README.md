@@ -1,5 +1,7 @@
 # data-evaluation-hub（数据·评测中心）
 
+[五阶段进度、监控告警、持续压测与联合容灾演练](./docs/上线阶段与运维验收.md)
+
 > 面向全组织多项目通用的 **Java 21 企业级数据工程与自动化评测底座**，践行“**跨项目通用、插件化扩展、数据驱动评测、评测反哺数据**”核心理念。
 
 ---
@@ -18,6 +20,7 @@ data-evaluation-hub/
 ├── hub-clients/                    # 内部 OpenFeign 客户端公共库
 ├── hub-core/                       # 领域模型、数据契约和接口规范，不包含业务逻辑
 ├── hub-infra/                      # 无业务逻辑的公共安全与持久化基础设施
+├── hub-logging/                    # 网关与业务服务共用的日志脱敏配置
 ├── hub-control-plane/              # Spring Boot 3 控制面（项目空间/RBAC/版本血缘/调度编排）
 ├── hub-pipeline/                   # 数据加工、去重、PII 脱敏与合成数据算子引擎
 ├── hub-eval-engine/                # 多维度自动化评测引擎、裁判消偏与质量门禁判定
@@ -49,7 +52,7 @@ mvn -B -Pisolated-build clean verify
 mvn dependency:tree -Dverbose
 ```
 
-默认构建覆盖 11 个 Maven 工程（根 POM 与 10 个子模块）。`verify` 执行 Spotless、Checkstyle 和 JaCoCo 报告。使用 `database-it`、`dataset-it` 和 `middleware-it` profile 运行对应的 `*IT` 用例，并配置所需的专用测试库、对象存储和服务地址。`DockerSandboxIT` 需要可用 Docker 和 `HUB_IT_SANDBOX_IMAGE`。百万行基准需要 `HUB_IT_CLICKHOUSE_LOCAL` 与 `HUB_IT_BENCHMARK=1`。`isolated-build` 将产物写入独立目录，避免现有服务占用 JAR 或日志。
+默认构建覆盖 12 个 Maven 工程（根 POM 与 11 个子模块）。`verify` 执行 Spotless、Checkstyle 和 JaCoCo 报告。使用 `database-it`、`dataset-it` 和 `middleware-it` profile 运行对应的 `*IT` 用例，并配置所需的专用测试库、对象存储和服务地址。`DockerSandboxIT` 需要可用 Docker 和 `HUB_IT_SANDBOX_IMAGE`。百万行基准需要 `HUB_IT_CLICKHOUSE_LOCAL` 与 `HUB_IT_BENCHMARK=1`。`isolated-build` 将产物写入独立目录，避免现有服务占用 JAR 或日志。
 
 后端统一采用 **Spring Boot 注解开发**，模型使用 Lombok `@Data`。`hub-core` 集中定义领域模型、DTO、VO、BO、数据契约和接口规范，模型仅检查字段约束并维护集合不可变性；业务服务、内部客户端与 SDK 直接依赖 core 复用，业务服务另依赖 `hub-infra` 复用共享安全过滤器与 SQL 注入策略。`hub-pipeline` 的 `DataSampleService`、`DataContractService` 实现样本指纹和字段映射；`hub-control-plane` 的 `DatasetVersionService` 校验版本血缘与存储地址。业务服务使用 `@Service` / `@Validated`，自动配置位于各业务模块。
 
@@ -65,7 +68,7 @@ pwsh -NoProfile -File scripts/Verify-All.ps1 -IncludeEndToEnd
 pwsh -NoProfile -File scripts/Verify-All.ps1 -Strict -SkipDocker -IncludeEndToEnd
 ```
 
-`Verify-All.ps1` 逐项执行构建与单测、SDK 依赖边界、各集成测试 profile、ClickHouse 基准、Docker 编排与沙箱以及前端检查。加上 `-IncludeEndToEnd` 会检查 E2E 所需配置并运行 Playwright。脚本在汇总中列出缺少依赖而跳过的步骤。
+`Verify-All.ps1` 逐项执行构建与单测、SDK 依赖边界、各集成测试 profile、ClickHouse 基准、Docker 编排与沙箱以及前端检查。加上 `-IncludeEndToEnd` 会检查 E2E 所需配置并运行 Playwright。脚本在汇总中列出缺少依赖而跳过的步骤。每次执行生成 `target/verification/<UTC时间>-<提交前缀>/summary.json`，包含测试计数、跳过项和四服务 JAR 的 SHA-256。演练所需的两个 SUT、故障注入边界与制品复核见[上线演练指南](./docs/上线演练指南.md)。
 
 `-Strict` 要求已选步骤及其测试全部执行。步骤失败返回 1，只有环境或 Maven 用例跳过时返回 2。`-SkipDocker` 可显式选择非容器验收范围。
 
@@ -114,13 +117,13 @@ D5 已实现基础清洗、过滤、分层配额、精确与 MinHash/LSH 近重�
 
 ## 已知缺口与未验证项
 
-默认构建共有 470 项后端用例，其中中文 PDF 导出用例需要受支持的 `HUB_IT_REPORT_PDF_FONT`。前端通过格式、类型、OpenAPI 契约、86 项单测及生产构建。验收范围和退出码见上方工程护栏。
+后端用例数以本次 Surefire 报告为准，中文 PDF 导出用例需要受支持的 `HUB_IT_REPORT_PDF_FONT`。前端通过格式、类型、OpenAPI 契约、86 项单测及生产构建。验收范围和退出码见上方工程护栏。
 
 本机验收范围
 
 - 本机通过 53 项非 Docker 集成测试。测试使用隔离 PostgreSQL 和 Redis，以及本机 MinIO、Kafka 和 ClickHouse，四服务以 `nacos,middleware` 模式运行。
-- `ReportQueriesBenchmarkIT` 验证评分与工程指标确实聚合一百万行，记录 ClickHouse SQL 执行耗时和本地 CLI 总耗时。
-- Playwright 的 5 条串行用例已在 Nacos 模式下通过，覆盖评测和逐样本报告下载，推理使用本机 HTTP 被测端点。实跑需要配置 `E2E_BASE_URL`、`E2E_USERNAME`、`E2E_PASSWORD` 和 `E2E_SUT_ENDPOINT`。
+- `ReportQueriesBenchmarkIT` 验证评分与工程指标确实聚合一百万行，记录 ClickHouse SQL 执行耗时和本地 CLI 总耗时。WSL 使用发行版原生临时目录，详见[基准与日志验收](./docs/上线演练指南.md#基准与日志验收)。
+- 包含加工产物发布的 5 条 Playwright 主流程已在本机 Nacos 模式下通过。第 6 条双版本发布演练仍需在目标部署上验证。基础环境使用 `E2E_BASE_URL`、`E2E_USERNAME`、`E2E_PASSWORD` 和 `E2E_SUT_ENDPOINT`，发布演练另需 `E2E_SUT_SHA`、`E2E_REGRESSED_SUT_ENDPOINT` 和 `E2E_REGRESSED_SUT_SHA`。
 - 容器沙箱的 `DockerSandboxIT` 与 Compose 编排仍待实机验收。
 - 生产交付：`docker/postgres`、`docker/clickhouse`、`docker/minio` 与 `deploy/k8s`、`deploy/observability` 不随仓库交付；`docker/README.md` 已删除虚构引用。
 

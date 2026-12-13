@@ -13,6 +13,8 @@ import com.hub.controlplane.controller.dataset.DatasetController;
 import com.hub.controlplane.controller.dataset.DatasetGovernanceController;
 import com.hub.controlplane.controller.dataset.DatasetSharingController;
 import com.hub.controlplane.controller.dataset.InternalDatasetController;
+import com.hub.controlplane.controller.dataset.InternalEvaluationFeedbackController;
+import com.hub.controlplane.service.dataset.EvaluationFeedbackService;
 import com.hub.controlplane.converter.dataset.DatasetSampleConverter;
 import com.hub.controlplane.infrastructure.DatasetObjectStore;
 import com.hub.controlplane.infrastructure.ObjectStorageConfiguration;
@@ -86,6 +88,8 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
         webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = {
             "hub.clients.enabled=false",
+            // 本测试在上下文关闭前删除专用 Schema，避免整分钟清理线程与拆库并发。
+            "spring.session.jdbc.cleanup-cron=-",
             "hub.tasks.worker-enabled=false",
             "hub.governance.secure-cookies=false",
             "hub.governance.bootstrap-enabled=true",
@@ -794,6 +798,89 @@ class DatasetApiDatasetIT {
                 scan(root, version);
             }
         }
+    }
+
+    /**
+     * 在测试专用桶制造回流暂存源丢失，验证真实失败、幂等重放、重试、治理与跨项目隔离。
+     *
+     * @throws Exception HTTP、对象存储或测试库失败。
+     */
+    @Test
+    void recoversFeedbackAfterSourceLoss() throws Exception {
+        String project = project();
+        String dataset = dataset(project);
+        String root = "/api/v1/projects/" + project + "/datasets/" + dataset;
+        var input = "{\"id\":\"case-1\",\"prompt\":\"1+1=?\",\"reference\":\"2\"}\n";
+        var queued = expect(200, upload(root, "source", "case.jsonl", input.getBytes(StandardCharsets.UTF_8),
+                Map.of("version", "source", "split", "EVAL")));
+        executeNext();
+        String source = expect(200, send("GET", root + "/imports/" + queued.path("id").asText(), null))
+                .required("outputVersionId").asText();
+        approve(root, source);
+        expect(200, send("POST", root + "/versions/" + source + "/publish", Map.of()));
+        var transfer = Map.of("evalTaskId", "run", "sourceDatasetId", dataset, "sourceVersionId", source,
+                "targetDatasetId", dataset, "tagsBySample", Map.of("case-1", List.of("LOW_SCORE")));
+        var lookup = Map.of("evalTaskId", "run", "samples", Map.of("case-1", ""));
+        var first = expect(200, reporting(project, "feedback", "first", transfer));
+        assertEquals(first.required("id"), expect(200, reporting(project, "feedback", "first", transfer)).required("id"));
+        expect(409, reporting(project, "feedback", "duplicate", transfer));
+        var lease = context.getBean(TaskService.class)
+                .claim(new TaskClaimRequest("feedback-loss", List.of(TaskType.DATASET_IMPORT)));
+        assertEquals(project, lease.getProjectId());
+        assertEquals(first.required("importTaskId").asText(), lease.getTask().getId());
+        var store = context.getBean(DatasetObjectStore.class);
+        String key = (String) lease.getPayload().get("sourceKey");
+        assertTrue(key.startsWith(store.prefix(project, dataset, first.required("id").asText()) + "source-"));
+        store.remove(key, (String) lease.getPayload().get("sourceVersionId"));
+        worker().execute(lease);
+        var failure = expect(200, reporting(project, "feedback-progress", "lookup", lookup)).required(0);
+        assertEquals("FAILED", failure.required("importStatus").asText());
+        assertTrue(failure.required("error").asText().startsWith("IMPORT_"));
+        assertEquals(1L, context.getBean(TaskMapper.class).operations(project).getFeedbackFailures());
+        assertTrue(expect(200, reporting(project(), "feedback-progress", "lookup", lookup)).isEmpty());
+        assertEquals(first.required("id"), expect(200, reporting(project, "feedback", "first", transfer)).required("id"));
+
+        var retry = expect(200, reporting(project, "feedback", "retry", transfer));
+        String version = retry.required("id").asText();
+        assertFalse(version.equals(first.required("id").asText()));
+        executeNext();
+        var draft = expect(200, reporting(project, "feedback-progress", "lookup", lookup)).required(0);
+        assertEquals("SUCCEEDED", draft.required("importStatus").asText());
+        assertEquals(version, draft.required("versionId").asText());
+        assertEquals("DRAFT", draft.required("versionStatus").asText());
+        String path = root + "/versions/" + version;
+        expect(409, send("POST", path + "/publish", Map.of()));
+        var sample = expect(200, send("GET", path + "/samples", null)).required("items").required(0);
+        assertEquals("case-1", sample.required("id").asText());
+        assertEquals("EVAL", sample.required("split").asText());
+        assertEquals("2", sample.required("payload").required("reference").asText());
+        approve(root, version);
+        expect(200, send("POST", path + "/publish", Map.of()));
+        var published = expect(200, reporting(project, "feedback-progress", "lookup", lookup)).required(0);
+        assertEquals("PUBLISHED", published.required("versionStatus").asText());
+        assertEquals(3, expect(200, send("GET", root + "/versions", null)).required("total").asInt());
+    }
+
+    /**
+     * 携带真实登录会话、评测服务身份和防伪令牌调用回流接口。
+     *
+     * @param project 项目。
+     * @param operation 回流操作。
+     * @param key 重放键。
+     * @param body 内部请求。
+     * @return 控制面响应。
+     * @throws Exception 请求失败。
+     */
+    private HttpResponse<String> reporting(String project, String operation, String key, Object body) throws Exception {
+        var endpoint = "/internal/v1/projects/" + project + "/evaluation-reporting/" + operation;
+        return admin.send(HttpRequest.newBuilder(uri(endpoint))
+                .header("X-Hub-Service", "hub-eval-engine")
+                .header("X-Hub-Service-Token", "dataset-test-service-token-for-isolation-2026")
+                .header("X-XSRF-TOKEN", csrf())
+                .header("Content-Type", "application/json")
+                .header("Idempotency-Key", key)
+                .POST(HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(body))).build(),
+                HttpResponse.BodyHandlers.ofString());
     }
 
     /** 真实分片中混入 5% 精确及近重复时均检出，人工复核不能覆盖失败。 */
@@ -1641,6 +1728,8 @@ class DatasetApiDatasetIT {
         DatasetGovernanceController.class,
         DatasetSharingController.class,
         InternalDatasetController.class,
+        InternalEvaluationFeedbackController.class,
+        EvaluationFeedbackService.class,
         DatasetVersionService.class,
         DatasetSampleReader.class,
         LeakageSimilarity.class,

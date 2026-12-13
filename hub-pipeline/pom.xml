@@ -7,6 +7,7 @@
   </parent>
   <artifactId>hub-pipeline</artifactId>
   <dependencies>
+    <dependency><groupId>com.hub</groupId><artifactId>hub-logging</artifactId></dependency>
     <dependency><groupId>com.baomidou</groupId><artifactId>mybatis-plus-spring-boot3-starter</artifactId></dependency>
     <dependency><groupId>com.baomidou</groupId><artifactId>mybatis-plus-jsqlparser</artifactId></dependency>
     <!-- 离线繁简转换，固定词典版本以保持输出可复现。 -->

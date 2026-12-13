@@ -1305,6 +1305,45 @@ svg {
   gap: var(--space-4);
   flex-shrink: 0;
 }
+/* 项目监控按时间口径分行；窄屏下保持标签和值一起换行。 */
+.operations-panel h2 {
+  margin: 0 0 12px;
+  font-size: 16px;
+}
+.operations-window {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding-top: 12px;
+}
+.operations-window + .operations-window {
+  margin-top: 12px;
+  border-top: 1px solid var(--border);
+}
+.operations-window h3 {
+  font-size: 13px;
+  color: var(--text-2);
+  margin: 0;
+  flex-basis: 92px;
+}
+.operations-window dl {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(116px, 100%), 1fr));
+  gap: 12px;
+  margin: 0;
+  flex: 1 1 600px;
+  min-width: 0;
+}
+.operations-window dt {
+  font-size: 12px;
+  color: var(--text-2);
+}
+.operations-window dd {
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+  margin: 4px 0 0;
+  font-weight: 600;
+}
 .metric-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -2176,12 +2215,26 @@ svg {
   .main-content {
     padding: 17px 14px 0;
   }
+  /* 小屏优先保留操作入口，项目名称在剩余空间内省略。 */
   .topbar {
     padding: 0 10px;
+    gap: 4px;
+  }
+  .topbar-left {
+    flex: 1;
+  }
+  .topbar-right {
+    flex: none;
+    gap: 4px;
   }
   .topbar-left .ant-select {
-    min-width: 140px !important;
+    flex: 1;
+    min-width: 0 !important;
     max-width: 180px !important;
+  }
+  .topbar-right .user-button > svg,
+  .topbar-right .task-center-trigger > span:not(.ant-btn-icon) {
+    display: none;
   }
   .topbar-right > .help-link {
     display: none;

@@ -1,3 +1,5 @@
+import { pipelineRunSchema, versionSchema } from '../src/services/contracts';
+import { verifyRelease } from './release';
 import { fileURLToPath } from 'node:url';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 
@@ -15,9 +17,12 @@ let projectId = '';
 let datasetName = '';
 let versionName = '';
 let pipelineName = '';
+let outputId = '';
 let sutName = '';
 let suiteName = '';
 let evaluationName = '';
+let evaluationId = '';
+const releaseSha = process.env.E2E_SUT_SHA;
 
 test.describe.configure({ mode: 'serial' });
 
@@ -93,6 +98,11 @@ test('登录、创建独立项目并登记运行插件', async ({ page }) => {
   await expect(page.getByText('创建成功')).toBeVisible();
   await expectSelectedProject(page);
 
+  // 新建项目的管理员应能读取监控。未知积压不能当成真实的零积压。
+  const monitor = page.getByRole('region', { name: '项目监控' });
+  await expect(monitor.getByText('待投递样本')).toBeVisible();
+  await expect(monitor.getByText('待投递样本').locator('..').locator('dd')).toHaveText('0');
+
   // 插件登记按项目隔离，新建项目需从真实目录登记本次用例使用的固定算子、适配器和指标。
   await page.goto('/plugins');
   await selectProject(page);
@@ -124,6 +134,10 @@ test('导入、审核并发布数据集版本', async ({ page }) => {
   await page.locator('input[type="file"]').setInputFiles(fixture);
   await page.getByLabel('版本名称').fill(versionName);
   await page.getByRole('button', { name: '开始导入' }).click();
+  await reviewAndPublish(page, versionName);
+});
+
+async function reviewAndPublish(page: Page, versionName: string) {
   const versionCell = page
     .getByRole('cell')
     .filter({ has: page.getByText(versionName, { exact: true }) });
@@ -151,9 +165,9 @@ test('导入、审核并发布数据集版本', async ({ page }) => {
   await next.click();
   await wizard.getByRole('button', { name: '发布版本' }).click();
   await expect(row.getByText('已发布', { exact: true })).toBeVisible();
-});
+}
 
-test('编排清洗流水线并运行到终态', async ({ page }) => {
+test('编排清洗流水线，核对产出血缘并审核发布', async ({ page }) => {
   test.skip(!versionName, '请先运行数据集导入与发布用例。');
   await page.goto('/pipelines/new');
   await selectProject(page);
@@ -172,13 +186,48 @@ test('编排清洗流水线并运行到终态', async ({ page }) => {
   await selectByLabel(page, '输入数据集', datasetName);
   await selectByLabel(page, '输入版本', new RegExp(versionName));
   await page.getByLabel('新版本存储预算（MiB）').fill('100');
+  const submitted = page.waitForResponse(
+    (response) =>
+      response.request().method() === 'POST' &&
+      new URL(response.url()).pathname.startsWith(`/api/v1/projects/${projectId}/pipelines/`) &&
+      new URL(response.url()).pathname.endsWith('/runs'),
+  );
   await page.getByRole('button', { name: '发起执行' }).click();
   await expect(page.getByText('发起执行成功')).toBeVisible();
-  await expect(page.getByText('已完成').first()).toBeVisible({ timeout: 180_000 });
+  const response = await submitted;
+  expect(response.ok()).toBeTruthy();
+  const run = pipelineRunSchema.parse(await response.json());
+  const row = page.getByRole('row').filter({ has: page.getByText(run.id, { exact: true }) });
+  await expect(row.getByText('已完成', { exact: true })).toBeVisible({ timeout: 180_000 });
+  const link = row.getByRole('link');
+  await expect(link).toBeVisible();
+  outputId = (await link.innerText()).trim();
+  const versions = `/api/v1/projects/${projectId}/datasets/${run.datasetId}/versions`;
+  const readVersion = async (id: string) => {
+    const result = await page.request.get(`${versions}/${id}`);
+    expect(result.ok()).toBeTruthy();
+    return versionSchema.parse(await result.json());
+  };
+  const output = await readVersion(outputId);
+  expect(output).toMatchObject({
+    status: 'DRAFT',
+    importComplete: true,
+    sampleCount: 2,
+    splits: { EVAL: 2, TRAIN: 0 },
+  });
+  expect(output.parentVersionIds).toHaveLength(1);
+  expect(await readVersion(output.parentVersionIds[0])).toMatchObject({
+    version: versionName,
+    status: 'PUBLISHED',
+  });
+  await link.click();
+  await reviewAndPublish(page, output.version);
+  expect((await readVersion(outputId)).status).toBe('PUBLISHED');
+  versionName = output.version;
 });
 
 test('登记 SUT 与评测套件并发起评测', async ({ page }) => {
-  test.skip(!versionName, '请先运行数据集导入与发布用例。');
+  test.skip(!outputId, '请先运行流水线产物发布用例。');
   await page.goto('/suts');
   await selectProject(page);
   sutName = `E2E SUT ${Date.now()}`;
@@ -187,7 +236,7 @@ test('登记 SUT 与评测套件并发起评测', async ({ page }) => {
     .getByRole('dialog', { name: '注册被测对象' })
     .getByLabel('名称', { exact: true })
     .fill(sutName);
-  await page.getByLabel('服务版本').fill('1.0.0');
+  await page.getByLabel('服务版本').fill(releaseSha ?? '1.0.0');
   await selectByLabel(page, '协议适配器', /http-rest/);
   await page.getByLabel('服务地址').fill(process.env.E2E_SUT_ENDPOINT!);
   await page.getByRole('button', { name: /^创\s*建$/ }).click();
@@ -215,9 +264,13 @@ test('登记 SUT 与评测套件并发起评测', async ({ page }) => {
   await wizard.getByRole('combobox', { name: /被测对象版本/ }).press('Escape');
   await next.click();
   await wizard.getByLabel('每个被测版本的 Token 预算').fill('1000');
+  if (releaseSha) {
+    await wizard.getByLabel(/发布提交 SHA/).fill(releaseSha);
+  }
   await next.click();
   await wizard.getByRole('button', { name: '发起评测', exact: true }).click();
   await expect(page.getByRole('heading', { name: evaluationName })).toBeVisible();
+  evaluationId = new URL(page.url()).pathname.split('/').at(-1)!;
   await expect(page.getByRole('tab', { name: '评测报告' })).toBeVisible({ timeout: 300_000 });
 });
 
@@ -257,5 +310,23 @@ test('查看报告、数据集 Diff 与门禁审计', async ({ page }) => {
     new URL(`/api/v1/projects/${projectId}/overview`, page.url()).href,
   );
   expect(overview.ok()).toBeTruthy();
-  expect(await overview.json()).toMatchObject({ gateStatsAvailable: true, gateDecisionCount: 0 });
+  expect(await overview.json()).toMatchObject({ gateStatsAvailable: true });
+});
+
+test('发布演练覆盖放行、退化阻断、证据不足、跨项目隔离和难例复评', async ({ page }) => {
+  const endpoint = process.env.E2E_REGRESSED_SUT_ENDPOINT;
+  const sha = process.env.E2E_REGRESSED_SUT_SHA;
+  test.skip(!releaseSha || !endpoint || !sha, '需要两个已部署的真实 SUT 版本及各自的完整提交 SHA');
+  test.setTimeout(1_200_000);
+  await selectProject(page);
+  await verifyRelease(
+    page,
+    projectId,
+    evaluationId,
+    outputId,
+    releaseSha!,
+    endpoint!,
+    sha!,
+    reviewAndPublish,
+  );
 });

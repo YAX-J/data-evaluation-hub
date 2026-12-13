@@ -8,7 +8,6 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -20,7 +19,6 @@ import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
-import org.junit.jupiter.api.io.TempDir;
 
 /**
  * 使用真实 ClickHouse Local 验证百万行明细聚合的响应时间基线。
@@ -31,7 +29,7 @@ import org.junit.jupiter.api.io.TempDir;
  */
 @EnabledIfEnvironmentVariable(named = "HUB_IT_CLICKHOUSE_LOCAL", matches = ".+")
 @EnabledIfEnvironmentVariable(named = "HUB_IT_BENCHMARK", matches = "1")
-class ReportQueriesBenchmarkIT {
+class ReportQueriesBenchmarkIT extends ClickHouseLocalTest {
 
     /** 默认基准行数：一百万行评测明细。 */
     private static final int DEFAULT_ROWS = 1_000_000;
@@ -44,10 +42,6 @@ class ReportQueriesBenchmarkIT {
 
     /** 当前一次报告请求累计的 SQL 执行毫秒数。 */
     private long queryMillis;
-
-    /** 表结构、脚本与数据文件的独立临时目录。 */
-    @TempDir
-    Path directory;
 
     /**
      * 物化观测列后测量百万行报告聚合 SQL，单独记录启动本地 CLI 的开销。
@@ -85,8 +79,8 @@ class ReportQueriesBenchmarkIT {
                 assertEquals(rows, reports.engineering("project", tasks).getFirst().path("predictions").asInt()));
 
         System.out.printf(
-                "ClickHouse 百万行基准：rows=%d metrics=%dms engineering=%dms%n",
-                rows, metricsMillis, engineeringMillis);
+                "ClickHouse benchmark storage=%s rows=%d metrics=%dms engineering=%dms%n",
+                ClickHouseDirectory.usesWsl() ? "wsl-tmp" : "native-tmp", rows, metricsMillis, engineeringMillis);
         assertTrue(metricsMillis < MAX_QUERY_MILLIS, "评分聚合超过 1 秒：" + metricsMillis + "ms");
         assertTrue(engineeringMillis < MAX_QUERY_MILLIS, "工程指标聚合超过 1 秒：" + engineeringMillis + "ms");
     }
@@ -170,7 +164,7 @@ class ReportQueriesBenchmarkIT {
     private String run(String sql, Map<String, String> params) throws Exception {
         String executable = System.getenv("HUB_IT_CLICKHOUSE_LOCAL");
         var command = new ArrayList<String>();
-        boolean wsl = File.separatorChar == '\\' && executable.startsWith("/");
+        boolean wsl = ClickHouseDirectory.usesWsl();
 
         if (wsl) {
             command.addAll(List.of("wsl.exe", "--", "env", "LC_ALL=C.UTF-8"));
@@ -186,9 +180,9 @@ class ReportQueriesBenchmarkIT {
                         "--time",
                         "--max_threads=" + threads,
                         "--path",
-                        cliPath(directory.resolve("data"), wsl),
+                        ClickHouseDirectory.cliPath(directory.resolve("data")),
                         "--queries-file",
-                        cliPath(query, wsl)));
+                        ClickHouseDirectory.cliPath(query)));
         params.forEach((key, value) -> command.add("--param_" + key + "=" + value));
         Path stdout = Files.createTempFile(directory, "stdout-", ".txt");
         Path stderr = Files.createTempFile(directory, "stderr-", ".txt");
@@ -211,19 +205,6 @@ class ReportQueriesBenchmarkIT {
         queryMillis += Math.round(Double.parseDouble(timing.group(1)) * 1000);
 
         return Files.readString(stdout, StandardCharsets.UTF_8);
-    }
-
-    /**
-     * 将 Windows 驱动器路径映射至 WSL 的默认挂载目录。
-     *
-     * @param path Windows 或本机路径。
-     * @param wsl 是否使用 WSL。
-     * @return 进程可访问路径。
-     */
-    private String cliPath(Path path, boolean wsl) {
-        String value = path.toAbsolutePath().toString();
-
-        return wsl ? "/mnt/" + Character.toLowerCase(value.charAt(0)) + value.substring(2).replace('\\', '/') : value;
     }
 
     /** 可抛出受检异常的查询动作，便于统一计时。 */

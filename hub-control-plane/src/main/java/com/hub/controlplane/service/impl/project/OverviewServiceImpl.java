@@ -1,6 +1,7 @@
 package com.hub.controlplane.service.impl.project;
 
 import com.hub.clients.eval.EvaluationClient;
+import com.hub.controlplane.config.OperationsProperties;
 import com.hub.controlplane.converter.project.OverviewConverter;
 import com.hub.controlplane.entity.task.TaskTrendProjection;
 import com.hub.controlplane.mapper.dataset.DatasetMapper;
@@ -13,6 +14,7 @@ import com.hub.core.vo.gate.GateSummaryVO;
 import com.hub.core.vo.project.OverviewTaskVO;
 import com.hub.core.vo.project.OverviewTrendPointVO;
 import com.hub.core.vo.project.OverviewVO;
+import com.hub.core.vo.project.ProjectOperationsVO;
 import feign.FeignException;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -58,6 +60,9 @@ public class OverviewServiceImpl implements OverviewService {
 
     /** 父级评测运行及其状态的权威数据源。 */
     private final EvaluationClient evaluations;
+
+    /** 部署环境配置的告警阈值。 */
+    private final OperationsProperties thresholds;
 
     /** {@inheritDoc} */
     @Override
@@ -158,5 +163,65 @@ public class OverviewServiceImpl implements OverviewService {
         }
 
         return List.copyOf(points);
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public ProjectOperationsVO operations(String projectId, String cookie) {
+        access.require(projectId, Permission.PROJECT_MANAGE);
+        var metrics = tasks.operations(projectId);
+        var pending = pendingAnalytics(projectId, cookie);
+        var snapshot = ProjectOperationsVO.builder().tasks(metrics).pendingAnalytics(pending);
+        if (metrics.getOldestWaitSeconds() >= thresholds.getQueueSeconds()) {
+            snapshot.alert("QUEUE_DELAY");
+        }
+        if (metrics.getExpiredLeases() > 0) {
+            snapshot.alert("EXPIRED_LEASE");
+        }
+        if (metrics.getP95DurationSeconds() != null
+                && metrics.getP95DurationSeconds() >= thresholds.getDurationSeconds()) {
+            snapshot.alert("SLOW_TASKS");
+        }
+        if (metrics.getFinished() > 0) {
+            var failed = BigDecimal.valueOf(metrics.getFailed());
+            var finished = BigDecimal.valueOf(metrics.getFinished());
+            snapshot.failureRate(failed.divide(finished, 6, RoundingMode.HALF_UP));
+            // 用原始次数比较，避免四舍五入后提前触发阈值。
+            if (metrics.getFinished() >= thresholds.getMinimumFinished()
+                    && failed.movePointRight(2).compareTo(
+                            finished.multiply(BigDecimal.valueOf(thresholds.getFailurePercent()))) >= 0) {
+                snapshot.alert("HIGH_FAILURE_RATE");
+            }
+        }
+        if (metrics.getOverageTokens() > 0) {
+            snapshot.alert("TOKEN_OVERAGE");
+        }
+        if (metrics.getFeedbackFailures() > 0) {
+            snapshot.alert("FEEDBACK_FAILURE");
+        }
+        if (pending == null) {
+            snapshot.alert("ANALYTICS_UNAVAILABLE");
+        } else if (pending >= thresholds.getBacklog()) {
+            snapshot.alert("ANALYTICS_BACKLOG");
+        }
+        return snapshot.build();
+    }
+
+    /**
+     * 仅携带原会话读取评测端指标，缺少授权或远程异常时不伪造零积压。
+     *
+     * @param project 已授权项目。
+     * @param cookie 用户会话。
+     * @return 待确认修订数，无法读取时为空。
+     */
+    private Long pendingAnalytics(String project, String cookie) {
+        if (cookie == null || cookie.isBlank()) {
+            return null;
+        }
+        try {
+            return evaluations.pendingAnalytics(project, cookie);
+        } catch (FeignException unavailable) {
+            return null;
+        }
     }
 }

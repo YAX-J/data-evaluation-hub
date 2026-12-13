@@ -5,6 +5,7 @@
   <parent><groupId>com.hub</groupId><artifactId>data-evaluation-hub</artifactId><version>0.1.0-SNAPSHOT</version></parent>
   <artifactId>hub-gateway</artifactId>
   <dependencies>
+    <dependency><groupId>com.hub</groupId><artifactId>hub-logging</artifactId></dependency>
     <!-- 网关使用响应式 WebFlux，不引入 Servlet Web Starter 或业务实现。 -->
     <dependency><groupId>org.springframework.cloud</groupId><artifactId>spring-cloud-starter-gateway-server-webflux</artifactId></dependency>
     <dependency><groupId>org.springframework.cloud</groupId><artifactId>spring-cloud-starter-loadbalancer</artifactId></dependency>

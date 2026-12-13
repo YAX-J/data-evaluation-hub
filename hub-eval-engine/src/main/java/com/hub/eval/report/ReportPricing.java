@@ -44,7 +44,6 @@ public class ReportPricing {
         // 裁判单价和被测版本单价独立，真实 Token 单列，不套用被测模型价格。
         usage.put("judgeTokens", Math.addExact(previous.path("judgeTokens").asLong(), outcome.getJudgeTokens()));
         usage.put("unmeteredJudgments", previous.path("unmeteredJudgments").asLong() + outcome.getUnmeteredJudgments());
-        usage.put("sutUsageUnknown", previous.path("sutUsageUnknown").asBoolean() || input == null || output == null);
         if (!prior.isMissingNode()) {
             input = add(input, previous.path("billedInputTokens"));
             output = add(output, previous.path("billedOutputTokens"));
@@ -55,6 +54,8 @@ public class ReportPricing {
                 cost = null;
             }
         }
+        // 失败或旧版断点可能没有历史用量，即使本次有完整计量，累计值仍须标记未知。
+        usage.put("sutUsageUnknown", previous.path("sutUsageUnknown").asBoolean() || input == null || output == null);
         usage.put("billedInputTokens", input);
         usage.put("billedOutputTokens", output);
         usage.put("cost", cost);

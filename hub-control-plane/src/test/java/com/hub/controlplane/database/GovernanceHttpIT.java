@@ -6,6 +6,8 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -21,6 +23,7 @@ import com.hub.controlplane.controller.auth.InternalAuthorizationController;
 import com.hub.controlplane.controller.auth.SdkSessionController;
 import com.hub.controlplane.controller.common.ApiExceptionHandler;
 import com.hub.controlplane.controller.credential.CredentialController;
+import com.hub.controlplane.controller.project.OverviewController;
 import com.hub.controlplane.controller.project.ProjectController;
 import com.hub.controlplane.controller.registry.InternalReferenceController;
 import com.hub.controlplane.controller.registry.PluginController;
@@ -34,6 +37,7 @@ import com.hub.controlplane.service.auth.SessionCsrfService;
 import com.hub.controlplane.service.credential.CredentialCipher;
 import com.hub.controlplane.service.impl.auth.AccountServiceImpl;
 import com.hub.controlplane.service.impl.credential.CredentialServiceImpl;
+import com.hub.controlplane.service.impl.project.OverviewServiceImpl;
 import com.hub.controlplane.service.impl.project.ProjectServiceImpl;
 import com.hub.controlplane.service.impl.project.QuotaServiceImpl;
 import com.hub.controlplane.service.impl.registry.PluginServiceImpl;
@@ -95,6 +99,8 @@ import org.springframework.transaction.support.TransactionTemplate;
         webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = {
             "hub.clients.enabled=false",
+            // 本测试在上下文关闭前删除专用 Schema，避免整分钟清理线程与拆库并发。
+            "spring.session.jdbc.cleanup-cron=-",
             "hub.governance.secure-cookies=false",
             "hub.governance.self-registration-enabled=true",
             "hub.governance.bootstrap-enabled=true",
@@ -199,12 +205,16 @@ class GovernanceHttpIT {
     }
 
     /**
-     * 每个场景均通过真实登录接口取得会话，不注入模拟身份。
+     * 每个场景均通过真实登录接口取得会话，独立使用本次测试 Schema 的限流窗口。
      *
      * @throws Exception HTTP 调用失败。
      */
     @BeforeEach
     void loginAdministrator() throws Exception {
+        // 所有场景共用一个管理员，避免先执行的场景消耗后续场景的每分钟登录次数。
+        try (var database = connection(); var statement = database.createStatement()) {
+            statement.executeUpdate("DELETE FROM auth_login_attempts");
+        }
         vault.setEnabled(true);
         vault.setActiveKeyId("v1");
         vault.setKeys(
@@ -363,6 +373,42 @@ class GovernanceHttpIT {
     }
 
     /**
+     * 并发读取两个项目，验证会话与指标不串用，并记录接口样本延迟。
+     *
+     * @throws Exception HTTP 或数据库操作失败。
+     */
+    @Test
+    void samplesOperationsUnderConcurrentReads() throws Exception {
+        var first = project();
+        var second = project();
+        when(evaluation.pendingAnalytics(eq(first),
+                anyString())).thenReturn(105L);
+        int concurrency = 4;
+        int requests = 32;
+        var timings = new ArrayList<Long>();
+        try (var pool = Executors.newFixedThreadPool(concurrency)) {
+            var queries = new ArrayList<Future<Long>>();
+            for (int index = 0; index < requests; index++) {
+                boolean alarm = index % 2 == 0;
+                String path = "/api/v1/projects/" + (alarm ? first : second) + "/operations";
+                queries.add(pool.submit(() -> {
+                    long start = System.nanoTime();
+                    var snapshot = expect(200, send(admin, "GET", path, null, false, false));
+                    assertEquals(alarm ? 105L : 0L, snapshot.required("pendingAnalytics").asLong());
+                    assertEquals(alarm ? 1 : 0, snapshot.required("alerts").size());
+                    return TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+                }));
+            }
+            for (var query : queries) {
+                timings.add(query.get(30, TimeUnit.SECONDS));
+            }
+        }
+        timings.sort(Long::compareTo);
+        System.out.printf("Project operations requests=%d concurrency=%d p95=%dms%n",
+                requests, concurrency, timings.get((int) Math.ceil(requests * 0.95) - 1));
+    }
+
+    /**
      * 组织管理员无项目越权特权，角色修改立即影响已有会话。
      *
      * @throws Exception HTTP 调用失败。
@@ -387,6 +433,12 @@ class GovernanceHttpIT {
                         .asText();
         expect(403, send(admin, "GET", "/api/v1/projects/" + other, null, false, false));
         expect(403, send(member, "GET", "/api/v1/projects/" + project, null, false, false));
+        String operations = "/api/v1/projects/" + project + "/operations";
+        expect(403, send(member, "GET", operations, null, false, false));
+        var sample = expect(200, send(admin, "GET", operations, null, false, false));
+        assertEquals(0, sample.get("tasks").get("finished").asLong());
+        assertEquals(0, sample.get("tasks").get("queued").asLong());
+        assertEquals(0, sample.get("alerts").size());
         var added =
                 expect(
                         200,
@@ -398,6 +450,7 @@ class GovernanceHttpIT {
                                 true,
                                 false));
         String id = added.get("id").asText();
+        expect(403, send(member, "GET", operations, null, false, false));
         expect(200, send(member, "GET", "/api/v1/projects/" + project, null, false, false));
         expect(
                 403,
@@ -459,6 +512,36 @@ class GovernanceHttpIT {
                         Map.of("name", " ", "description", ""),
                         true,
                         false));
+    }
+
+    /**
+     * 同一会话升权后可查看监控，降权后立即失去监控权限，移除成员不使登录失效。
+     *
+     * @throws Exception HTTP 调用失败。
+     */
+    @Test
+    void revokesOperationsOnExistingSession() throws Exception {
+        String name = newUser();
+        var member = browser();
+        login(member, name);
+        String project = "/api/v1/projects/" + project();
+        String operations = project + "/operations";
+        var added = expect(200, send(admin, "POST", project + "/members",
+                Map.of("email", name + "@example.test", "role", "DEVELOPER"), true, false));
+        String membership = project + "/members/" + added.required("id").asText();
+        expect(403, send(member, "GET", operations, null, false, false));
+        expect(200, send(admin, "PUT", membership, Map.of("role", "PROJECT_ADMIN"), true, false));
+        var response = send(member, "GET", operations, null, false, false);
+        expect(200, response);
+        assertTrue(response.headers().firstValue("Cache-Control").orElse("").contains("no-store"));
+        expect(200, send(admin, "PUT", membership, Map.of("role", "VIEWER"), true, false));
+        expect(403, send(member, "GET", operations, null, false, false));
+        expect(200, send(member, "GET", project, null, false, false));
+        expect(204, send(admin, "DELETE", membership, null, true, false));
+        expect(403, send(member, "GET", project, null, false, false));
+        expect(403, send(member, "GET", operations, null, false, false));
+        // 证明拒绝来自成员关系变化，而非会话整体失效。
+        expect(200, send(member, "GET", "/api/v1/auth/me", null, false, false));
     }
 
     /**
@@ -1288,6 +1371,9 @@ class GovernanceHttpIT {
         assertEquals(id, wrapped.get("id").asText());
         assertEquals(2, wrapped.get("revision").asInt());
         vault.getKeys().remove("v1");
+        // 旧管理请求不能覆盖已经换钥的修订，失败不改变后续引用。
+        expect(409, send(admin, "POST", base + "/" + id + "/rewrap",
+                Map.of("expectedRevision", 1), true, false));
         expect(
                 200,
                 send(
@@ -1417,7 +1503,7 @@ class GovernanceHttpIT {
         }
         var after = expect(200, send(admin, "GET", base, null, false, false)).get("items").get(0);
         assertEquals(2, after.get("revision").asInt());
-        expect(
+        var reference = expect(
                 200,
                 send(
                         admin,
@@ -1426,6 +1512,10 @@ class GovernanceHttpIT {
                         null,
                         false,
                         true));
+        assertEquals(2, reference.required("revision").asInt());
+        assertEquals("********", reference.required("mask").asText());
+        assertFalse(reference.toString().contains("test-replaced"));
+        assertFalse(reference.toString().contains("test-initial"));
 
         try (var connection = connection();
                 var statement =
@@ -1656,6 +1746,7 @@ class GovernanceHttpIT {
                         .asText();
         var request =
                 Map.of("workerId", "worker-1", "types", List.of("EVALUATION", "GATE_EVALUATION"));
+        assertEquals(2L, taskMapper.operations(project).getQueued());
         assertEquals(2L, taskMapper.runningCount(project), "两个新入队任务均应计入在途统计");
         expect(403, send(admin, "POST", "/internal/v1/tasks/claim", request, false, false));
         var forbidden = expect(403, send(admin, "POST", "/internal/v1/tasks/claim", request, false, "hub-pipeline"));
@@ -1693,8 +1784,13 @@ class GovernanceHttpIT {
             statement.setString(1, high);
             assertEquals(1, statement.executeUpdate());
         }
+        String monitor = "/api/v1/projects/" + project + "/operations";
+        var expired = expect(200, send(admin, "GET", monitor, null, false, false));
+        assertEquals(1L, expired.required("tasks").required("expiredLeases").asLong());
+        assertTrue(expired.required("alerts").toString().contains("EXPIRED_LEASE"));
         var recovered =
                 expect(200, send(admin, "POST", "/internal/v1/tasks/claim", request, false, true));
+        assertEquals(0L, taskMapper.operations(project).getExpiredLeases());
         assertEquals(high, recovered.path("task").path("id").asText());
         assertEquals("first", recovered.path("task").path("checkpoint").path("node").asText());
         assertEquals(2, recovered.path("attempt").asInt());
@@ -1711,6 +1807,11 @@ class GovernanceHttpIT {
         var usage = expect(200, send(admin, "GET", root + "/quota", null, false, false));
         assertEquals(2, usage.path("storageUsedBytes").asLong());
         assertEquals(3, usage.path("monthlyTokensUsed").asLong());
+        var completed = taskMapper.operations(project);
+        assertEquals(1L, completed.getFinished());
+        assertEquals(0L, completed.getQueued());
+        assertEquals(0L, completed.getFailed());
+        assertTrue(completed.getP95DurationSeconds() >= 0);
         assertEquals(0, usage.path("storageReservedBytes").asLong());
     }
 
@@ -1927,6 +2028,8 @@ class GovernanceHttpIT {
         AuthController.class,
         SdkSessionController.class,
         SdkTokenService.class,
+        OverviewController.class,
+        OverviewServiceImpl.class,
         ProjectController.class,
         InternalAuthorizationController.class,
         ApiExceptionHandler.class,

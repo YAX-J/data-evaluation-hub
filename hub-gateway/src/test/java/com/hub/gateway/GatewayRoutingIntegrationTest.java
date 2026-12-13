@@ -1,7 +1,9 @@
 package com.hub.gateway;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
@@ -12,8 +14,12 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.slf4j.LoggerFactory;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.ActiveProfiles;
@@ -49,6 +55,22 @@ class GatewayRoutingIntegrationTest {
     @Autowired
     GatewayRoutingIntegrationTest(WebTestClient client) {
         this.client = client;
+    }
+
+    /**
+     * 确认 Spring Boot 重载日志配置后，网关实际使用的 Nacos 日志仍会脱敏。
+     *
+     * @param output 仅使用虚构令牌的控制台输出。
+     */
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void protectsNacosRetriesAfterStartup(CapturedOutput output) {
+        LoggerFactory.getLogger("com.alibaba.nacos.common.remote.client").warn(
+                "Send request fail, request = SubscribeServiceRequest{headers={accessToken={}, app=hub}}, retryTimes = 2",
+                "synthetic-retry-token");
+        assertTrue(output.getOut().contains("accessToken=[REDACTED], app=hub"));
+        assertFalse(output.getAll().contains("synthetic-retry-token"));
+        assertFalse(output.getAll().contains("%nopex"));
     }
 
     /**

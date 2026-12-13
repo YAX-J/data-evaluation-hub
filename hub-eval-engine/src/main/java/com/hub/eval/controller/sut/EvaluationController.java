@@ -10,6 +10,7 @@ import com.hub.core.vo.eval.EvalRunVO;
 import com.hub.core.vo.eval.EvalSampleScoreVO;
 import com.hub.core.vo.eval.EvalSuiteVO;
 import com.hub.eval.evaluator.judge.RubricCatalog;
+import com.hub.eval.service.eval.AnalyticsBacklogService;
 import com.hub.eval.service.eval.EvaluationService;
 import com.hub.infra.security.ProjectAuthorizationFilter;
 import jakarta.servlet.http.HttpServletRequest;
@@ -43,6 +44,21 @@ public class EvaluationController {
 
     /** 裁判量表持久化。 */
     private final RubricCatalog rubrics;
+
+    /** 项目级投递监控。 */
+    private final AnalyticsBacklogService backlog;
+
+    /**
+     * 读取分析投递积压，限制为本项目管理员。
+     *
+     * @param projectId 项目。
+     * @param request 已授权请求。
+     * @return 未投递样本数。
+     */
+    @GetMapping("/evaluations/operations/backlog")
+    public long pendingAnalytics(@PathVariable String projectId, HttpServletRequest request) {
+        return backlog.pending(projectId, request);
+    }
 
     /**
      * 查询项目的真实套件分页。

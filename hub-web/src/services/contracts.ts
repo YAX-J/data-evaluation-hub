@@ -668,6 +668,24 @@ export const activitySchema = z.object({
   createdAt: timestamp,
 });
 
+/** 管理员实时快照。未知积压、空窗口时长和失败率必须与零区分。 */
+export const projectOperationsSchema = z.object({
+  tasks: z.object({
+    queued: count,
+    oldestWaitSeconds: count,
+    expiredLeases: count,
+    finished: count,
+    failed: count,
+    p95DurationSeconds: count.nullable(),
+    overageTokens: count,
+    feedbackFailures: count,
+  }),
+  failureRate: z.number().min(0).max(1).nullable(),
+  pendingAnalytics: count.nullable(),
+  alerts: z.array(z.string().min(1)),
+});
+export type ProjectOperations = z.infer<typeof projectOperationsSchema>;
+
 export const overviewSchema = z.object({
   datasetCount: count,
   sampleCount: count,
@@ -931,6 +949,8 @@ export const schemas = {
   ArenaCalibration: arenaCalibrationSchema,
   Feedback: feedbackWriteSchema,
   Overview: overviewSchema,
+  ProjectOperations: projectOperationsSchema,
+  AnalyticsBacklog: count,
   GateSummary: z.object({ passed: count, total: count }),
   Health: healthSchema,
   Member: memberSchema,

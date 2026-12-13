@@ -37,6 +37,11 @@ public final class EvalProjectPermissionResolver implements ProjectPermissionRes
                     ? Permission.ARENA_REVIEW : Permission.EVAL_WRITE;
         }
 
+        if (!write && domain.equals("evaluations") && segments.length == 8
+                && segments[6].equals("operations") && segments[7].equals("backlog")) {
+            return Permission.PROJECT_MANAGE;
+        }
+
         if (!write) {
             return Permission.PROJECT_READ;
         }

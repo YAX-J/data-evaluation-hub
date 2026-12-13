@@ -1,6 +1,7 @@
 package com.hub.controlplane.service.project;
 
 import com.hub.core.vo.project.OverviewVO;
+import com.hub.core.vo.project.ProjectOperationsVO;
 import jakarta.validation.constraints.NotBlank;
 
 /**
@@ -18,4 +19,13 @@ public interface OverviewService {
      * @return 项目概览；无数据时计数为 0、列表为空，门禁通过率为空。
      */
     OverviewVO overview(@NotBlank String projectId, String cookie);
+
+    /**
+     * 读取项目运维指标和当前告警。
+     *
+     * @param projectId 项目。
+     * @param cookie 用户会话。
+     * @return 管理员监控快照。
+     */
+    ProjectOperationsVO operations(@NotBlank String projectId, String cookie);
 }

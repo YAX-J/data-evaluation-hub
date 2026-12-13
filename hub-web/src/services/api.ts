@@ -85,6 +85,8 @@ export const api = {
       c.page(c.auditEventSchema),
       { signal },
     ),
+  operations: (p: string, signal?: AbortSignal) =>
+    request(projectPath(p, '/operations'), c.projectOperationsSchema, { signal }),
   overview: (p: string, signal?: AbortSignal) =>
     request(projectPath(p, '/overview'), c.overviewSchema, { signal }),
   scanLeakage: (p: string, d: string, v: string) =>

@@ -11,6 +11,7 @@
     <module>hub-core</module>
     <module>hub-clients</module>
     <module>hub-infra</module>
+    <module>hub-logging</module>
     <module>hub-gateway</module>
     <module>hub-control-plane</module>
     <module>hub-pipeline</module>
@@ -100,6 +101,11 @@
       <dependency>
         <groupId>com.hub</groupId>
         <artifactId>hub-infra</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.hub</groupId>
+        <artifactId>hub-logging</artifactId>
         <version>${project.version}</version>
       </dependency>
     </dependencies>

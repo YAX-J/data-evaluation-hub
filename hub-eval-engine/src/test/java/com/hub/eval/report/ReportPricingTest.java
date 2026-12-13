@@ -1,6 +1,7 @@
 package com.hub.eval.report;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -33,6 +34,7 @@ class ReportPricingTest {
 
         var billing = retry.path("reporting");
         assertEquals(1, billing.path("cacheHit").asInt());
+        assertFalse(billing.required("sutUsageUnknown").asBoolean());
         assertEquals(10, billing.path("billedInputTokens").asInt());
         assertEquals(5, billing.path("billedOutputTokens").asInt());
         assertEquals(0, new BigDecimal("0.000045").compareTo(billing.path("cost").decimalValue()));
@@ -45,9 +47,26 @@ class ReportPricingTest {
         var retry = json.createObjectNode();
         calculator.write(retry, json.nullNode(), "sut", outcome(true));
         var billing = retry.path("reporting");
+        assertTrue(billing.required("sutUsageUnknown").asBoolean());
         assertTrue(billing.path("billedInputTokens").isNull());
         assertTrue(billing.path("billedOutputTokens").isNull());
         assertTrue(billing.path("cost").isNull());
+    }
+
+    /** 首次失败后成功续跑，本次供应商报告的用量不能补齐缺失的历史计量。 */
+    @Test
+    void flagsUnknownHistoryAcrossSuccessfulRetry() {
+        var calculator = new ReportPricing(new ReportPricing.Properties());
+        var retry = json.createObjectNode();
+        calculator.write(retry, json.nullNode(), "sut", outcome(false));
+        var billing = retry.required("reporting");
+        assertTrue(billing.required("sutUsageUnknown").asBoolean());
+        assertTrue(billing.required("billedInputTokens").isNull());
+        assertTrue(billing.required("billedOutputTokens").isNull());
+
+        var cached = json.createObjectNode();
+        calculator.write(cached, retry, "sut", outcome(true));
+        assertTrue(cached.required("reporting").required("sutUsageUnknown").asBoolean());
     }
 
     /**

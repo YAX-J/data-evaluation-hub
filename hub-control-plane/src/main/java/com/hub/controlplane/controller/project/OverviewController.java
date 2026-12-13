@@ -2,8 +2,11 @@ package com.hub.controlplane.controller.project;
 
 import com.hub.controlplane.service.project.OverviewService;
 import com.hub.core.vo.project.OverviewVO;
+import com.hub.core.vo.project.ProjectOperationsVO;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.annotation.Profile;
+import org.springframework.http.CacheControl;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestHeader;
@@ -32,5 +35,19 @@ public class OverviewController {
             @PathVariable String projectId,
             @RequestHeader(value = "Cookie", required = false) String cookie) {
         return overviews.overview(projectId, cookie);
+    }
+
+    /**
+     * 读取单个项目的实时监控，禁止代理缓存管理员响应。
+     *
+     * @param projectId 项目。
+     * @param cookie 管理员原会话。
+     * @return 任务指标与告警。
+     */
+    @GetMapping("/operations")
+    public ResponseEntity<ProjectOperationsVO> operations(
+            @PathVariable String projectId,
+            @RequestHeader(value = "Cookie", required = false) String cookie) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(overviews.operations(projectId, cookie));
     }
 }

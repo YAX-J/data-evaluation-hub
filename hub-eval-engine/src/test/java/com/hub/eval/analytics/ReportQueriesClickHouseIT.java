@@ -13,7 +13,6 @@ import com.hub.core.dto.gate.GateRuleConfig;
 import com.hub.core.enums.ComparisonOperator;
 import com.hub.eval.gate.GateAnalytics;
 import com.hub.eval.report.ReportPricing;
-import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -26,15 +25,10 @@ import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
-import org.junit.jupiter.api.io.TempDir;
 
 /** 使用真实 ReplacingMergeTree 验证生产报告 SQL、类型化参数及最新修订语义。 */
 @EnabledIfEnvironmentVariable(named = "HUB_IT_CLICKHOUSE_LOCAL", matches = ".+")
-class ReportQueriesClickHouseIT {
-
-    /** 测试表、脚本及日志的独立临时目录。 */
-    @TempDir
-    Path directory;
+class ReportQueriesClickHouseIT extends ClickHouseLocalTest {
 
     /**
      * 验证覆盖修订、跨项目隔离、分页回归、错误归因和按套件限定的榜单。
@@ -192,14 +186,15 @@ class ReportQueriesClickHouseIT {
     private String run(String sql, Map<String, String> params) throws Exception {
         String executable = System.getenv("HUB_IT_CLICKHOUSE_LOCAL");
         var command = new ArrayList<String>();
-        boolean wsl = File.separatorChar == '\\' && executable.startsWith("/");
+        boolean wsl = ClickHouseDirectory.usesWsl();
         if (wsl) {
             command.addAll(List.of("wsl.exe", "--", "env", "LC_ALL=C.UTF-8"));
         }
         Path query = Files.createTempFile(directory, "query-", ".sql");
         Files.writeString(query, sql);
         command.addAll(List.of(executable, "local", "--max_threads=2", "--path",
-                cliPath(directory.resolve("data"), wsl), "--queries-file", cliPath(query, wsl)));
+                ClickHouseDirectory.cliPath(directory.resolve("data")),
+                "--queries-file", ClickHouseDirectory.cliPath(query)));
         params.forEach((key, value) -> command.add("--param_" + key + "=" + value));
         Path stdout = Files.createTempFile(directory, "stdout-", ".txt");
         Path stderr = Files.createTempFile(directory, "stderr-", ".txt");
@@ -209,20 +204,9 @@ class ReportQueriesClickHouseIT {
             throw new IOException("ClickHouse Local 查询超时");
         }
         if (process.exitValue() != 0) {
-            throw new AssertionError(Files.readString(stderr, StandardCharsets.UTF_8) + "\n" + sql);
+            // WSL 启动警告可能混用其他编码，保留 ClickHouse 的原始错误信息。
+            throw new AssertionError(new String(Files.readAllBytes(stderr), StandardCharsets.UTF_8) + "\n" + sql);
         }
         return Files.readString(stdout, StandardCharsets.UTF_8);
-    }
-
-    /**
-     * 将 Windows 驱动器路径映射至 WSL 的默认挂载目录。
-     *
-     * @param path Windows 或本机路径。
-     * @param wsl 是否使用 WSL。
-     * @return 进程可访问路径。
-     */
-    private String cliPath(Path path, boolean wsl) {
-        String value = path.toAbsolutePath().toString();
-        return wsl ? "/mnt/" + Character.toLowerCase(value.charAt(0)) + value.substring(2).replace('\\', '/') : value;
     }
 }

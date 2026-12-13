@@ -137,10 +137,30 @@ class GateStorageIT {
                 assertThrows(HubException.class, () -> service.summary("foreign", read));
                 assertEquals(0, service.summary("foreign", http("foreign", Permission.PROJECT_READ)).getTotal());
 
+                // 保持策略、套件和基线一致，只改变候选证据，区分放行、退化与证据缺失。
+                when(reports.find(eq("project"), eq("candidate-child"), eq("sut"), eq(2L), anyList()))
+                        .thenReturn(Map.of(0, new GateEvidence(new BigDecimal("0.97"), 0, List.of())))
+                        .thenReturn(Map.of(0, new GateEvidence(new BigDecimal("0.85"), 0, List.of())))
+                        .thenReturn(Map.of());
+                var approved = service.run("project", saved.getId(), "passed", request, write);
+                assertEquals(GateStatus.PASS, approved.getStatus());
+                assertEquals(approved.getId(), service.run("project", saved.getId(), "passed", request, write).getId());
+                var regression = service.run("project", saved.getId(), "regression", request, write);
+                assertEquals(GateStatus.FAIL, regression.getStatus());
+                assertTrue(regression.getRuleResults().stream()
+                        .anyMatch(rule -> "REGRESSION_LIMIT_EXCEEDED".equals(rule.getReason())));
+                var missing = service.run("project", saved.getId(), "missing", request, write);
+                assertEquals(GateStatus.FAIL, missing.getStatus());
+                assertTrue(missing.getRuleResults().stream()
+                        .anyMatch(rule -> "CURRENT_METRIC_MISSING".equals(rule.getReason())));
+                assertEquals(1, service.summary("project", read).getPassed());
+                assertThrows(HubException.class, () -> service.audit("foreign", approved.getId(),
+                        http("foreign", Permission.PROJECT_READ)));
+
                 policy.setEnabled(false);
                 service.save("project", saved.getId(), policy, write);
                 assertEquals(audit.getId(), service.run("project", saved.getId(), "request", request, write).getId());
-                assertEquals(1, service.audits("project", 1, 10, read).getTotal());
+                assertEquals(4, service.audits("project", 1, 10, read).getTotal());
                 request.setMrId("26");
                 var conflict = assertThrows(HubException.class,
                         () -> service.run("project", saved.getId(), "request", request, write));

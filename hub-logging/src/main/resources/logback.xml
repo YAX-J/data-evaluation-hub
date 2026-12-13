@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- 在首次加载 SLF4J 时即生效，覆盖 Nacos 读取远程配置的早期日志。 -->
+<configuration>
+    <include resource="org/springframework/boot/logging/logback/defaults.xml"/>
+    <conversionRule conversionWord="hubSafe" class="com.hub.logging.CredentialMaskingConverter"/>
+    <!-- 包裹完整输出，禁止 Logback 在转换器外再次追加未经脱敏的异常。 -->
+    <property name="CONSOLE_LOG_PATTERN" value="%nopex%hubSafe(${CONSOLE_LOG_PATTERN})"/>
+    <property name="FILE_LOG_PATTERN" value="%nopex%hubSafe(${FILE_LOG_PATTERN})"/>
+    <include resource="org/springframework/boot/logging/logback/console-appender.xml"/>
+    <root level="INFO">
+        <appender-ref ref="CONSOLE"/>
+    </root>
+    <condition class="ch.qos.logback.core.boolex.IsPropertyDefinedCondition">
+        <key>LOG_FILE</key>
+    </condition>
+    <if>
+        <then>
+            <include resource="org/springframework/boot/logging/logback/file-appender.xml"/>
+            <root level="INFO">
+                <appender-ref ref="FILE"/>
+            </root>
+        </then>
+    </if>
+</configuration>

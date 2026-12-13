@@ -155,7 +155,7 @@ public class ReportQueries {
                 ), usage AS (
                     SELECT target_id, latency_ms, ttft_ms,
                         tupleElement(observation, 1) AS success,
-                        tupleElement(tupleElement(observation, 2), 'tpotMs') AS tpot,
+                        tupleElement(tupleElement(observation, 2), 'tpotMs') AS sample_tpot,
                         tupleElement(tupleElement(observation, 2), 'reporting') AS billing,
                         tupleElement(billing, 'cacheHit') AS cache_hit,
                         tupleElement(billing, 'billedInputTokens') AS billed_in,
@@ -163,13 +163,13 @@ public class ReportQueries {
                         tupleElement(billing, 'cost') AS cost,
                         tupleElement(billing, 'currency') AS billed_currency
                     FROM observations
-                ) SELECT target_id, avgOrNull(ttft_ms) AS ttft, avgOrNull(tpot) AS tpot,
+                ) SELECT target_id, avgOrNull(ttft_ms) AS ttft, avgOrNull(sample_tpot) AS tpot,
                     if(count(latency_ms) > 0, quantilesTDigest(0.95, 0.99)(latency_ms)[1], NULL) AS p95,
                     if(count(latency_ms) > 0, quantilesTDigest(0.95, 0.99)(latency_ms)[2], NULL) AS p99,
                     if(count() = count(billed_in), sumOrNull(billed_in), NULL) AS input_tokens,
                     if(count() = count(billed_out), sumOrNull(billed_out), NULL) AS output_tokens,
                     count() AS observation_count, count(ttft_ms) AS ttft_count,
-                    count(tpot) AS tpot_count, count(latency_ms) AS latency_count,
+                    count(sample_tpot) AS tpot_count, count(latency_ms) AS latency_count,
                     count(cache_hit) AS cached_observations, countIf(cache_hit = 1) AS hits,
                     if(count() = count(cost) AND uniqExactIf(billed_currency, isNotNull(cost)) = 1,
                         sumOrNull(cost), NULL) AS total_cost,

@@ -1,5 +1,6 @@
 package com.hub.controlplane.mapper.task;
 
+import com.hub.core.bo.ProjectTaskMetrics;
 import com.hub.core.vo.eval.EvalChildObservation;
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.hub.controlplane.entity.task.TaskEntity;
@@ -200,4 +201,12 @@ public interface TaskMapper extends BaseMapper<TaskEntity> {
             @Param("projectId") String projectId,
             @Param("from") OffsetDateTime from,
             @Param("to") OffsetDateTime to);
+
+    /**
+     * 统计当前项目待处理任务及最近一天结束的任务。
+     *
+     * @param projectId 已授权项目。
+     * @return 项目任务统计。
+     */
+    ProjectTaskMetrics operations(@Param("projectId") String projectId);
 }
