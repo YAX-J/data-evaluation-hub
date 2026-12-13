@@ -49,6 +49,8 @@ import com.hub.core.contract.registry.PluginDescriptor;
 import com.hub.core.enums.PluginCapability;
 import com.hub.core.enums.PluginKind;
 import com.hub.core.enums.TaskType;
+import com.zaxxer.hikari.HikariDataSource;
+import io.micrometer.core.instrument.MeterRegistry;
 import java.net.CookieManager;
 import java.net.CookiePolicy;
 import java.net.URI;
@@ -66,6 +68,7 @@ import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
@@ -99,6 +102,7 @@ import org.springframework.transaction.support.TransactionTemplate;
         webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = {
             "hub.clients.enabled=false",
+            "spring.datasource.hikari.maximum-pool-size=5",
             // 本测试在上下文关闭前删除专用 Schema，避免整分钟清理线程与拆库并发。
             "spring.session.jdbc.cleanup-cron=-",
             "hub.governance.secure-cookies=false",
@@ -166,6 +170,14 @@ class GovernanceHttpIT {
     @Autowired
     private PlatformTransactionManager transactionManager;
 
+    /** 实际应用连接池，供隔离压测观测连接借用等待。 */
+    @Autowired
+    private HikariDataSource pool;
+
+    /** 当前应用上下文注册的池借用次数、耗时和超时指标。 */
+    @Autowired
+    private MeterRegistry metrics;
+
     /**
      * 只在显式配置的专用测试数据库创建随机 Schema。
      *
@@ -196,6 +208,7 @@ class GovernanceHttpIT {
                 () -> url + (url.contains("?") ? "&" : "?") + "currentSchema=" + SCHEMA);
         registry.add("spring.datasource.username", () -> user);
         registry.add("spring.datasource.password", () -> password);
+        registry.add("spring.datasource.hikari.connection-init-sql", () -> "SET application_name = '" + SCHEMA + "'");
         registry.add("spring.flyway.default-schema", () -> SCHEMA);
         registry.add("spring.flyway.schemas", () -> SCHEMA);
         registry.add(
@@ -738,6 +751,233 @@ class GovernanceHttpIT {
                         Map.of("storageLimitBytes", 2, "monthlyTokenLimit", 100),
                         true,
                         false));
+    }
+
+    /**
+     * 持有项目行锁，令同时到达的写请求占满五个连接。观测到两层等待后立即释放并核对幂等性。
+     *
+     * @throws Exception 锁、连接池或真实 HTTP 行为异常。
+     */
+    @Test
+    void distinguishesProjectLockFromPoolQueue() throws Exception {
+        String project = project();
+        int writers = pool.getMaximumPoolSize() + 1;
+        try (var observer = connection();
+                var probe = new PoolContentionProbe(observer, SCHEMA, pool, metrics);
+                var executor = Executors.newVirtualThreadPerTaskExecutor();
+                var blocker = connection()) {
+            blocker.setAutoCommit(false);
+            var requests = new ArrayList<Future<String>>();
+            boolean observed = false;
+            String initialVersion;
+            try (var statement = blocker.prepareStatement(
+                    "SELECT xmin::text FROM projects WHERE project_id = ? FOR UPDATE")) {
+                statement.setString(1, project);
+                try (var result = statement.executeQuery()) {
+                    assertTrue(result.next());
+                    initialVersion = result.getString(1);
+                }
+                for (int i = 0; i < writers; i++) {
+                    requests.add(executor.submit(() -> reserveTokens(project, "same-key")));
+                }
+                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+                while (System.nanoTime() < deadline) {
+                    if (probe.sample()) {
+                        observed = true;
+                        break;
+                    }
+                    Thread.sleep(15);
+                }
+            } finally {
+                // 先解锁再等待 HTTP 请求，异常时也不能让工作线程等待事务退出。
+                blocker.rollback();
+            }
+            var ids = new HashSet<String>();
+            for (var request : requests) {
+                ids.add(request.get(15, TimeUnit.SECONDS));
+            }
+            assertEquals(1, ids.size());
+            settleTokens(project, ids.iterator().next());
+            checkUsage(project, 1);
+            // 只有 Token 发生变化，项目行锁仍然生效，但不应再物理更新同一行的存储总量。
+            try (var statement = observer.prepareStatement("SELECT xmin::text FROM projects WHERE project_id = ?")) {
+                statement.setString(1, project);
+                try (var result = statement.executeQuery()) {
+                    assertTrue(result.next());
+                    assertEquals(initialVersion, result.getString(1));
+                }
+            }
+            var summary = probe.summary();
+            assertTrue(observed, "未能同时观测到项目行锁和连接池排队");
+            assertEquals(0L, summary.get("acquireTimeouts"));
+            System.out.println("CONTROL_BLOCKED " + JSON.writeValueAsString(summary));
+        }
+    }
+
+    /**
+     * 四个写线程执行真实预占和结算，四个读线程同时读取同项目配额，验证账目与连接池状态。
+     *
+     * @throws Exception 持续读写、资源观测或最终对账失败。
+     */
+    @Test
+    void measuresMixedQuotaTraffic() throws Exception {
+        int seconds = Integer.parseInt(System.getenv().getOrDefault("HUB_IT_MIXED_SECONDS", "2"));
+        assertTrue(seconds >= 1 && seconds <= 300, "混合负载时长应在 1 到 300 秒内");
+        runMixedPhase(seconds, List.of(project()));
+        runMixedPhase(seconds, List.of(project(), project(), project(), project()));
+    }
+
+    /**
+     * 固定并发和会话，分别让所有读写对访问同一项目，或让每对在独立项目中运行。
+     *
+     * @param seconds 此阶段的持续秒数。
+     * @param projects 当前阶段的新项目列表。
+     * @throws Exception 业务请求、采样或账目验证失败。
+     */
+    private void runMixedPhase(int seconds, List<String> projects) throws Exception {
+        int workers = 8;
+        int[] settled = new int[projects.size()];
+        var ready = new CountDownLatch(workers);
+        var start = new CountDownLatch(1);
+        var reads = new ArrayList<Long>();
+        var writes = new ArrayList<Long>();
+        try (var observer = connection();
+                var probe = new PoolContentionProbe(observer, SCHEMA, pool, metrics);
+                var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            var requests = new ArrayList<Future<List<Long>>>();
+            for (int index = 0; index < workers; index++) {
+                boolean write = index % 2 == 0;
+                String project = projects.get(index / 2 % projects.size());
+                requests.add(executor.submit(() -> {
+                    ready.countDown();
+                    assertTrue(start.await(10, TimeUnit.SECONDS));
+                    return mixedRequests(project, write, seconds);
+                }));
+            }
+            assertTrue(ready.await(10, TimeUnit.SECONDS));
+            long began = System.nanoTime();
+            start.countDown();
+            try {
+                while (requests.stream().anyMatch(request -> !request.isDone())) {
+                    // 任何工作线程提前异常都立即停止整组，避免继续产生无效流量。
+                    for (var request : requests) {
+                        if (request.isDone()) {
+                            request.get();
+                        }
+                    }
+                    probe.sample();
+                    Thread.sleep(25);
+                }
+                long elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - began);
+                for (int index = 0; index < requests.size(); index++) {
+                    var values = requests.get(index).get();
+                    assertFalse(values.isEmpty());
+                    if (index % 2 == 0) {
+                        settled[index / 2 % projects.size()] += values.size();
+                        writes.addAll(values);
+                    } else {
+                        reads.addAll(values);
+                    }
+                }
+                var report = probe.summary();
+                assertEquals(0L, report.get("acquireTimeouts"));
+                assertTrue((long) report.get("acquisitions") > 0);
+                for (int index = 0; index < projects.size(); index++) {
+                    checkUsage(projects.get(index), settled[index]);
+                }
+                report.put("projects", projects.size());
+                report.put("settledPerProject", settled);
+                report.put("elapsedMs", elapsed);
+                report.put("readers", workers / 2);
+                report.put("writers", workers / 2);
+                report.put("reads", reads.size());
+                report.put("settlements", writes.size());
+                report.put("httpRequests", reads.size() + 2L * writes.size());
+                report.put("readP95Ms", percentile95(reads));
+                report.put("reserveAndSettleP95Ms", percentile95(writes));
+                System.out.println("CONTROL_MIXED " + JSON.writeValueAsString(report));
+            } finally {
+                requests.forEach(request -> request.cancel(true));
+            }
+        }
+    }
+
+    /**
+     * 单线程持续施压，写入耗时按完整预占和结算两次请求记录。
+     *
+     * @param project 独立项目。
+     * @param write 是否为写线程。
+     * @param seconds 持续时间，单位秒。
+     * @return 每次操作的纳秒耗时。
+     * @throws Exception 任一请求、状态或计量不符合预期。
+     */
+    private List<Long> mixedRequests(String project, boolean write, int seconds) throws Exception {
+        var times = new ArrayList<Long>();
+        long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(seconds);
+        while (System.nanoTime() < end && !Thread.currentThread().isInterrupted()) {
+            long began = System.nanoTime();
+            if (write) {
+                settleTokens(project, reserveTokens(project, UUID.randomUUID().toString()));
+            } else {
+                var quota = expect(200, send(admin, "GET", "/api/v1/projects/" + project + "/quota", null, false, false));
+                long reserved = quota.required("monthlyTokensReserved").longValue();
+                // 每个写线程至多持有一笔两 Token 预占。
+                assertTrue(reserved >= 0 && reserved <= 8 && reserved % 2 == 0);
+            }
+            times.add(System.nanoTime() - began);
+        }
+        return times;
+    }
+
+    /**
+     * 通过服务身份和用户会话预占两枚 Token。
+     *
+     * @param project 项目标识。
+     * @param key 幂等键。
+     * @return 持久化的预占标识。
+     * @throws Exception HTTP 或响应校验失败。
+     */
+    private String reserveTokens(String project, String key) throws Exception {
+        var body = Map.of("requestKey", key, "storageBytes", 0, "tokens", 2, "permission", "EVAL_WRITE");
+        var path = "/internal/v1/projects/" + project + "/quota-reservations";
+        return expect(200, send(admin, "POST", path, body, true, true)).required("id").asText();
+    }
+
+    /**
+     * 结算一枚 Token，释放另一枚的预占。
+     *
+     * @param project 项目标识。
+     * @param id 待结算的预占标识。
+     * @throws Exception HTTP 或响应校验失败。
+     */
+    private void settleTokens(String project, String id) throws Exception {
+        var path = "/internal/v1/projects/" + project + "/quota-reservations/" + id + "/settle";
+        var body = Map.of("storageBytes", 0, "tokens", 1);
+        assertTrue(expect(200, send(admin, "POST", path, body, true, true)).required("settled").asBoolean());
+    }
+
+    /**
+     * 按成功结算笔数核对项目月账和剩余预占。
+     *
+     * @param project 演练项目。
+     * @param expected 成功结算的 Token 总数。
+     * @throws Exception 读取或核对失败。
+     */
+    private void checkUsage(String project, int expected) throws Exception {
+        var quota = expect(200, send(admin, "GET", "/api/v1/projects/" + project + "/quota", null, false, false));
+        assertEquals(expected, quota.required("monthlyTokensUsed").longValue());
+        assertEquals(0, quota.required("monthlyTokensReserved").longValue());
+    }
+
+    /**
+     * 汇总各线程耗时，用最近秩计算整体 P95。
+     *
+     * @param times 非空纳秒耗时样本。
+     * @return 向上取整的毫秒数。
+     */
+    private static long percentile95(List<Long> times) {
+        times.sort(Long::compareTo);
+        return (long) Math.ceil(times.get((int) Math.ceil(times.size() * 0.95) - 1) / 1_000_000.0);
     }
 
     /**

@@ -77,6 +77,11 @@ function Invoke-Step {
             if ($AccessSuite) {
                 $counts.Access = Read-AccessEvidence -Root (Join-Path $repositoryRoot 'target/isolated-build') `
                     -Since $started -Suite $AccessSuite
+                if ($AccessSuite -eq 'GovernanceHttpIT') {
+                    $secondsPerPhase = if ($env:HUB_IT_MIXED_SECONDS) { [int]$env:HUB_IT_MIXED_SECONDS } else { 2 }
+                    $counts.Contention = Read-ControlContentionEvidence -Root (Join-Path $repositoryRoot 'target/isolated-build') `
+                        -Since $started -DurationSeconds $secondsPerPhase
+                }
             }
         } elseif ($BrowserTests) {
             $counts = $browserCounts

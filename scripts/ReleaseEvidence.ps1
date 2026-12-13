@@ -53,6 +53,83 @@ function Read-AccessEvidence {
     return @{ Suite = $class; Cases = $cases; ReportSha256 = (Get-FileHash -LiteralPath $file).Hash }
 }
 
+# 只从当轮指定测试提取数值，不向验收摘要复制原始 SQL、会话或任意日志字段。
+function Read-ControlContentionEvidence {
+    param([string]$Root, [datetime]$Since, [ValidateRange(1,300)][int]$DurationSeconds)
+
+    $class = 'com.hub.controlplane.database.GovernanceHttpIT'
+    $path = Join-Path $Root "hub-control-plane/failsafe-reports/TEST-$class.xml"
+    if (!(Test-Path -LiteralPath $path -PathType Leaf) -or
+        (Get-Item -LiteralPath $path).LastWriteTimeUtc -lt $Since.ToUniversalTime()) {
+        throw '缺少本轮控制面压测报告'
+    }
+    $suite = ([xml](Get-Content -LiteralPath $path -Raw)).testsuite
+    if ($suite.name -cne $class -or $suite.failures -ne '0' -or $suite.errors -ne '0') {
+        throw '控制面压测报告无效或包含失败'
+    }
+    $results = @{}
+    $fields = @('samples','poolCapacity','activePeak','pendingPeak','pendingSamples','acquisitions',
+        'meanAcquireMs','acquireTimeouts','lockWaitersPeak','oldestObservedWaitMs','blockedSamples',
+        'projectLockSamples','sessionLockSamples')
+    foreach ($type in 'BLOCKED','MIXED') {
+        $forced = $type -eq 'BLOCKED'
+        $name = if ($forced) { 'distinguishesProjectLockFromPoolQueue' } else { 'measuresMixedQuotaTraffic' }
+        $cases = $suite.SelectNodes("testcase[@name='$name']")
+        if ($cases.Count -ne 1 -or $cases[0].classname -cne $class -or
+            $cases[0].SelectSingleNode('*[not(self::system-out or self::system-err or self::properties)]')) {
+            throw '控制面压测用例缺失、重复、跳过或重试'
+        }
+        $output = $cases[0].SelectSingleNode('system-out')
+        $lines = [regex]::Matches([string]$output.InnerText, "(?m)^CONTROL_$type (\{.*\})\r?$")
+        $expected = if ($forced) { 1 } else { 2 }
+        if ($lines.Count -ne $expected) { throw '压测阶段记录缺失或重复' }
+        $keys = $fields
+        if (!$forced) {
+            $keys += @('projects','elapsedMs','readers','writers','reads','settlements',
+                'httpRequests','readP95Ms','reserveAndSettleP95Ms')
+        }
+        $results[$type] = @(foreach ($line in $lines) {
+            $sample = $line.Groups[1].Value | ConvertFrom-Json
+            $values = [ordered]@{}
+            foreach ($key in $keys) {
+                $value = $sample.$key
+                if (($value -isnot [long] -and $value -isnot [int] -and
+                    !($key -in 'meanAcquireMs','oldestObservedWaitMs' -and $value -is [double] -and [double]::IsFinite($value))) -or
+                    $value -lt 0) { throw "压测数值缺失或无效 $key" }
+                $values[$key] = $value
+            }
+            if (!$sample.samples -or !$sample.acquisitions -or $sample.acquireTimeouts -or
+                $sample.poolCapacity -ne 5 -or $sample.activePeak -gt $sample.poolCapacity) {
+                throw '连接池指标无效或出现借用超时'
+            }
+            if ($forced) {
+                if (!$sample.pendingPeak -or !$sample.projectLockSamples -or !$sample.blockedSamples) {
+                    throw '未观测到预期的连接池等待和项目锁竞争'
+                }
+            } else {
+                $totals = $sample.settledPerProject
+                if ($sample.elapsedMs -lt $DurationSeconds * 1000 -or $sample.readers -ne 4 -or $sample.writers -ne 4 -or
+                    !$sample.reads -or !$sample.settlements -or $sample.httpRequests -ne ($sample.reads + 2 * $sample.settlements) -or
+                    $totals -isnot [array] -or $totals.Count -ne $sample.projects -or
+                    @($totals | Where-Object { $_ -isnot [long] -or $_ -lt 1 }).Count -or
+                    ($totals | Measure-Object -Sum).Sum -ne $sample.settlements) {
+                    throw '混合读写时长、请求数或结算记录不一致'
+                }
+                $values.settledPerProject = $totals
+            }
+            $values
+        })
+    }
+    if ($results.MIXED[0].projects -ne 1 -or $results.MIXED[1].projects -ne 4) { throw '缺少项目对照' }
+    return [ordered]@{
+        Scope = 'isolated-control-plane-quota'
+        DurationSecondsPerPhase = $DurationSeconds
+        ReportSha256 = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
+        Forced = $results.BLOCKED[0]
+        Mixed = $results.MIXED
+    }
+}
+
 # 每次 Maven 执行只统计本步产生的 XML，拒绝复用历史测试报告。
 function Read-VerificationReports {
     param([string]$Root, [string]$Folder, [datetime]$Since, [switch]$Benchmark)

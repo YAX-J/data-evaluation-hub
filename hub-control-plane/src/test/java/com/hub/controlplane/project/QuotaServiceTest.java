@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -201,6 +202,33 @@ class QuotaServiceTest {
         verify(quotas, never()).settle(anyString(), anyString(), anyLong(), anyLong());
     }
 
+    /** 缓存命中或取消时仍需释放预占和写入审计，两个汇总表均不应发生零增量写入。 */
+    @Test
+    void settlesAndAuditsZeroUsageWithoutRewritingAggregates() {
+        when(accounts.current()).thenReturn(UserAccount.builder().id("u").build());
+        when(quotas.find("p", "r")).thenReturn(Optional.of(QuotaConverter.entity(reservation(false))));
+
+        assertTrue(service.settle("p", "r", new QuotaSettlementRequest(0L, 0L)).isSettled());
+
+        verify(access).require("p", Permission.PROJECT_READ, true);
+        verify(quotas).settle("p", "r", 0L, 0L);
+        verify(projects).audit(eq("p"), anyString(), eq("u"), eq("QUOTA_SETTLED"), eq("r"));
+        verify(quotas, never()).addStorageUsage(anyString(), anyLong());
+        verify(quotas, never()).addMonthlyUsage(anyString(), anyString(), anyLong());
+    }
+
+    /** 仅增加存储的导入任务不应产生空月账。 */
+    @Test
+    void writesOnlyStorageForUnmeteredImport() {
+        when(accounts.current()).thenReturn(UserAccount.builder().id("u").build());
+        when(quotas.find("p", "r")).thenReturn(Optional.of(QuotaConverter.entity(reservation(false))));
+
+        assertTrue(service.settle("p", "r", new QuotaSettlementRequest(3L, 0L)).isSettled());
+
+        verify(quotas).addStorageUsage("p", 3L);
+        verify(quotas, never()).addMonthlyUsage(anyString(), anyString(), anyLong());
+    }
+
     /** 外部结算不得超支，已完成推理的真实超额必须进入月账。 */
     @Test
     void settlesOnlyVerifiedTaskOverage() {
@@ -212,6 +240,7 @@ class QuotaServiceTest {
                 .thenReturn(Optional.of(new CompletedTaskQuotaProjection("r", "u", 0L, 24L)));
         assertTrue(service.settleCompletedTask("p", "task").isSettled());
         verify(quotas).settle("p", "r", 0L, 24L);
+        verify(quotas, never()).addStorageUsage(anyString(), anyLong());
         verify(quotas).addMonthlyUsage("p", "2026-12", 24L);
     }
 

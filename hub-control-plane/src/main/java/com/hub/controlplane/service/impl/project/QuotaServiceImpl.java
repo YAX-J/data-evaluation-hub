@@ -217,8 +217,13 @@ public class QuotaServiceImpl implements QuotaService {
                 value.getId(),
                 request.getStorageBytes(),
                 request.getTokens());
-        quotas.addStorageUsage(value.getProjectId(), request.getStorageBytes());
-        quotas.addMonthlyUsage(value.getProjectId(), month(), request.getTokens());
+        // 即使用量为零也要完成结算并审计。只跳过零增量汇总，避免持锁时产生无意义的行版本。
+        if (request.getStorageBytes() > 0) {
+            quotas.addStorageUsage(value.getProjectId(), request.getStorageBytes());
+        }
+        if (request.getTokens() > 0) {
+            quotas.addMonthlyUsage(value.getProjectId(), month(), request.getTokens());
+        }
         projects.audit(
                 value.getProjectId(),
                 UUID.randomUUID().toString(),

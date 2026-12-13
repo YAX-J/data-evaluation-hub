@@ -79,3 +79,45 @@ foreach ($invalid in @('', "$case$case", $case.Replace('/>', '><skipped/></testc
     Assert-VerificationRejection { Read-AccessEvidence $root $start DatasetApiDatasetIT } '权限验收用例'
 }
 Write-Host '权限验收具名证据、来源、时效和跳过检查通过。'
+
+# 人为阻塞与自然流量的记录必须分别来自各自的用例，且不允许将额外字段透传到摘要。
+$control = 'com.hub.controlplane.database.GovernanceHttpIT'
+$controlReport = Join-Path $accessFolder "TEST-$control.xml"
+$probe = [ordered]@{
+    samples = 3; poolCapacity = 5; activePeak = 5; pendingPeak = 1; pendingSamples = 1
+    acquisitions = 20; meanAcquireMs = 0.5; acquireTimeouts = 0; lockWaitersPeak = 3
+    oldestObservedWaitMs = 4.5; blockedSamples = 1; projectLockSamples = 1; sessionLockSamples = 0
+    ignored = 'private'
+}
+$phase = $probe + @{
+    readers = 4; writers = 4; elapsedMs = 2001; reads = 12; settlements = 4
+    httpRequests = 20; readP95Ms = 5; reserveAndSettleP95Ms = 12
+}
+$single = ($phase + @{projects = 1; settledPerProject = @(4)}) | ConvertTo-Json -Compress
+$separate = ($phase + @{projects = 4; settledPerProject = @(1,1,1,1)}) | ConvertTo-Json -Compress
+$data = @"
+<testsuite name="$control" tests="2" failures="0" errors="0">
+<testcase classname="$control" name="distinguishesProjectLockFromPoolQueue">
+<system-out>CONTROL_BLOCKED $($probe | ConvertTo-Json -Compress)</system-out></testcase>
+<testcase classname="$control" name="measuresMixedQuotaTraffic">
+<system-out>CONTROL_MIXED $single
+CONTROL_MIXED $separate</system-out></testcase>
+</testsuite>
+"@
+Set-Content -LiteralPath $controlReport -Value $data
+$contention = Read-ControlContentionEvidence $root $start 2
+if ($contention.Mixed.Count -ne 2 -or $contention.Mixed[1].settlements -ne 4 -or
+    ($contention | ConvertTo-Json -Depth 6) -match 'private') { throw '压测摘要异常' }
+Assert-VerificationRejection { Read-ControlContentionEvidence $root $start 3 } '时长'
+Assert-VerificationRejection { Read-ControlContentionEvidence $root $start.AddMinutes(5) 2 } '缺少'
+foreach ($change in @(
+        @('CONTROL_BLOCKED', 'OTHER', '阶段记录'),
+        @('<system-out>', '<skipped/><system-out>', '跳过'),
+        @('"acquireTimeouts":0', '"acquireTimeouts":1', '超时'),
+        @('"settledPerProject":[4]', '"settledPerProject":[3]', '结算'),
+        @('"pendingPeak":1', '"pendingPeak":0', '锁竞争'),
+        @('"readP95Ms":5', '"readP95Ms":null', '数值'))) {
+    Set-Content -LiteralPath $controlReport -Value $data.Replace($change[0], $change[1])
+    Assert-VerificationRejection { Read-ControlContentionEvidence $root $start 2 } $change[2]
+}
+Write-Host '控制面压测证据、账目、时长和超时检查通过。'
