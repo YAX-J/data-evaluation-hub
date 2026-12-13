@@ -57,7 +57,7 @@ public interface QuotaMapper extends BaseMapper<QuotaReservationEntity> {
             @Param("key") String key);
 
     /**
-     * 查询当前项目中指定标识的实体。
+     * 锁定并读取单笔预占，调用方须先在同一事务中锁定项目。
      *
      * @param projectId 项目隔离标识。
      * @param reservationId 本项目预占标识。

@@ -43,6 +43,7 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.springframework.transaction.CannotCreateTransactionException;
 
 /** 使用真实安全过滤链与密码校验验证匿名 CSRF、会话轮换、账号失效和安全错误。 */
 @WebMvcTest(AuthController.class)
@@ -113,6 +114,28 @@ class AuthenticationHttpTest {
                                 .contentType(MediaType.APPLICATION_JSON)
                                 .content(login(PASSWORD)))
                 .andExpect(status().isForbidden());
+    }
+
+    /**
+     * 新事务无法取得连接时不返回数据库详情，也不建立认证会话。
+     *
+     * @throws Exception MVC 调用失败。
+     */
+    @Test
+    void reportsUnavailableWhenDatabaseConnectionCannotBeAcquired() throws Exception {
+        var bootstrap = bootstrap();
+        var session = (MockHttpSession) bootstrap.getRequest().getSession(false);
+        when(users.findByLogin("developer")).thenThrow(new CannotCreateTransactionException("private-db"));
+
+        mvc.perform(post("/api/v1/auth/login")
+                        .session(session)
+                        .header("X-XSRF-TOKEN", token(bootstrap))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(login(PASSWORD)))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("SERVICE_UNAVAILABLE"))
+                .andExpect(jsonPath("$.message").value("持久化服务暂不可用"));
+        mvc.perform(get("/api/v1/auth/me").session(session)).andExpect(status().isUnauthorized());
     }
 
     /**

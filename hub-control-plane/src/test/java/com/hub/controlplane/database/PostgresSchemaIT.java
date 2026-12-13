@@ -27,6 +27,9 @@ import org.junit.jupiter.api.Test;
 /** 显式 database-it profile 下使用专用测试数据库验证 PostgreSQL 真实约束，不使用 H2 替代。 */
 class PostgresSchemaIT {
 
+    /** 控制面当前迁移总数，新建与从 V1 升级共用同一预期。 */
+    private static final int CONTROL_MIGRATIONS = 16;
+
     /** 只在本次测试中创建的随机 Schema，清理时不触碰业务表。 */
     private static final Map<String, String> SCHEMAS = new LinkedHashMap<>();
 
@@ -91,13 +94,35 @@ class PostgresSchemaIT {
                             .validateMigrationNaming(true)
                             .load();
             int expectedMigrations = switch (entry.getKey()) {
-                case "control" -> 15;
+                case "control" -> CONTROL_MIGRATIONS;
                 case "pipeline" -> 3;
                 case "eval" -> 8;
                 default -> throw new IllegalArgumentException("未知服务迁移目录");
             };
             assertEquals(expectedMigrations, flyway.migrate().migrationsExecuted);
             assertEquals(0, flyway.migrate().migrationsExecuted, "重复启动不应重新执行已完成迁移");
+        }
+        try (var control = connection("control")) {
+            verifyOperationsIndexes(control);
+        }
+    }
+
+    /**
+     * 验证 V16 两个监控窗口的部分索引均已挂到当前 Schema 的任务表，且可供查询使用。
+     *
+     * @param connection 已定位到待验控制面 Schema 的连接。
+     * @throws SQLException 无法读取索引元数据。
+     */
+    private static void verifyOperationsIndexes(Connection connection) throws SQLException {
+        try (var statement = connection.createStatement();
+                var rows = statement.executeQuery("""
+                        SELECT count(*) FROM pg_index i JOIN pg_class c ON c.oid=i.indexrelid
+                        WHERE i.indrelid='async_tasks'::regclass AND i.indisvalid AND i.indisready
+                          AND i.indpred IS NOT NULL
+                          AND c.relname IN ('async_tasks_operations_active_idx', 'async_tasks_operations_recent_idx')
+                        """)) {
+            assertTrue(rows.next());
+            assertEquals(2, rows.getInt(1));
         }
     }
 
@@ -218,8 +243,9 @@ class PostgresSchemaIT {
                                 .createSchemas(false)
                                 .locations(location)
                                 .load();
-                assertEquals(14, upgraded.migrate().migrationsExecuted);
+                assertEquals(CONTROL_MIGRATIONS - 1, upgraded.migrate().migrationsExecuted);
                 assertEquals(0, upgraded.migrate().migrationsExecuted);
+                verifyOperationsIndexes(connection);
 
                 try (var published =
                         statement.executeQuery(

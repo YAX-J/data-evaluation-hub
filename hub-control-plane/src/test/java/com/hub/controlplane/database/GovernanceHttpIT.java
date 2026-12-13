@@ -778,7 +778,7 @@ class GovernanceHttpIT {
                     initialVersion = result.getString(1);
                 }
                 for (int i = 0; i < writers; i++) {
-                    requests.add(executor.submit(() -> reserveTokens(project, "same-key")));
+                    requests.add(executor.submit(() -> reserveTokens(admin, project, "same-key")));
                 }
                 long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
                 while (System.nanoTime() < deadline) {
@@ -797,7 +797,7 @@ class GovernanceHttpIT {
                 ids.add(request.get(15, TimeUnit.SECONDS));
             }
             assertEquals(1, ids.size());
-            settleTokens(project, ids.iterator().next());
+            settleTokens(admin, project, ids.iterator().next());
             checkUsage(project, 1);
             // 只有 Token 发生变化，项目行锁仍然生效，但不应再物理更新同一行的存储总量。
             try (var statement = observer.prepareStatement("SELECT xmin::text FROM projects WHERE project_id = ?")) {
@@ -815,6 +815,198 @@ class GovernanceHttpIT {
     }
 
     /**
+     * 六个不同的幂等键抢最后一份预算。预占锁未释放时仍能并行重放结算，实际用量只能入账一次。
+     *
+     * @throws Exception 配额超发、锁不兼容、审计或 HTTP 响应异常。
+     */
+    @Test
+    void serializesReservationsButAllowsTokenSettlement() throws Exception {
+        String project = project();
+        String root = "/internal/v1/projects/" + project + "/quota-reservations";
+        var limits = Map.of("storageLimitBytes", 100, "monthlyTokenLimit", 2);
+        expect(200, send(admin, "PUT", "/api/v1/projects/" + project + "/quota", limits, true, false));
+
+        try (var executor = Executors.newVirtualThreadPerTaskExecutor(); var blocker = connection()) {
+            var attempts = new ArrayList<Future<HttpResponse<String>>>();
+            var start = new CountDownLatch(1);
+            for (int i = 0; i < 6; i++) {
+                var body = Map.of("requestKey", "race-" + i, "storageBytes", 0, "tokens", 2, "permission", "EVAL_WRITE");
+                attempts.add(executor.submit(() -> {
+                    assertTrue(start.await(5, TimeUnit.SECONDS));
+                    return send(admin, "POST", root, body, true, true);
+                }));
+            }
+            start.countDown();
+            var accepted = new ArrayList<String>();
+            for (var attempt : attempts) {
+                var response = attempt.get(15, TimeUnit.SECONDS);
+                if (response.statusCode() == 200) {
+                    accepted.add(expect(200, response).required("id").asText());
+                } else {
+                    assertEquals("QUOTA_EXCEEDED", expect(429, response).required("code").asText());
+                }
+            }
+            assertEquals(1, accepted.size());
+            String id = accepted.getFirst();
+            blocker.setAutoCommit(false);
+            try (var lock = blocker.prepareStatement("SELECT 1 FROM projects WHERE project_id=? FOR NO KEY UPDATE")) {
+                lock.setString(1, project);
+                try (var rows = lock.executeQuery()) {
+                    assertTrue(rows.next());
+                }
+                var replays = new ArrayList<Future<Void>>();
+                for (int i = 0; i < 6; i++) {
+                    replays.add(executor.submit(() -> {
+                        settleTokens(admin, project, id);
+                        return null;
+                    }));
+                }
+                for (var replay : replays) {
+                    replay.get(5, TimeUnit.SECONDS);
+                }
+            } finally {
+                blocker.rollback();
+            }
+            var conflict = Map.of("storageBytes", 0, "tokens", 2);
+            expect(409, send(admin, "POST", root + "/" + id + "/settle", conflict, true, true));
+            checkUsage(project, 1);
+            checkSettlementAudits(project, id, 1);
+        }
+    }
+
+    /**
+     * 在结算事务最后写审计时主动断开当前测试连接。旧事务完整回滚后，原会话重试并重放只入账一次。
+     *
+     * @throws Exception 故障未触发、错误泄漏、部分提交或重试不幂等。
+     */
+    @Test
+    void recoversQuotaAfterDatabaseDisconnect() throws Exception {
+        String project = project();
+        String root = "/internal/v1/projects/" + project + "/quota-reservations";
+        var body = Map.of("requestKey", "disconnect", "storageBytes", 10, "tokens", 2, "permission", "EVAL_WRITE");
+        String id = expect(200, send(admin, "POST", root, body, true, true)).required("id").asText();
+        String path = root + "/" + id + "/settle";
+        var actual = Map.of("storageBytes", 5, "tokens", 1);
+
+        // 触发器只存在于本轮随机 Schema，且只能断开带本轮应用标记的当前连接。序列不随事务回滚。
+        try (var db = connection(); var sql = db.createStatement()) {
+            assertEquals(SCHEMA, db.getSchema());
+            sql.execute("CREATE SEQUENCE it_disconnect_count");
+            sql.execute("""
+                    CREATE FUNCTION it_disconnect() RETURNS trigger LANGUAGE plpgsql AS $$
+                    BEGIN
+                        IF current_setting('application_name') = current_schema()
+                                AND NEW.action = 'QUOTA_SETTLED' AND NEW.resource_id = TG_ARGV[0] THEN
+                            PERFORM nextval('it_disconnect_count');
+                            PERFORM pg_terminate_backend(pg_backend_pid());
+                        END IF;
+                        RETURN NEW;
+                    END
+                    $$
+                    """);
+            // 仅允许本笔由服务生成的规范 UUID 进入触发器参数。
+            var reservation = UUID.fromString(id);
+            sql.execute("""
+                    CREATE TRIGGER it_disconnect BEFORE INSERT ON project_audit_events
+                    FOR EACH ROW EXECUTE FUNCTION it_disconnect('%s')
+                    """.formatted(reservation));
+            try {
+                var failure = expect(503, send(admin, "POST", path, actual, true, true));
+                assertEquals("SERVICE_UNAVAILABLE", failure.required("code").asText());
+                assertFalse(failure.toString().contains("it_disconnect"));
+                try (var result = sql.executeQuery("SELECT is_called FROM it_disconnect_count")) {
+                    assertTrue(result.next() && result.getBoolean(1));
+                }
+            } finally {
+                sql.execute("DROP TRIGGER it_disconnect ON project_audit_events");
+                sql.execute("DROP FUNCTION it_disconnect()");
+                sql.execute("DROP SEQUENCE it_disconnect_count");
+            }
+        }
+
+        var quotaPath = "/api/v1/projects/" + project + "/quota";
+        var before = expect(200, send(admin, "GET", quotaPath, null, false, false));
+        assertEquals(0, before.required("storageUsedBytes").longValue());
+        assertEquals(0, before.required("monthlyTokensUsed").longValue());
+        assertEquals(10, before.required("storageReservedBytes").longValue());
+        assertEquals(2, before.required("monthlyTokensReserved").longValue());
+        checkSettlementAudits(project, id, 0);
+        assertEquals(id, expect(200, send(admin, "POST", root, body, true, true)).required("id").asText());
+        assertTrue(expect(200, send(admin, "POST", path, actual, true, true)).required("settled").asBoolean());
+        // 独立演练脚本在首次成功与重放之间重启它创建的临时库。常规集成测试不会操作数据库进程。
+        if (Boolean.parseBoolean(System.getenv("HUB_IT_WAIT_FOR_PG_RESTART"))) {
+            awaitPostgresRestart();
+        }
+        assertTrue(expect(200, send(admin, "POST", path, actual, true, true)).required("settled").asBoolean());
+        var after = expect(200, send(admin, "GET", quotaPath, null, false, false));
+        assertEquals(5, after.required("storageUsedBytes").longValue());
+        assertEquals(0, after.required("storageReservedBytes").longValue());
+        checkUsage(project, 1);
+        checkSettlementAudits(project, id, 1);
+    }
+
+    /**
+     * 通知外部演练脚本并核实实例启动时间已改变。观察连接独立于应用池，不替应用刷新旧连接。
+     *
+     * @throws Exception 未观察到实例重新启动或无法重新连接。
+     */
+    private void awaitPostgresRestart() throws Exception {
+        var original = postgresStartTime();
+        System.out.println("CONTROL_RESTART_READY");
+        long start = System.nanoTime();
+        while (System.nanoTime() - start < TimeUnit.SECONDS.toNanos(45)) {
+            Thread.sleep(200);
+            try {
+                if (postgresStartTime().isAfter(original)) {
+                    long elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+                    System.out.println("CONTROL_RESTART_OBSERVED_MS " + elapsed);
+                    return;
+                }
+            } catch (SQLException unavailable) {
+                // 停机窗口内允许观察连接失败，恢复后的首次业务请求仍须直接成功。
+            }
+        }
+        throw new AssertionError("未观察到临时 PostgreSQL 实例重启");
+    }
+
+    /**
+     * 查询当前配置所指向的数据库实例的启动时间。
+     *
+     * @return PostgreSQL 主进程启动时间。
+     * @throws SQLException 实例暂时不可用。
+     */
+    private Instant postgresStartTime() throws SQLException {
+        try (var db = connection();
+                var sql = db.createStatement();
+                var rows = sql.executeQuery("SELECT pg_postmaster_start_time()")) {
+            assertTrue(rows.next());
+            return rows.getTimestamp(1).toInstant();
+        }
+    }
+
+    /**
+     * 使用独立连接核对已提交的结算事件。
+     *
+     * @param project 项目标识。
+     * @param id 预占标识。
+     * @param expected 预期事件数。
+     * @throws SQLException 查询失败。
+     */
+    private void checkSettlementAudits(String project, String id, int expected) throws SQLException {
+        try (var db = connection(); var statement = db.prepareStatement("""
+                SELECT count(*) FROM project_audit_events
+                WHERE project_id=? AND resource_id=? AND action='QUOTA_SETTLED'
+                """)) {
+            statement.setString(1, project);
+            statement.setString(2, id);
+            try (var rows = statement.executeQuery()) {
+                assertTrue(rows.next());
+                assertEquals(expected, rows.getInt(1));
+            }
+        }
+    }
+
+    /**
      * 四个写线程执行真实预占和结算，四个读线程同时读取同项目配额，验证账目与连接池状态。
      *
      * @throws Exception 持续读写、资源观测或最终对账失败。
@@ -823,19 +1015,42 @@ class GovernanceHttpIT {
     void measuresMixedQuotaTraffic() throws Exception {
         int seconds = Integer.parseInt(System.getenv().getOrDefault("HUB_IT_MIXED_SECONDS", "2"));
         assertTrue(seconds >= 1 && seconds <= 300, "混合负载时长应在 1 到 300 秒内");
-        runMixedPhase(seconds, List.of(project()));
-        runMixedPhase(seconds, List.of(project(), project(), project(), project()));
+        var single = project();
+        var separate = List.of(project(), project(), project(), project());
+        var clients = new ArrayList<HttpClient>();
+        var subjects = new HashSet<String>();
+        try {
+            for (int index = 0; index < 8; index++) {
+                String name = newUser();
+                var client = browser();
+                clients.add(client);
+                login(client, name);
+                var me = expect(200, send(client, "GET", "/api/v1/auth/me", null, false, false));
+                assertTrue(subjects.add(me.required("id").asText()));
+                // 每对用户只加入同一个公共测试项目和自己负责的对照项目。
+                String role = index % 2 == 0 ? "EVALUATOR" : "VIEWER";
+                for (var project : List.of(single, separate.get(index / 2))) {
+                    var body = Map.of("email", name + "@example.test", "role", role);
+                    expect(200, send(admin, "POST", "/api/v1/projects/" + project + "/members", body, true, false));
+                }
+            }
+            runMixedPhase(seconds, List.of(single), clients);
+            runMixedPhase(seconds, separate, clients);
+        } finally {
+            clients.forEach(HttpClient::close);
+        }
     }
 
     /**
-     * 固定并发和会话，分别让所有读写对访问同一项目，或让每对在独立项目中运行。
+     * 固定并发和独立用户，分别让所有读写对访问同一项目，或让每对在独立项目中运行。
      *
      * @param seconds 此阶段的持续秒数。
      * @param projects 当前阶段的新项目列表。
+     * @param clients 已确认主体互异的登录会话，偶数下标写入，奇数下标只读。
      * @throws Exception 业务请求、采样或账目验证失败。
      */
-    private void runMixedPhase(int seconds, List<String> projects) throws Exception {
-        int workers = 8;
+    private void runMixedPhase(int seconds, List<String> projects, List<HttpClient> clients) throws Exception {
+        int workers = clients.size();
         int[] settled = new int[projects.size()];
         var ready = new CountDownLatch(workers);
         var start = new CountDownLatch(1);
@@ -847,11 +1062,12 @@ class GovernanceHttpIT {
             var requests = new ArrayList<Future<List<Long>>>();
             for (int index = 0; index < workers; index++) {
                 boolean write = index % 2 == 0;
+                var client = clients.get(index);
                 String project = projects.get(index / 2 % projects.size());
                 requests.add(executor.submit(() -> {
                     ready.countDown();
                     assertTrue(start.await(10, TimeUnit.SECONDS));
-                    return mixedRequests(project, write, seconds);
+                    return mixedRequests(client, project, write, seconds);
                 }));
             }
             assertTrue(ready.await(10, TimeUnit.SECONDS));
@@ -886,6 +1102,7 @@ class GovernanceHttpIT {
                     checkUsage(projects.get(index), settled[index]);
                 }
                 report.put("projects", projects.size());
+                report.put("distinctUsers", clients.size());
                 report.put("settledPerProject", settled);
                 report.put("elapsedMs", elapsed);
                 report.put("readers", workers / 2);
@@ -905,21 +1122,23 @@ class GovernanceHttpIT {
     /**
      * 单线程持续施压，写入耗时按完整预占和结算两次请求记录。
      *
+     * @param client 此线程独享的已登录会话。
      * @param project 独立项目。
      * @param write 是否为写线程。
      * @param seconds 持续时间，单位秒。
      * @return 每次操作的纳秒耗时。
      * @throws Exception 任一请求、状态或计量不符合预期。
      */
-    private List<Long> mixedRequests(String project, boolean write, int seconds) throws Exception {
+    private List<Long> mixedRequests(HttpClient client, String project, boolean write, int seconds) throws Exception {
         var times = new ArrayList<Long>();
         long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(seconds);
         while (System.nanoTime() < end && !Thread.currentThread().isInterrupted()) {
             long began = System.nanoTime();
             if (write) {
-                settleTokens(project, reserveTokens(project, UUID.randomUUID().toString()));
+                settleTokens(client, project, reserveTokens(client, project, UUID.randomUUID().toString()));
             } else {
-                var quota = expect(200, send(admin, "GET", "/api/v1/projects/" + project + "/quota", null, false, false));
+                var path = "/api/v1/projects/" + project + "/quota";
+                var quota = expect(200, send(client, "GET", path, null, false, false));
                 long reserved = quota.required("monthlyTokensReserved").longValue();
                 // 每个写线程至多持有一笔两 Token 预占。
                 assertTrue(reserved >= 0 && reserved <= 8 && reserved % 2 == 0);
@@ -932,28 +1151,30 @@ class GovernanceHttpIT {
     /**
      * 通过服务身份和用户会话预占两枚 Token。
      *
+     * @param client 申请人的会话。
      * @param project 项目标识。
      * @param key 幂等键。
      * @return 持久化的预占标识。
      * @throws Exception HTTP 或响应校验失败。
      */
-    private String reserveTokens(String project, String key) throws Exception {
+    private String reserveTokens(HttpClient client, String project, String key) throws Exception {
         var body = Map.of("requestKey", key, "storageBytes", 0, "tokens", 2, "permission", "EVAL_WRITE");
         var path = "/internal/v1/projects/" + project + "/quota-reservations";
-        return expect(200, send(admin, "POST", path, body, true, true)).required("id").asText();
+        return expect(200, send(client, "POST", path, body, true, true)).required("id").asText();
     }
 
     /**
      * 结算一枚 Token，释放另一枚的预占。
      *
+     * @param client 原申请人的会话。
      * @param project 项目标识。
      * @param id 待结算的预占标识。
      * @throws Exception HTTP 或响应校验失败。
      */
-    private void settleTokens(String project, String id) throws Exception {
+    private void settleTokens(HttpClient client, String project, String id) throws Exception {
         var path = "/internal/v1/projects/" + project + "/quota-reservations/" + id + "/settle";
         var body = Map.of("storageBytes", 0, "tokens", 1);
-        assertTrue(expect(200, send(admin, "POST", path, body, true, true)).required("settled").asBoolean());
+        assertTrue(expect(200, send(client, "POST", path, body, true, true)).required("settled").asBoolean());
     }
 
     /**

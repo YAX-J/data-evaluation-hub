@@ -1,10 +1,10 @@
 #requires -Version 7.4
 <#
 .SYNOPSIS
-使用专用 PostgreSQL 测试库验证控制面锁竞争，分别运行单项目与四项目的混合读写。
+使用专用 PostgreSQL 测试库验证配额锁竞争、八用户混合读写及结算断连恢复。
 .DESCRIPTION
 需要 HUB_IT_PG_URL、HUB_IT_PG_USERNAME、HUB_IT_PG_PASSWORD。每次仅创建并回收随机测试 Schema。
-DurationSeconds 是每个混合阶段的时长，受控阻塞的数据单列，不计入两个阶段。
+DurationSeconds 是每个混合阶段的时长。受控阻塞、抢占及单笔事务主动断开自身连接均不计入两个阶段。
 #>
 [CmdletBinding()]
 param([ValidateRange(1,300)][int]$DurationSeconds = 60)
@@ -23,7 +23,8 @@ $started = [datetime]::UtcNow
 Push-Location $root
 try {
     $env:HUB_IT_MIXED_SECONDS = $DurationSeconds
-    $cases = 'GovernanceHttpIT#distinguishesProjectLockFromPoolQueue+measuresMixedQuotaTraffic'
+    $cases = 'GovernanceHttpIT#distinguishesProjectLockFromPoolQueue+measuresMixedQuotaTraffic' +
+        '+serializesReservationsButAllowsTokenSettlement+recoversQuotaAfterDatabaseDisconnect'
     $arguments = @('-B', '-Pisolated-build,database-it', "-Disolated-build.directory=$run/build",
         '-pl', 'hub-control-plane', '-am', 'test-compile', 'failsafe:integration-test', 'failsafe:verify',
         "-Dit.test=$cases", '-Dfailsafe.failIfNoSpecifiedTests=false')

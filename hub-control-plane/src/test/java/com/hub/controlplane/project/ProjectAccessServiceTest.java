@@ -151,6 +151,27 @@ class ProjectAccessServiceTest {
         verifyNoInteractions(projects);
     }
 
+    /** 三种配额写锁都须校验成员，降为只读后不能新增预占，仍可结算本人的已有预占。 */
+    @Test
+    void authorizesQuotaOperationsUnderTheirRespectiveLocks() {
+        when(accounts.current()).thenReturn(UserAccount.builder().id("u").build());
+        var row = Optional.of(ProjectConverter.entity(new ProjectRow(
+                "p", "项目", "", OffsetDateTime.now(), null, false)));
+        when(projects.lockForReservation("p")).thenReturn(row);
+        when(projects.lockForTokenSettlement("p")).thenReturn(row);
+        when(projects.find("p", true)).thenReturn(row);
+        when(projects.role("p", "u")).thenReturn(Optional.of(ProjectRole.VIEWER));
+
+        assertEquals(ErrorCode.FORBIDDEN, assertThrows(HubException.class,
+                () -> access.requireReservation("p", Permission.EVAL_WRITE)).getErrorCode());
+        assertEquals("u", access.requireSettlement("p", 0));
+        assertEquals("u", access.requireSettlement("p", 1));
+
+        when(projects.role("p", "u")).thenReturn(Optional.empty());
+        assertEquals(ErrorCode.FORBIDDEN, assertThrows(HubException.class,
+                () -> access.requireSettlement("p", 0)).getErrorCode());
+    }
+
     /** 空角色不能退化为只读放行。 */
     @Test
     void rejectsNullRole() {

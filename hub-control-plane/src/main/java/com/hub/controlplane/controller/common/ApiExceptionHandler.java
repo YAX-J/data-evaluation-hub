@@ -13,6 +13,8 @@ import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.transaction.CannotCreateTransactionException;
+import org.springframework.transaction.TransactionSystemException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingRequestHeaderException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -71,13 +73,17 @@ public class ApiExceptionHandler {
     }
 
     /**
-     * 数据库故障拒绝降级放行，唯一性冲突使用稳定 409。
+     * 数据库故障拒绝降级放行。连接中断时回滚异常可能覆盖原始访问错误，统一返回 503，唯一性冲突返回 409。
      *
      * @param exception 数据访问错误。
      * @return 不包含 SQL 的错误。
      */
-    @ExceptionHandler(DataAccessException.class)
-    public ResponseEntity<ApiErrorVO> database(DataAccessException exception) {
+    @ExceptionHandler({
+        DataAccessException.class,
+        CannotCreateTransactionException.class,
+        TransactionSystemException.class
+    })
+    public ResponseEntity<ApiErrorVO> database(RuntimeException exception) {
         boolean conflict = exception instanceof DuplicateKeyException;
         return ResponseEntity.status(conflict ? 409 : 503)
                 .body(

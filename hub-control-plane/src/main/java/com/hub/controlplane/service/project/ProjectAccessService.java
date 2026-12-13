@@ -9,6 +9,7 @@ import com.hub.core.enums.Permission;
 import com.hub.core.enums.ProjectRole;
 import com.hub.core.exception.HubException;
 import java.util.List;
+import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Service;
@@ -50,11 +51,56 @@ public class ProjectAccessService {
             String projectId,
             Permission permission,
             boolean lock) {
-        var subject = accounts.current();
-        var project = ProjectConverter.row(projects.find(projectId, lock));
+        var subjectId = accounts.current().getId();
+        return authorize(projectId, subjectId, permission, ProjectConverter.row(projects.find(projectId, lock)));
+    }
+
+    /**
+     * 先取得预占锁，再校验最新成员角色。调用方须在同一事务的后续语句中读取预算快照。
+     *
+     * @param projectId 项目标识。
+     * @param permission 申请所需权限。
+     * @return 已授权的申请人标识。
+     */
+    public String requireReservation(String projectId, Permission permission) {
+        var subjectId = accounts.current().getId();
+        authorize(projectId, subjectId, permission, ProjectConverter.row(projects.lockForReservation(projectId)));
+        return subjectId;
+    }
+
+    /**
+     * 在同步结算事务中校验项目权限。只要累计存储就需要更新项目，须直接取得排他锁。
+     *
+     * @param projectId 项目标识。
+     * @param storageBytes 本次实际增加的存储字节。
+     * @return 已授权的结算人标识，调用方还须核对预占归属。
+     */
+    public String requireSettlement(String projectId, long storageBytes) {
+        var subjectId = accounts.current().getId();
+        var project = storageBytes == 0
+                ? projects.lockForTokenSettlement(projectId)
+                : projects.find(projectId, true);
+        authorize(projectId, subjectId, Permission.PROJECT_READ, ProjectConverter.row(project));
+        return subjectId;
+    }
+
+    /**
+     * 统一校验各类项目锁下的成员关系、归档状态与角色权限。
+     *
+     * @param projectId 请求的项目标识。
+     * @param subjectId 登录主体。
+     * @param permission 所需权限。
+     * @param project 当前事务读取的项目。
+     * @return 带成员角色的活动项目。
+     */
+    private ProjectRow authorize(
+            String projectId,
+            String subjectId,
+            Permission permission,
+            Optional<ProjectRow> project) {
         // 先校验成员关系，私有项目越权始终为 403，不泄露其资产或配额。
         var role =
-                projects.role(projectId, subject.getId())
+                projects.role(projectId, subjectId)
                         .orElseThrow(() -> new HubException(ErrorCode.FORBIDDEN, "没有访问该项目的权限"));
 
         if (project.isEmpty() || project.get().isArchived()) {

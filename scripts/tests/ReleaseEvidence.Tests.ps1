@@ -87,16 +87,19 @@ $probe = [ordered]@{
     samples = 3; poolCapacity = 5; activePeak = 5; pendingPeak = 1; pendingSamples = 1
     acquisitions = 20; meanAcquireMs = 0.5; acquireTimeouts = 0; lockWaitersPeak = 3
     oldestObservedWaitMs = 4.5; blockedSamples = 1; projectLockSamples = 1; sessionLockSamples = 0
+    monthlyLockSamples = 0; reservationLockSamples = 0
     ignored = 'private'
 }
 $phase = $probe + @{
-    readers = 4; writers = 4; elapsedMs = 2001; reads = 12; settlements = 4
+    readers = 4; writers = 4; distinctUsers = 8; elapsedMs = 2001; reads = 12; settlements = 4
     httpRequests = 20; readP95Ms = 5; reserveAndSettleP95Ms = 12
 }
 $single = ($phase + @{projects = 1; settledPerProject = @(4)}) | ConvertTo-Json -Compress
 $separate = ($phase + @{projects = 4; settledPerProject = @(1,1,1,1)}) | ConvertTo-Json -Compress
 $data = @"
-<testsuite name="$control" tests="2" failures="0" errors="0">
+<testsuite name="$control" tests="4" failures="0" errors="0">
+<testcase classname="$control" name="serializesReservationsButAllowsTokenSettlement"/>
+<testcase classname="$control" name="recoversQuotaAfterDatabaseDisconnect"/>
 <testcase classname="$control" name="distinguishesProjectLockFromPoolQueue">
 <system-out>CONTROL_BLOCKED $($probe | ConvertTo-Json -Compress)</system-out></testcase>
 <testcase classname="$control" name="measuresMixedQuotaTraffic">
@@ -107,11 +110,15 @@ CONTROL_MIXED $separate</system-out></testcase>
 Set-Content -LiteralPath $controlReport -Value $data
 $contention = Read-ControlContentionEvidence $root $start 2
 if ($contention.Mixed.Count -ne 2 -or $contention.Mixed[1].settlements -ne 4 -or
+    $contention.Checks.recoversQuotaAfterDatabaseDisconnect -ne 'PASS' -or
     ($contention | ConvertTo-Json -Depth 6) -match 'private') { throw '压测摘要异常' }
 Assert-VerificationRejection { Read-ControlContentionEvidence $root $start 3 } '时长'
 Assert-VerificationRejection { Read-ControlContentionEvidence $root $start.AddMinutes(5) 2 } '缺少'
 foreach ($change in @(
         @('CONTROL_BLOCKED', 'OTHER', '阶段记录'),
+        @('recoversQuotaAfterDatabaseDisconnect', 'Other', '断连恢复'),
+        @('serializesReservationsButAllowsTokenSettlement"/>', 'serializesReservationsButAllowsTokenSettlement"><skipped/></testcase>', '跳过'),
+        @('"distinctUsers":8', '"distinctUsers":1', '独立用户'),
         @('<system-out>', '<skipped/><system-out>', '跳过'),
         @('"acquireTimeouts":0', '"acquireTimeouts":1', '超时'),
         @('"settledPerProject":[4]', '"settledPerProject":[3]', '结算'),

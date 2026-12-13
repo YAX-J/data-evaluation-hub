@@ -68,9 +68,18 @@ function Read-ControlContentionEvidence {
         throw '控制面压测报告无效或包含失败'
     }
     $results = @{}
+    $checks = [ordered]@{}
+    foreach ($name in 'serializesReservationsButAllowsTokenSettlement','recoversQuotaAfterDatabaseDisconnect') {
+        $cases = $suite.SelectNodes("testcase[@name='$name']")
+        if ($cases.Count -ne 1 -or $cases[0].classname -cne $class -or
+            $cases[0].SelectSingleNode('*[not(self::system-out or self::system-err or self::properties)]')) {
+            throw "配额并发或断连恢复用例缺失、重复、跳过或重试 $name"
+        }
+        $checks[$name] = 'PASS'
+    }
     $fields = @('samples','poolCapacity','activePeak','pendingPeak','pendingSamples','acquisitions',
         'meanAcquireMs','acquireTimeouts','lockWaitersPeak','oldestObservedWaitMs','blockedSamples',
-        'projectLockSamples','sessionLockSamples')
+        'projectLockSamples','sessionLockSamples','monthlyLockSamples','reservationLockSamples')
     foreach ($type in 'BLOCKED','MIXED') {
         $forced = $type -eq 'BLOCKED'
         $name = if ($forced) { 'distinguishesProjectLockFromPoolQueue' } else { 'measuresMixedQuotaTraffic' }
@@ -85,7 +94,7 @@ function Read-ControlContentionEvidence {
         if ($lines.Count -ne $expected) { throw '压测阶段记录缺失或重复' }
         $keys = $fields
         if (!$forced) {
-            $keys += @('projects','elapsedMs','readers','writers','reads','settlements',
+            $keys += @('projects','distinctUsers','elapsedMs','readers','writers','reads','settlements',
                 'httpRequests','readP95Ms','reserveAndSettleP95Ms')
         }
         $results[$type] = @(foreach ($line in $lines) {
@@ -108,6 +117,7 @@ function Read-ControlContentionEvidence {
                 }
             } else {
                 $totals = $sample.settledPerProject
+                if ($sample.distinctUsers -ne 8) { throw '混合读写必须使用八个独立用户' }
                 if ($sample.elapsedMs -lt $DurationSeconds * 1000 -or $sample.readers -ne 4 -or $sample.writers -ne 4 -or
                     !$sample.reads -or !$sample.settlements -or $sample.httpRequests -ne ($sample.reads + 2 * $sample.settlements) -or
                     $totals -isnot [array] -or $totals.Count -ne $sample.projects -or
@@ -126,6 +136,7 @@ function Read-ControlContentionEvidence {
         DurationSecondsPerPhase = $DurationSeconds
         ReportSha256 = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
         Forced = $results.BLOCKED[0]
+        Checks = $checks
         Mixed = $results.MIXED
     }
 }

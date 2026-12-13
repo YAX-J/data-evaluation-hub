@@ -32,6 +32,15 @@
         SELECT * FROM projects WHERE project_id=#{projectId} <if test="lock">FOR UPDATE</if>
     </select>
 
+    <!-- 预占互斥；只结算 Token 的请求可共享项目键。治理写操作仍使用 FOR UPDATE。 -->
+    <select id="lockForReservation" resultMap="ProjectEntityMap">
+        SELECT * FROM projects WHERE project_id=#{projectId} FOR NO KEY UPDATE
+    </select>
+
+    <select id="lockForTokenSettlement" resultMap="ProjectEntityMap">
+        SELECT * FROM projects WHERE project_id=#{projectId} FOR KEY SHARE
+    </select>
+
     <!-- 按明确归属执行role数据库操作。 -->
     <select id="role" resultType="com.hub.core.enums.ProjectRole">
         SELECT role FROM project_members WHERE project_id=#{projectId} AND subject_id=#{subjectId}

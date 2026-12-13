@@ -22,6 +22,22 @@ public interface ProjectMapper extends BaseMapper<ProjectEntity> {
     Optional<ProjectEntity> find(@Param("projectId") String projectId, @Param("lock") boolean lock);
 
     /**
+     * 串行化同项目的配额申请，允许不增加总占用的同步结算并行。
+     *
+     * @param projectId 项目标识。
+     * @return 已取得非键更新锁的项目。
+     */
+    Optional<ProjectEntity> lockForReservation(@Param("projectId") String projectId);
+
+    /**
+     * 阻止结算期间归档、变更成员或修改额度，调用方不得升级为项目写锁。
+     *
+     * @param projectId 项目标识。
+     * @return 已取得键共享锁的项目。
+     */
+    Optional<ProjectEntity> lockForTokenSettlement(@Param("projectId") String projectId);
+
+    /**
      * 按明确归属执行role数据库操作。
      *
      * @param projectId 项目隔离标识。

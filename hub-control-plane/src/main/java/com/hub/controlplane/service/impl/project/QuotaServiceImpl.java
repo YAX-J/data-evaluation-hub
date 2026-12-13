@@ -28,7 +28,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.validation.annotation.Validated;
 
-/** 通过项目行锁串行化预占、结算和上限修改，防止并发超发。 */
+/** 串行校验新增预算，按单笔预占串行结算，项目治理和任务超支始终持有项目排他锁。 */
 @Service
 @Profile("middleware")
 @Validated
@@ -97,8 +97,7 @@ public class QuotaServiceImpl implements QuotaService {
                 .contains(request.getPermission())) {
             throw new HubException(ErrorCode.INVALID_ARGUMENT, "该权限不能用于任务预算预占");
         }
-        access.require(projectId, request.getPermission(), true);
-        var subject = accounts.current().getId();
+        var subject = access.requireReservation(projectId, request.getPermission());
         var prior =
                 QuotaConverter.reservation(
                         quotas.findByKey(projectId, subject, request.getRequestKey()));
@@ -115,7 +114,9 @@ public class QuotaServiceImpl implements QuotaService {
             return view(value);
         }
 
-        var usage = QuotaConverter.usage(quotas.usage(projectId, month()));
+        // 同一 SQL 快照要么看到未结预占，要么看到实际用量。并行同步结算不能增加两者之和。
+        var budgetMonth = month();
+        var usage = QuotaConverter.usage(quotas.usage(projectId, budgetMonth));
         ensure(
                 usage.getStorageUsedBytes(),
                 usage.getStorageReservedBytes(),
@@ -137,7 +138,7 @@ public class QuotaServiceImpl implements QuotaService {
                         request.getRequestKey(),
                         request.getStorageBytes(),
                         request.getTokens(),
-                        month(),
+                        budgetMonth,
                         request.getPermission(),
                         false,
                         null,
@@ -156,11 +157,10 @@ public class QuotaServiceImpl implements QuotaService {
             String projectId,
             String reservationId,
             QuotaSettlementRequest request) {
-        access.require(projectId, Permission.PROJECT_READ, true);
+        var subject = access.requireSettlement(projectId, request.getStorageBytes());
         var value =
                 QuotaConverter.reservation(quotas.find(projectId, reservationId))
                         .orElseThrow(() -> new HubException(ErrorCode.NOT_FOUND, "预占记录不存在"));
-        var subject = accounts.current().getId();
 
         return complete(value, request, subject, false);
     }

@@ -19,7 +19,10 @@ final class PoolContentionProbe implements AutoCloseable {
     private static final String WAITS = """
             SELECT count(*) AS waiting,
                    count(*) FILTER (WHERE cardinality(pg_blocking_pids(a.pid)) > 0) AS blocked,
-                   count(*) FILTER (WHERE a.query ILIKE '%FROM projects%FOR UPDATE%') AS project_writes,
+                   count(*) FILTER (WHERE a.query ILIKE ANY (ARRAY['%FROM projects%FOR UPDATE%',
+                       '%FROM projects%FOR NO KEY UPDATE%', '%FROM projects%FOR KEY SHARE%'])) AS project_writes,
+                   count(*) FILTER (WHERE a.query ILIKE '%INSERT INTO project_monthly_usage%') AS monthly_writes,
+                   count(*) FILTER (WHERE a.query ILIKE '%FROM quota_reservations%FOR UPDATE%') AS reservations,
                    count(*) FILTER (WHERE a.query ILIKE '%spring_session%') AS sessions,
                    coalesce(max(extract(epoch FROM clock_timestamp() - l.waitstart) * 1000), 0) AS age_ms
             FROM pg_stat_activity a JOIN pg_locks l ON a.pid = l.pid AND NOT l.granted
@@ -70,6 +73,12 @@ final class PoolContentionProbe implements AutoCloseable {
 
     /** 观察到项目写锁等待的采样次数。 */
     private int projectSamples;
+
+    /** 月账累计写入等待的采样次数。 */
+    private int monthlySamples;
+
+    /** 单笔预占加锁等待的采样次数。 */
+    private int reservationSamples;
 
     /** 观察到会话表锁等待的采样次数。 */
     private int sessionSamples;
@@ -128,6 +137,12 @@ final class PoolContentionProbe implements AutoCloseable {
             if (project) {
                 projectSamples++;
             }
+            if (row.getInt("monthly_writes") > 0) {
+                monthlySamples++;
+            }
+            if (row.getInt("reservations") > 0) {
+                reservationSamples++;
+            }
             if (row.getInt("sessions") > 0) {
                 sessionSamples++;
             }
@@ -156,6 +171,8 @@ final class PoolContentionProbe implements AutoCloseable {
         result.put("oldestObservedWaitMs", oldestWaitMs);
         result.put("blockedSamples", blockedSamples);
         result.put("projectLockSamples", projectSamples);
+        result.put("monthlyLockSamples", monthlySamples);
+        result.put("reservationLockSamples", reservationSamples);
         result.put("sessionLockSamples", sessionSamples);
         return result;
     }

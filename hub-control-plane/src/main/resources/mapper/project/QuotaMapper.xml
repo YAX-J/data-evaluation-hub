@@ -42,18 +42,16 @@
     <!-- 聚合本项目当前月真实用量与未结算预占。 -->
     <select id="usage" resultMap="QuotaUsageProjectionMap">
         SELECT #{month} AS month,p.storage_limit_bytes,p.storage_used_bytes,p.monthly_token_limit,
-        coalesce((SELECT sum(storage_bytes)
-        FROM quota_reservations
-        WHERE project_id=p.project_id
-        AND NOT settled),0) AS reserved_storage,coalesce((SELECT sum(tokens)
-        FROM quota_reservations
-        WHERE project_id=p.project_id
-        AND NOT settled),0) AS reserved_tokens,coalesce((SELECT tokens_used
-        FROM project_monthly_usage
-        WHERE project_id=p.project_id
-        AND month=#{month}),0) AS used_tokens
+               coalesce(r.storage,0) AS reserved_storage,coalesce(r.tokens,0) AS reserved_tokens,
+               coalesce(m.tokens_used,0) AS used_tokens
         FROM projects p
-        WHERE project_id=#{projectId}
+        CROSS JOIN LATERAL (
+            SELECT sum(storage_bytes) AS storage,sum(tokens) AS tokens
+            FROM quota_reservations
+            WHERE project_id=p.project_id AND NOT settled
+        ) r
+        LEFT JOIN project_monthly_usage m ON m.project_id=p.project_id AND m.month=#{month}
+        WHERE p.project_id=#{projectId}
     </select>
 
     <!-- 更新当前项目的预算上限。 -->
@@ -72,9 +70,10 @@
         AND request_key=#{key}
     </select>
 
-    <!-- 查询当前项目中指定标识的实体。 -->
+    <!-- 必须先锁项目再锁单笔预占，重复结算等待前一事务提交后读取其最终用量。 -->
     <select id="find" resultMap="QuotaReservationEntityMap">
         SELECT * FROM quota_reservations WHERE project_id=#{projectId} AND reservation_id=#{reservationId}
+        FOR UPDATE
     </select>
 
     <!-- 写入业务已完成校验并生成标识的实体。 -->

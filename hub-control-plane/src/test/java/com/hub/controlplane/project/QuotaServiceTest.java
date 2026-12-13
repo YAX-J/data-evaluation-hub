@@ -19,7 +19,6 @@ import com.hub.controlplane.mapper.project.QuotaMapper;
 import com.hub.controlplane.service.auth.AccountService;
 import com.hub.controlplane.service.impl.project.QuotaServiceImpl;
 import com.hub.controlplane.service.project.ProjectAccessService;
-import com.hub.core.bo.auth.UserAccount;
 import com.hub.core.bo.project.QuotaReservation;
 import com.hub.core.dto.project.QuotaReservationRequest;
 import com.hub.core.dto.project.QuotaSettlementRequest;
@@ -73,7 +72,7 @@ class QuotaServiceTest {
     /** 在已有预占时，新申请不得突破剩余容量。 */
     @Test
     void rejectsQuotaOverflowWithoutWriting() {
-        when(accounts.current()).thenReturn(UserAccount.builder().id("u").build());
+        when(access.requireReservation("p", Permission.EVAL_WRITE)).thenReturn("u");
         when(quotas.findByKey("p", "u", "key")).thenReturn(Optional.empty());
         when(quotas.usage("p", "2026-12"))
                 .thenReturn(QuotaConverter.entity(new QuotaVO(100, 50, 40, 100, 0, 0, "2026-12")));
@@ -93,7 +92,7 @@ class QuotaServiceTest {
     /** 同键同内容返回原预占，即便配额已经耗尽也不重复扣减。 */
     @Test
     void replaysIdenticalReservationWithoutChargingAgain() {
-        when(accounts.current()).thenReturn(UserAccount.builder().id("u").build());
+        when(access.requireReservation("p", Permission.EVAL_WRITE)).thenReturn("u");
         when(quotas.findByKey("p", "u", "key"))
                 .thenReturn(Optional.of(QuotaConverter.entity(reservation(false))));
         assertEquals(
@@ -109,7 +108,7 @@ class QuotaServiceTest {
     /** 同键不同内容返回冲突，不能悄悄复用另一预算。 */
     @Test
     void rejectsDifferentPayloadForSameKey() {
-        when(accounts.current()).thenReturn(UserAccount.builder().id("u").build());
+        when(access.requireReservation("p", Permission.EVAL_WRITE)).thenReturn("u");
         when(quotas.findByKey("p", "u", "key"))
                 .thenReturn(Optional.of(QuotaConverter.entity(reservation(false))));
         assertEquals(
@@ -163,7 +162,7 @@ class QuotaServiceTest {
     /** 预占记录不能由其他主体结算。 */
     @Test
     void rejectsSettlementByAnotherSubject() {
-        when(accounts.current()).thenReturn(UserAccount.builder().id("other").build());
+        when(access.requireSettlement("p", 0L)).thenReturn("other");
         when(quotas.find("p", "r"))
                 .thenReturn(Optional.of(QuotaConverter.entity(reservation(false))));
         assertEquals(
@@ -177,7 +176,7 @@ class QuotaServiceTest {
     /** 实际用量超过预占不能入账。 */
     @Test
     void rejectsSettlementBeyondReservedCapacity() {
-        when(accounts.current()).thenReturn(UserAccount.builder().id("u").build());
+        when(access.requireSettlement("p", 11L)).thenReturn("u");
         when(quotas.find("p", "r"))
                 .thenReturn(Optional.of(QuotaConverter.entity(reservation(false))));
         assertThrows(
@@ -189,7 +188,7 @@ class QuotaServiceTest {
     /** 相同结算幂等，后续更改实际用量被拒绝。 */
     @Test
     void settlementIsIdempotentAndImmutable() {
-        when(accounts.current()).thenReturn(UserAccount.builder().id("u").build());
+        when(access.requireSettlement("p", 3L)).thenReturn("u");
         when(quotas.find("p", "r"))
                 .thenReturn(Optional.of(QuotaConverter.entity(reservation(true))));
         assertTrue(service.settle("p", "r", new QuotaSettlementRequest(3L, 4L)).isSettled());
@@ -205,12 +204,11 @@ class QuotaServiceTest {
     /** 缓存命中或取消时仍需释放预占和写入审计，两个汇总表均不应发生零增量写入。 */
     @Test
     void settlesAndAuditsZeroUsageWithoutRewritingAggregates() {
-        when(accounts.current()).thenReturn(UserAccount.builder().id("u").build());
+        when(access.requireSettlement("p", 0L)).thenReturn("u");
         when(quotas.find("p", "r")).thenReturn(Optional.of(QuotaConverter.entity(reservation(false))));
 
         assertTrue(service.settle("p", "r", new QuotaSettlementRequest(0L, 0L)).isSettled());
 
-        verify(access).require("p", Permission.PROJECT_READ, true);
         verify(quotas).settle("p", "r", 0L, 0L);
         verify(projects).audit(eq("p"), anyString(), eq("u"), eq("QUOTA_SETTLED"), eq("r"));
         verify(quotas, never()).addStorageUsage(anyString(), anyLong());
@@ -220,7 +218,7 @@ class QuotaServiceTest {
     /** 仅增加存储的导入任务不应产生空月账。 */
     @Test
     void writesOnlyStorageForUnmeteredImport() {
-        when(accounts.current()).thenReturn(UserAccount.builder().id("u").build());
+        when(access.requireSettlement("p", 3L)).thenReturn("u");
         when(quotas.find("p", "r")).thenReturn(Optional.of(QuotaConverter.entity(reservation(false))));
 
         assertTrue(service.settle("p", "r", new QuotaSettlementRequest(3L, 0L)).isSettled());
@@ -232,7 +230,7 @@ class QuotaServiceTest {
     /** 外部结算不得超支，已完成推理的真实超额必须进入月账。 */
     @Test
     void settlesOnlyVerifiedTaskOverage() {
-        when(accounts.current()).thenReturn(UserAccount.builder().id("u").build());
+        when(access.requireSettlement("p", 0L)).thenReturn("u");
         when(quotas.find("p", "r")).thenReturn(Optional.of(QuotaConverter.entity(reservation(false))));
         assertThrows(HubException.class, () -> service.settle("p", "r", new QuotaSettlementRequest(0L, 24L)));
         when(projects.find("p", true)).thenReturn(Optional.of(ProjectEntity.builder().id("p").build()));
