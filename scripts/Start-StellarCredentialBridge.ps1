@@ -8,6 +8,7 @@ param(
     [string]$ControlPlaneJar,
     [string]$RuntimeDirectory = (Join-Path $PSScriptRoot '../target/stellar-sut-runtime'),
     [string]$MiddlewareEnv = (Join-Path $PSScriptRoot '../config/middleware.env.local'),
+    [string]$VaultEnv,
     [ValidateRange(1, 65535)][int]$Port = 58443,
     [switch]$Stop
 )
@@ -35,6 +36,15 @@ $stellar = Get-Content -LiteralPath (Join-Path $runtime 'stellar-services.json')
 $tls = Read-StellarEnv (Join-Path $runtime 'tls.env.local') '^TLS_PASSWORD$'
 $store = (Resolve-Path -LiteralPath (Join-Path $runtime 'service.p12')).Path
 $values = Read-StellarEnv $MiddlewareEnv '^HUB_'
+# 复用当前控制面部署已加载的密钥，避免将测试密钥复制到中间件配置。
+if ($VaultEnv) {
+    $vault = Read-StellarEnv $VaultEnv '^HUB_(VAULT_KEY_V1|INFERENCE_SIGNING_KEY)$'
+    foreach ($key in 'HUB_VAULT_KEY_V1','HUB_INFERENCE_SIGNING_KEY') {
+        if ($values[$key] -and $values[$key] -cne $vault[$key]) { throw "凭证通道配置冲突：$key" }
+        $values[$key] = $vault[$key]
+    }
+    if (-not $values.HUB_VAULT_ENABLED) { $values.HUB_VAULT_ENABLED = 'true' }
+}
 foreach ($key in 'HUB_VAULT_ENABLED','HUB_VAULT_KEY_V1','HUB_INFERENCE_SIGNING_KEY') {
     if (-not $values[$key] -or $values[$key] -eq 'REPLACE_ME') { throw "HTTPS 凭证通道缺少 $key" }
 }

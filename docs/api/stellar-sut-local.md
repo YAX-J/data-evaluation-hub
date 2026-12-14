@@ -1,5 +1,7 @@
 # 星笺 SUT 本地回归
 
+查看 [S1、S2 双版本实测结果](stellar-qa-live-20261214.md) 和 [星海问答接入现状与开发计划](stellar-qa-plan.md)。
+
 验收从 Hub 网关发起，星笺 HTTPS 网关将请求转发给测试环境里的 Qwen3 4B。Qwen3 Embedding 0.6B 生成 1024 维向量，星笺以本机 MySQL 和内容服务提供的公开语料做内存检索。流程使用 Ollama 的本机 API。
 
 ## 前置条件
@@ -17,17 +19,19 @@ $runtime = 'target/stellar-sut-runtime'
 ./scripts/Start-StellarSut.ps1 -StellarRoot $stellar -RuntimeDirectory $runtime -RedisPort 56379
 ```
 
+仅 Python 应用有变化时，可通过 `-PythonSourceRoot` 指定受信任的历史源码目录，目录下须有 `app/main.py`。脚本从该目录启动应用并计算构建摘要。虚拟环境、四个 JAR、测试配置、题集和来源核验仍使用 `-StellarRoot`，需确认这些依赖对两个版本一致。切换前用原参数加 `-Stop`，再从当前检出启动候选。新运行目录可通过 `-OllamaModelDirectory` 复用本地模型文件。
+
 默认绑定 8101、8102、8107、8200 和 18443，Hub 继续使用 8080。-PortOffset 对这五个端口统一平移。SUT 原点随端口变更，评测端的绑定需要对应更新。-Namespace 默认为 stellar-hub-sut-local，-NacosConfigFile 可覆盖 Nacos 登录文件。已有 Ollama 可通过 -OllamaPort 复用，缺少模型时下载固定标签。脚本只在本地测试 Python 进程注入模型配置，记录实际标签和摘要。
 
 运行目录存放日志、PID、证书、信任库以及后续报告；tls.env.local 存放本机 TLS 私钥库和测试 JWT 的口令。复用该目录时保留证书和 JWT 密钥，已登记的项目凭证才能继续使用。用相同参数加 -Stop 停止由该脚本拥有的进程；已存在的 Ollama 服务可以继续运行。
 
 ## 首次接入 Hub
 
-已具备 Vault 和精确原点绑定的 Hub 可以直接进入「全量运行与重导」。
+已具备 Vault 和精确原点绑定的 Hub 可以直接进入「固定套件与双版本运行」。若密钥与中间件配置分开放置，为凭证通道另传 `-VaultEnv`，仅从中读取 `HUB_VAULT_KEY_V1` 和 `HUB_INFERENCE_SIGNING_KEY`。两处定义冲突时停止启动。
 
 1. 在 Hub 本机配置里启用 HUB_VAULT_ENABLED，设置 HUB_VAULT_KEY_V1 为 Base64 编码的 32 字节随机值，设置 HUB_INFERENCE_SIGNING_KEY 为双方共享的专用随机值。沿用已有 Vault 时保留现有加密密钥与版本。将 HUB_INFERENCE_CREDENTIAL_SERVICE 设置为 https://127.0.0.1:58443。用 Start-LocalServices.ps1 启动正常的四个 Hub 服务。
 2. 需要本机独立 HTTPS 凭证端口时，用下列脚本启动额外的控制面实例。它和主控制面共用测试数据库、Vault 密钥和推理签名密钥，后台任务由主实例执行。已有满足相同条件的直连 HTTPS 凭证通道可以复用。
-3. Initialize 通过星笺测试网关登记读者，再通过 Hub 网关创建隔离项目和加密凭证。已有项目可传 -ProjectId。生成的 hub-connection.json 只保存项目 ID、凭证引用和源站，实际 JWT 保存在 Vault。
+3. Initialize 通过星笺测试网关登记读者，再通过 Hub 网关创建隔离项目和加密凭证。已有项目可传 -ProjectId。生成的 hub-connection.json 保存项目 ID、凭证引用、源站和显式指定的登录配置路径，实际 JWT 保存在 Vault。
 4. 用同一信任库为评测 JVM 配置信任。把凭证引用绑定到星笺确切原点，并登记同一个私有原点。下列启动命令适用于独立验收环境，参数中的私有原点列表用于这套环境。按已有启动记录停止四个 Hub 服务后再启动。
 
 ```powershell
@@ -62,20 +66,45 @@ foreach ($module in 'hub-control-plane','hub-pipeline','hub-eval-engine','hub-ga
 }
 ```
 
-## 全量运行与重导
+## 固定套件与双版本运行
+
+使用项目测试账号时，在本机未纳入版本管理的配置文件中提供 `HUB_USERNAME` 和 `HUB_PASSWORD`，用 `-MiddlewareEnv` 指向该文件。未提供这两个键时兼容 `HUB_BOOTSTRAP_USERNAME` 和 `HUB_BOOTSTRAP_PASSWORD`，登录失败不会切换账号。准备数据、登记 SUT、发起评测和读取报告仍按 Hub 的项目权限分别校验。客户端不需要 ClickHouse 凭证。
+
+碰到登录 POST 返回 401 时，先确认网关对应的部署和账号。匿名访问 `/api/v1/auth/me` 返回 401 是正常的。登录配置依次使用显式 `-MiddlewareEnv`、本机 `hub-connection.json` 的 `middlewareEnv` 绝对路径、仓库 `config/middleware.env.local`。已保存的配置路径仅供同一 Hub 原点使用。已有账号改初始化配置不会重置密码。
+
+`Prepare` 先调用星笺核验公开来源，再准备不可变资产，不预热或调用模型。仅对已经人工核实不含敏感字段的公开 `holdout_v3` 使用本流程。首次建集会将该确认作为隐私声明提交，并等待防泄漏扫描通过。运行目录下的 `assets/` 以 Hub 原点、项目 ID 与快照的联合摘要命名索引文件，记录已发布的数据版本、内容摘要、套件和指标绑定。并发准备同一快照时若遇到文件锁冲突，等待首次准备完成后再执行。
 
 ```powershell
-./scripts/Invoke-StellarHoldout.ps1 -RuntimeDirectory $runtime -MiddlewareEnv $envFile
+# 以下命令使用首次接入时生成的 hub-connection.json。
+# 没有该文件时，可在参数中加入 ProjectId 和已绑定该原点的 CredentialId。
+$options = @{ RuntimeDirectory = $runtime; MiddlewareEnv = $envFile }
+$session = Get-Date -Format 'yyyyMMdd-HHmmss'
+$baseline = "$runtime/runs/$session-base"
+$candidate = "$runtime/runs/$session-candidate"
 
-# 已有按源站绑定的凭证可直接复用，省去 Initialize。
-./scripts/Invoke-StellarHoldout.ps1 -RuntimeDirectory $runtime -MiddlewareEnv $envFile -ProjectId '<项目 UUID>' -CredentialId '<凭证 UUID>'
+# 准备可单独进行。直接 Run 也会按需准备。
+./scripts/Invoke-StellarHoldout.ps1 @options -Action Prepare
+./scripts/Invoke-StellarHoldout.ps1 @options -Action Run -RunDirectory $baseline
 
-# 从原任务重新读报告和样本，不重新提交任务。
-./scripts/Invoke-StellarHoldout.ps1 -Action Export -RuntimeDirectory $runtime -MiddlewareEnv $envFile -RunDirectory "$runtime/runs/<运行目录>"
+# 实际部署并启动候选版本后，保留同一测试项目、来源、证书与凭证绑定。
+./scripts/Invoke-StellarHoldout.ps1 @options -Action Run -RunDirectory $candidate -BaselineDirectory $baseline
+
+# 稳定性或延迟复测强制实际推理，跳过预测缓存读写。
+./scripts/Invoke-StellarHoldout.ps1 @options -Action Run -PerformanceMode
+
+# 只重导已经完成的原任务，包含该任务绑定的基线对比。
+./scripts/Invoke-StellarHoldout.ps1 @options -Action Export -RunDirectory $candidate
 ```
 
-每次 Run 都先用星笺校验当前公开原文、版本和证据，再创建新数据集版本、SUT 版本、套件和父任务。冻结题集及来源清单快照保存在运行目录，便于后续重导。调用配置为 http-rest、RAW Authorization、topK=5、响应路径 $.data。
+- 每次 `Run` 核对来源、数据版本和套件，提交独立全量任务。题面、证据清单、语料、实际导入内容、指标版本或配置变化时，带旧基线的命令会在模型预热前停止。去掉 `-BaselineDirectory` 后准备新快照并建立新基线。既有快照和报告保留。跨运行目录可以从同项目的新版基线清单恢复资产绑定。
+- [启动脚本](../../scripts/Start-StellarSut.ps1) 按四个 JAR 和 Python 应用源码生成构建摘要。旧启动记录需传 `-StellarBuild` 指定实际部署的构建标识。该参数只记录版本，不能代替部署。构建、模型摘要、语料、检索配置、端点及凭证引用一致时复用启用的 SUT。相同 SUT 的两轮仅表示复跑。
+- 调用使用 `http-rest`、RAW Authorization、`topK=5` 和响应路径 `$.data`。请求模板只映射 `question` 和 `topK`。每次运行写入 `run.json`、题集、来源清单和校验凭据。首次接入如需更换服务端口，请同步调整凭证原点绑定。
+- `Export` 按项目、任务和 SUT 请求 [逐样本 JSONL](README.md)，核对版本、EVAL 分区、16 个题号和预测绑定。新归档自带题集与来源清单，重导无需启动星笺。旧归档缺少快照时仍需原检出，只有摘要一致才可重导。旧任务不能跨套件追认成基线。
+- `predictions.jsonl` 保留 Hub 导出的完整行，正文从 `prediction.output` 读取。同步生成 `scores.json`、`evaluation.json`、`report.json`、`report.md`、`citations.json` 和 `citations.md`。`observations.json` 分别统计实际推理样本、缓存命中和未知观测，非模型内部调用次数。性能模式不允许命中或未知观测。
+- 指定基线时另生成 `comparison.json`、`comparison.md`。由 Hub 按样本 ID 与输入指纹配对，脚本再核对完整性与逐题分差。结构或正文核验失败会保留有效的对比结果并以非零退出。结构分数不代表语义正确率。未完成任务、缺失明细或配对不全时不报告成功。
 
-脚本等待 Hub 完成后导出 report.md、report.json、scores.json、evaluation.json。随后只读查询当前项目、数据版本和 SUT 版本的 ClickHouse 记录，生成 predictions.jsonl 和正文引用验收文件 citations.md、citations.json。每条正文编号须指向正确文章中包含该原句的片段，正文还须覆盖冻结来源清单里的直接证据。ClickHouse 读取要求本机地址和本轮 Hub 对应的账号。失败时命令返回非零，保留已生成的报告和运行记录。
+## 脚本测试
 
-本地 HTTPS 凭证通道可用 Start-StellarCredentialBridge.ps1 -Stop 停止。
+在 Hub 仓库根执行 `node --test scripts/tests/StellarHoldout.test.mjs`，使用合成题集和回环 HTTP 服务验证脚本，不访问实际模型或数据库。真实双版本联调另按上面的命令执行。
+
+本地 HTTPS 凭证通道可用 `Start-StellarCredentialBridge.ps1 -Stop` 停止。

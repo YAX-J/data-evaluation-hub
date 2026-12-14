@@ -1,12 +1,17 @@
+import { isDeepStrictEqual } from 'node:util';
 import { createHash, randomUUID } from 'node:crypto';
-import { readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
-import { exportResults } from './verify-report.mjs';
+import { exportResults, parseDetails, exportComparison } from './verify-report.mjs';
 
-const [action, directory, runtime, hub, fixture, projectArg, credentialArg] = process.argv.slice(2);
+const [action, directory, runtime, hub, fixture, projectArg, credentialArg, build, baselineDir, mode] =
+  process.argv.slice(2);
+const performanceMode = mode === 'fresh';
+const readJson = async (path) => JSON.parse(await readFile(path, 'utf8'));
+const writeJson = async (path, data, options) => writeFile(path, JSON.stringify(data, null, 2) + '\n', options);
 const runFile = join(directory, 'run.json');
-const stellar = JSON.parse(await readFile(join(runtime, 'stellar-services.json'), 'utf8'));
+const stellar = action === 'Export' ? null : await readJson(join(runtime, 'stellar-services.json'));
 const manifestPath = fixture.replace(/\.json$/, '.sources.json');
 // 导出优先复用运行时的题面与来源快照，当前星笺检出变化时仍可复核。
 async function input(snapshot, source) {
@@ -57,7 +62,9 @@ async function api(path, method = 'GET', body, idem) {
     if (equals > 0) cookies.set(pair.slice(0, equals), pair.slice(equals + 1));
   }
   const result = await response.text();
-  const value = result && response.headers.get('content-type')?.includes('json') ? JSON.parse(result) : result;
+  // NDJSON 需逐行解析，不能按单个 JSON 对象读取。
+  const type = response.headers.get('content-type')?.split(';')[0];
+  const value = result && (type === 'application/json' || type?.endsWith('+json')) ? JSON.parse(result) : result;
   if (!response.ok) {
     const code = typeof value?.code === 'string' && /^[A-Z_]+$/.test(value.code) ? ' ' + value.code : '';
     const error = new Error(method + ' ' + path + ' HTTP ' + response.status + code);
@@ -73,9 +80,14 @@ async function login() {
   } catch (error) {
     if (error.status !== 401) throw error;
   }
-  await api('/api/v1/auth/login', 'POST', {
-    username: process.env.HUB_BOOTSTRAP_USERNAME, password: process.env.HUB_BOOTSTRAP_PASSWORD,
-  });
+  try {
+    await api('/api/v1/auth/login', 'POST', {
+      username: process.env.HUB_USERNAME, password: process.env.HUB_PASSWORD,
+    });
+  } catch (error) {
+    if (error.status !== 401) throw error;
+    throw new Error('Hub 登录 HTTP 401，请核对 -HubOrigin 和 -MiddlewareEnv 是否对应同一部署及有效账号。');
+  }
 }
 
 async function until(label, getResult, seconds = 150) {
@@ -89,7 +101,7 @@ async function until(label, getResult, seconds = 150) {
 }
 
 const terminal = new Set(['SUCCEEDED', 'FAILED', 'PAUSED', 'CANCELLED']);
-const saveRun = (state) => writeFile(runFile, JSON.stringify(state, null, 2) + '\n');
+
 const pathOfProject = (id) => '/api/v1/projects/' + requireId(id);
 
 async function initialize() {
@@ -110,7 +122,8 @@ async function initialize() {
     secret: registered.data.tokenValue,
   });
   const connection = { hubOrigin: hub, origin, projectId: requireId(project.id), credentialId: requireId(credential.id) };
-  await writeFile(join(runtime, 'hub-connection.json'), JSON.stringify(connection, null, 2) + '\n', { flag: 'wx' });
+  const saved = { ...connection, middlewareEnv: process.env.HUB_STELLAR_LOGIN_FILE };
+  await writeFile(join(runtime, 'hub-connection.json'), JSON.stringify(saved, null, 2) + '\n', { flag: 'wx' });
   console.log('项目凭证引用已保存，请在评测引擎将该引用绑定到星笺原点。');
   console.log(JSON.stringify(connection));
 }
@@ -123,7 +136,7 @@ function datasetJsonl() {
       properties: { kind: { const: 'post' }, postId: { enum: sample.expectedPostIds.flatMap((id) => [id, String(id)]) } },
     } } : { type: 'array' };
     return JSON.stringify({
-      id: sample.caseId, prompt: sample.question, topK: 5,
+      id: sample.caseId, prompt: sample.question, topK: retrieval.topK,
       expectedPostIds: sample.expectedPostIds, expectedAnswer: sample.expectedAnswer,
       reference: {
         type: 'object', required: ['answer', 'doneReason', 'evidenceSufficient', 'citations'],
@@ -136,13 +149,11 @@ function datasetJsonl() {
   }).join('\n') + '\n';
 }
 
-async function importDataset(prefix, runName) {
+async function importDataset(prefix, runName, samples) {
   const dataset = await api(prefix + '/datasets', 'POST', {
     name: 'stellar-ink holdout_v3 ' + runName, description: '冻结问答题与结构评判条件', modality: 'TEXT',
   });
   const path = prefix + '/datasets/' + requireId(dataset.id);
-  const samples = datasetJsonl();
-  await writeFile(join(directory, 'dataset.jsonl'), samples);
   const upload = new FormData();
   upload.set('file', new Blob([samples], { type: 'application/x-ndjson' }), 'holdout_v3.jsonl');
   upload.set('version', 'holdout-v3');
@@ -168,19 +179,177 @@ async function importDataset(prefix, runName) {
   });
   const published = await api(scope + '/publish', 'POST', {});
   requireResult(published.status === 'PUBLISHED', '数据版本尚未发布');
-  return { datasetId: dataset.id, versionId: version.id };
+  return { datasetId: dataset.id, versionId: version.id, contentHash: published.contentHash };
+}
+
+// 指纹包含题集、原文清单、实际导入内容和评分口径。模型或构建变化只影响 SUT。
+const retrieval = { topK: 5, store: 'memory' };
+const suiteConfig = { benchmark: 'native' };
+const hashObject = (value) => digest(JSON.stringify(value));
+
+function checkProof(proof) {
+  requireResult(proof?.validated === true && proof.fixtureSha256 === digest(fixtureBytes) &&
+    proof.manifestFingerprint === digest(manifestBytes) && /^[a-f0-9]{64}$/.test(proof.corpusFingerprint) &&
+    JSON.stringify(proof.caseIds) === JSON.stringify(cases.map((sample) => sample.caseId).sort()),
+  '冻结题集、来源清单或语料证明不匹配');
+}
+
+async function scoringRule(prefix) {
+  const catalog = await api(prefix + '/plugin-catalog');
+  const matches = catalog.filter(({ descriptor }) =>
+    descriptor.kind === 'EVALUATOR' && descriptor.pluginId === metric);
+  requireResult(matches.length === 1 && matches[0].descriptor.version, '结构评判器缺失或版本不唯一');
+  return { id: metric, version: matches[0].descriptor.version, config: suiteConfig };
+}
+
+// 本地索引只用于定位。每次使用前仍通过项目 API 检查发布状态和不可变绑定。
+async function verifyAssets(prefix, assets) {
+  const version = await api(prefix + '/datasets/' + requireId(assets.datasetId) +
+    '/versions/' + requireId(assets.versionId));
+  const suite = await api(prefix + '/suites/' + requireId(assets.suiteId));
+  requireResult(version.id === assets.versionId && version.status === 'PUBLISHED' &&
+    version.sampleCount === cases.length && version.splits.EVAL === cases.length &&
+    version.contentHash && version.contentHash === assets.contentHash &&
+    suite.id === assets.suiteId && suite.datasetId === assets.datasetId &&
+    suite.datasetVersionId === version.id && suite.evaluatorIds.length === 1 &&
+    suite.evaluatorIds[0] === metric && isDeepStrictEqual(suite.config, suiteConfig),
+  '项目数据版本或套件与冻结记录不符');
+}
+
+async function prepare(prefix, proof, baseline) {
+  const rule = await scoringRule(prefix);
+  const samples = datasetJsonl();
+  const snapshot = hashObject([proof.fixtureSha256, proof.manifestFingerprint, proof.corpusFingerprint,
+    digest(samples), rule]);
+  // 合并为一个文件名，避免 Windows 深层临时目录超出路径长度限制。
+  const folder = join(runtime, 'assets');
+  const index = join(folder, hashObject([hub, projectArg, snapshot]) + '.json');
+  await mkdir(folder, { recursive: true });
+  await writeFile(join(directory, 'fixture.json'), fixtureBytes);
+  await writeFile(join(directory, 'source-manifest.json'), manifestBytes);
+  await writeFile(join(directory, 'dataset.jsonl'), samples);
+
+  if (baseline) {
+    requireResult(baseline.projectId === projectArg && baseline.hubOrigin === hub &&
+      baseline.snapshot === snapshot, '基线项目、来源或评分口径变化，请重新建立基线');
+  }
+  const identity = { hubOrigin: hub, projectId: projectArg, snapshot, rule, retrieval, sourceProof: proof };
+  const cached = await readIndex(index);
+  if (cached) return validateBinding(prefix, identity, cached);
+
+  // 文件锁仅保护本机首次建集。核验通过才原子发布，避免并发读到半份 JSON。
+  const lock = index + '.lock';
+  await writeFile(lock, String(process.pid), { flag: 'wx' });
+  let published = false;
+  try {
+    const installed = await readIndex(index);
+    if (installed) return await validateBinding(prefix, identity, installed);
+    const binding = baseline ?? await createBinding(prefix, identity, samples);
+    const assets = await validateBinding(prefix, identity, binding);
+    await writeJson(lock, assets);
+    await rename(lock, index);
+    published = true;
+    return assets;
+  } finally {
+    if (!published) await unlink(lock);
+  }
+}
+
+// 换运行目录时可以使用同项目基线的绑定，不从外部清单复制凭证、任务或模型设置。
+async function validateBinding(prefix, identity, saved) {
+  const { datasetId, versionId, contentHash, suiteId } = saved;
+  for (const key of Object.keys(identity)) {
+    requireResult(isDeepStrictEqual(saved[key], identity[key]), '项目资产索引与当前环境不符');
+  }
+  const assets = { ...identity, datasetId, versionId, contentHash, suiteId };
+  await verifyAssets(prefix, assets);
+  return assets;
+}
+
+async function readIndex(index) {
+  try {
+    return await readJson(index);
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+    return null;
+  }
+}
+
+async function createBinding(prefix, identity, samples) {
+  const dataset = await importDataset(prefix, identity.snapshot.slice(0, 12), samples);
+  const suite = await api(prefix + '/suites', 'POST', {
+    name: '星笺 holdout_v3', datasetId: dataset.datasetId, datasetVersionId: dataset.versionId,
+    evaluatorIds: [metric], config: suiteConfig,
+  });
+  requireResult(isDeepStrictEqual(await scoringRule(prefix), identity.rule), '建套件期间评判器版本变化');
+  return { ...identity, ...dataset, suiteId: requireId(suite.id) };
+}
+
+async function resolveSut(prefix, state) {
+  const config = {
+    authorizationMode: 'RAW', requestTemplate: { question: '$.prompt', topK: '$.topK' }, responsePath: '$.data',
+  };
+  const endpoint = state.origin + '/ai/qa';
+  // 相同构建及模型可复用登记，语料或调用参数变化必须隔离旧推理缓存。
+  const version = 'stellar-' + hashObject([state.stellarBuild, state.models, state.retrieval,
+    state.sourceProof.corpusFingerprint, endpoint, state.credentialId, config]);
+  const name = '星笺星海问答';
+  const found = await api(prefix + '/suts?query=' + version);
+  const existing = found.items.find((item) => item.name === name && item.version === version);
+  const sut = existing ?? await api(prefix + '/suts', 'POST', {
+    name, version, adapterId: 'http-rest', endpoint, credentialRef: state.credentialId, config,
+  });
+  requireResult(sut.status === 'ACTIVE' && sut.version === version && sut.endpoint === endpoint &&
+    sut.adapterId === 'http-rest' && sut.credentialRef === state.credentialId &&
+    isDeepStrictEqual(sut.config, config), '星笺 SUT 登记已停用或与配置不符');
+  return { sutId: requireId(sut.id), sutVersion: version };
+}
+
+async function checkTask(state, waitForFinish) {
+  const base = pathOfProject(state.projectId) + '/evaluations/' + requireId(state.evalId);
+  const task = await until('真实评测', async () => {
+    const current = await api(base);
+    return !waitForFinish || terminal.has(current.status) ? current : null;
+  }, 360);
+  requireResult(task.id === state.evalId && task.sutIds.length === 1 && task.sutIds[0] === requireId(state.sutId)
+    && (!state.suiteId || task.suiteId === state.suiteId), '任务、套件或被测版本不匹配');
+  requireResult(task.status === 'SUCCEEDED' && task.completedSamples === cases.length &&
+    task.totalSamples === cases.length, '评测未全量成功，当前状态 ' + task.status + '，请完成任务后再 Export');
+  return { base, task };
 }
 
 async function run() {
-  const proof = JSON.parse(await readFile(join(directory, 'sources.json'), 'utf8'));
-  requireResult(proof.validated && proof.fixtureSha256 === digest(fixtureBytes) &&
-    proof.manifestFingerprint === digest(manifestBytes) &&
-    JSON.stringify(proof.caseIds) === JSON.stringify(cases.map((sample) => sample.caseId).sort()), '冻结题集或来源证明有变化');
-  const origin = localOrigin(stellar.Origin, 'https:');
-  const state = { hubOrigin: hub, origin, projectId: requireId(projectArg), credentialId: requireId(credentialArg),
-    chatModel: stellar.ChatModel, embeddingModel: stellar.EmbeddingModel, models: stellar.Models, sourceProof: proof };
-  // 预热本地模型权重，避免把冷加载耗时计入第一道题的 Hub 请求。
+  const proof = await readJson(join(directory, 'sources.json'));
+  checkProof(proof);
+  const prefix = pathOfProject(projectArg);
+  const baseline = baselineDir !== '-' ? await readJson(join(baselineDir, 'run.json')) : null;
+  const assets = await prepare(prefix, proof, baseline);
+  if (action === 'Prepare') {
+    await writeJson(join(directory, 'assets.json'), assets);
+    console.log('已准备星笺套件：' + assets.suiteId);
+    return;
+  }
+  const state = { ...assets, origin: localOrigin(stellar.Origin, 'https:'), credentialId: requireId(credentialArg),
+    stellarBuild: build, chatModel: stellar.ChatModel, embeddingModel: stellar.EmbeddingModel,
+    models: stellar.Models, performanceMode };
+  requireResult(build && build !== '-' && /^[a-zA-Z0-9._+-]{1,128}$/.test(build), '缺少有效的星笺构建标识');
+  if (baseline) {
+    requireResult(baseline.suiteId === state.suiteId && baseline.versionId === state.versionId,
+      '基线与当前套件不一致');
+    await checkTask(baseline, false);
+    state.baseline = { evalId: baseline.evalId, sutId: baseline.sutId, stellarBuild: baseline.stellarBuild };
+  }
   const ollama = localOrigin(stellar.OllamaOrigin, 'http:');
+  const tags = await fetch(ollama + '/api/tags', { redirect: 'error', signal: AbortSignal.timeout(10_000) });
+  const installed = (await tags.json()).models;
+  state.models = [state.chatModel, state.embeddingModel].map((name) => {
+    const hash = state.models.find((model) => model.name === name)?.digest;
+    requireResult(tags.ok && hash && installed.some((model) => model.name === name && model.digest === hash),
+      '模型摘要与星笺启动记录不符');
+    return { name, digest: hash };
+  });
+  Object.assign(state, await resolveSut(prefix, state));
+  // 预热在完成来源、基线和部署核对之后执行。
   const warm = await fetch(ollama + '/api/chat', {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, redirect: 'error',
     body: JSON.stringify({ model: state.chatModel, messages: [{ role: 'user', content: '只答：就绪' }],
@@ -188,57 +357,44 @@ async function run() {
     signal: AbortSignal.timeout(90_000),
   });
   requireResult(warm.ok && (await warm.json()).done, '本地生成模型预热失败');
-  const prefix = pathOfProject(state.projectId);
-  const runName = randomUUID();
-  await writeFile(join(directory, 'fixture.json'), fixtureBytes);
-  await writeFile(join(directory, 'source-manifest.json'), manifestBytes);
-  Object.assign(state, await importDataset(prefix, runName.slice(0, 12)));
-  await saveRun(state);
-  const sut = await api(prefix + '/suts', 'POST', {
-    name: '星笺星海问答', version: 'holdout-v3-' + runName, adapterId: 'http-rest', endpoint: origin + '/ai/qa',
-    credentialRef: state.credentialId, config: {
-      authorizationMode: 'RAW', requestTemplate: { question: '$.prompt', topK: '$.topK' }, responsePath: '$.data',
-    },
-  });
-  state.sutId = requireId(sut.id);
-  const suite = await api(prefix + '/suites', 'POST', {
-    name: '星笺 holdout_v3', datasetId: state.datasetId, datasetVersionId: state.versionId,
-    evaluatorIds: [metric], config: {},
-  });
+  const key = randomUUID();
   const task = await api(prefix + '/evaluations', 'POST', {
-    name: '星笺本地 holdout_v3 ' + runName.slice(0, 12), suiteId: requireId(suite.id), sutIds: [state.sutId],
-    concurrency: 2, samplingRate: 1, tokenBudget: 100000,
-  }, randomUUID());
+    name: '星笺本地 holdout_v3 ' + key.slice(0, 12), suiteId: state.suiteId, sutIds: [state.sutId],
+    concurrency: 2, samplingRate: 1, tokenBudget: 100000, performanceMode,
+  }, key);
   state.evalId = requireId(task.id);
-  await saveRun(state);
+  await writeJson(runFile, state, { flag: 'wx' });
   console.log('开始全量真实评测：' + state.evalId);
   await saveReport(state);
 }
 
 async function saveReport(state) {
-  requireResult(state.hubOrigin === hub, '运行记录与当前 Hub 原点不符');
-  requireResult(state.sourceProof?.fixtureSha256 === digest(fixtureBytes) &&
-    state.sourceProof?.manifestFingerprint === digest(manifestBytes), '题集或来源清单与原运行不符');
-  const base = pathOfProject(state.projectId) + '/evaluations/' + requireId(state.evalId);
-  const task = await until('真实评测', async () => {
-    const current = await api(base);
-    return terminal.has(current.status) ? current : null;
-  }, 360);
-  const scores = await api(base + '/scores?page=1&pageSize=50');
-  await writeFile(join(directory, 'evaluation.json'), JSON.stringify(task, null, 2));
-  await writeFile(join(directory, 'scores.json'), JSON.stringify(scores, null, 2));
-  const report = await api(base + '/report');
-  await writeFile(join(directory, 'report.json'), JSON.stringify(report, null, 2));
+  requireResult(state.hubOrigin === hub && (projectArg === '-' || state.projectId === projectArg),
+    '运行记录与当前 Hub 或项目不符');
+  checkProof(state.sourceProof);
+  const { base, task } = await checkTask(state, action === 'Run');
+  const details = await api(base + '/report/samples/export?sutId=' + state.sutId);
+  const { rows, observations } = parseDetails(details, state, cases);
+  await writeJson(join(directory, 'evaluation.json'), task);
+  await writeJson(join(directory, 'report.json'), await api(base + '/report'));
   await writeFile(join(directory, 'report.md'), await api(base + '/report/export?format=md'));
+  const passed = await exportResults({ cases, manifest, rows, directory, state, metric });
+  await writeJson(join(directory, 'observations.json'), { taskId: state.evalId, ...observations });
+  if (state.baseline) {
+    const query = new URLSearchParams({ baselineTaskId: requireId(state.baseline.evalId),
+      baselineSutId: requireId(state.baseline.sutId), candidateSutId: state.sutId, metric, pageSize: '50' });
+    const diff = await api(base + '/comparison?' + query);
+    await exportComparison(diff, state, rows, directory, metric);
+  }
   console.log('已导出 Hub 报告：' + directory);
-  requireResult(task.status === 'SUCCEEDED' && task.completedSamples === cases.length, '运行未完成，已保留当前报告与评分');
-  await exportResults({ cases, manifest, scores, directory, state, metric });
+  requireResult(passed, '正文引用或结构验收未全部通过，已保存核验明细');
 }
 
 localOrigin(hub, 'http:');
-requireResult(cases.length === 16 && new Set(cases.map((sample) => sample.caseId)).size === 16, 'holdout_v3 必须包含 16 道不同题目');
+requireResult(cases.length === 16 && new Set(cases.map((sample) => sample.caseId)).size === 16,
+  'holdout_v3 必须包含 16 道不同题目');
 await login();
 if (action === 'Initialize') await initialize();
-else if (action === 'Run') await run();
-else if (action === 'Export') await saveReport(JSON.parse(await readFile(runFile, 'utf8')));
-else throw new Error('需要 Initialize、Run 或 Export');
+else if (action === 'Run' || action === 'Prepare') await run();
+else if (action === 'Export') await saveReport(await readJson(runFile));
+else throw new Error('需要 Initialize、Prepare、Run 或 Export');

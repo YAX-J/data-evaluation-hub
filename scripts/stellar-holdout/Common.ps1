@@ -21,6 +21,19 @@ function Get-StellarJava([string]$Name = 'java') {
     return (Get-Command "$Name.exe" -ErrorAction Stop).Source
 }
 
+# 按实际启动的 JAR 与 Python 源文件标记构建，避免把工作区 HEAD 当成已部署版本。
+function Get-StellarBuildId([hashtable]$Jars, [string]$PythonRoot) {
+    $artifacts = foreach ($module in ($Jars.Keys | Sort-Object)) {
+        $module + ':' + (Get-FileHash -LiteralPath $Jars[$module] -Algorithm SHA256).Hash
+    }
+    $sources = foreach ($file in (Get-ChildItem (Join-Path $PythonRoot 'app') -Recurse -File -Filter '*.py' | Sort-Object FullName)) {
+        [IO.Path]::GetRelativePath($PythonRoot, $file.FullName) + ':' + (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash
+    }
+    if (-not $sources) { throw '未找到星笺 Python 应用源码。' }
+    $bytes = [Text.Encoding]::UTF8.GetBytes((@($artifacts) + @($sources)) -join "`n")
+    return [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant()
+}
+
 function Wait-StellarEndpoint([string]$Uri, [int]$Seconds = 90, [string]$Certificate) {
     $deadline = (Get-Date).AddSeconds($Seconds)
     do {

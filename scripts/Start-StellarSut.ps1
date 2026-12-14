@@ -4,6 +4,8 @@ param(
     [Parameter(Mandatory)][string]$StellarRoot,
     [string]$RuntimeDirectory = (Join-Path $PSScriptRoot '../target/stellar-sut-runtime'),
     [string]$StellarEnvFile,
+    [string]$PythonSourceRoot,
+    [string]$OllamaModelDirectory,
     [string]$NacosConfigFile = (Join-Path $PSScriptRoot '../config/nacos.env.local'),
     [ValidatePattern('^[A-Za-z0-9_-]+$')][string]$Namespace = 'stellar-hub-sut-local',
     [ValidateRange(0, 40000)][int]$PortOffset = 0,
@@ -37,7 +39,13 @@ if ($Stop) {
                 if ($child.ParentProcessId -ne $record.ProcessId) { throw "端口 $($record.Port) 已被其他进程使用" }
                 Stop-Process -Id $_
             }
-        if (-not $parent.HasExited) { $parent | Stop-Process }
+        # Ollama 的模型子进程监听随机端口。只结束父进程会留下占用显存的 llama-server。
+        if (-not $parent.HasExited -and $record.Name -eq 'ollama') {
+            $parent.Kill($true)
+            if (-not $parent.WaitForExit(10000)) { throw '等待本次启动的 Ollama 退出超时。' }
+        } elseif (-not $parent.HasExited) {
+            $parent | Stop-Process
+        }
     }
     Remove-Item -LiteralPath $stateFile
     Write-Host '已停止脚本启动的星笺进程。'
@@ -48,6 +56,14 @@ if ($state) { throw "运行目录已有启动记录。使用 -Stop 停止原实�
 $pythonRoot = Join-Path $root 'stellar-ink-ai'
 if (-not $StellarEnvFile) { $StellarEnvFile = Join-Path $pythonRoot '.env' }
 $python = (Resolve-Path -LiteralPath (Join-Path $pythonRoot '.venv/Scripts/python.exe')).Path
+# 双版本复测可使用受信的历史源码归档，共用同一虚拟环境、测试配置与冻结题集。
+if ($PythonSourceRoot) { $pythonRoot = (Resolve-Path -LiteralPath $PythonSourceRoot).Path }
+if (-not (Test-Path -LiteralPath (Join-Path $pythonRoot 'app/main.py'))) { throw '缺少星笺 Python 应用入口。' }
+$modelDirectory = if ($OllamaModelDirectory) {
+    (Resolve-Path -LiteralPath $OllamaModelDirectory).Path
+} else {
+    Join-Path $runtime 'ollama-models'
+}
 $java = Get-StellarJava
 $keytool = Get-StellarJava 'keytool'
 $ai = Read-StellarEnv $StellarEnvFile '^(MYSQL_[A-Z_]+|AI_INTERNAL_SECRET|AI_SECRET_MASTER_KEY)$'
@@ -121,6 +137,8 @@ $chat = 'qwen3:4b-instruct-2507-q4_K_M'
 $embedding = 'qwen3-embedding:0.6b'
 $ollamaOrigin = "http://127.0.0.1:$OllamaPort"
 $state = [ordered]@{
+    BuildId = Get-StellarBuildId -Jars $jars -PythonRoot $pythonRoot
+    PythonSourceRoot = $pythonRoot
     StellarRoot = $root; EnvironmentFile = (Resolve-Path -LiteralPath $StellarEnvFile).Path
     Origin = "https://127.0.0.1:$($ports.Gateway)"; ContentUrl = "http://127.0.0.1:$($ports.Content)"
     Certificate = $certificate; TrustStore = $publicTrustStore; OllamaOrigin = $ollamaOrigin
@@ -148,7 +166,7 @@ function Start-StellarProcess($Name, $Port, $Executable, $Arguments, $Directory,
 $ollama = (Get-Command ollama.exe -ErrorAction Stop).Source
 if (-not (Get-NetTCPConnection -LocalPort $OllamaPort -State Listen -ErrorAction SilentlyContinue)) {
     Start-StellarProcess 'ollama' $OllamaPort $ollama @('serve') $runtime @{
-        OLLAMA_HOST = "127.0.0.1:$OllamaPort"; OLLAMA_MODELS = (Join-Path $runtime 'ollama-models'); OLLAMA_NO_CLOUD = '1'
+        OLLAMA_HOST = "127.0.0.1:$OllamaPort"; OLLAMA_MODELS = $modelDirectory; OLLAMA_NO_CLOUD = '1'
     }
 }
 Wait-StellarEndpoint "$ollamaOrigin/api/tags" 45

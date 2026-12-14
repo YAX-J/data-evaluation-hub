@@ -4,36 +4,45 @@ import { join } from 'node:path';
 const normalize = (text) => text.replaceAll(/\s/g, '');
 const markdownCell = (text) => text.replaceAll('|', '\\|').replaceAll(/\r?\n/g, ' ');
 
-async function readPredictions(state) {
-  const endpoint = new URL(process.env.HUB_CLICKHOUSE_ENDPOINT);
-  if (!['http:', 'https:'].includes(endpoint.protocol) ||
-    !['127.0.0.1', 'localhost', '[::1]'].includes(endpoint.hostname) || endpoint.username || endpoint.password) {
-    throw new Error('样本证据读取仅允许连接本机 ClickHouse');
+// Hub 已将子任务限定到项目、父任务和指定 SUT，客户端再核对冻结版本与完整题号集合。
+export function parseDetails(text, state, cases) {
+  const pending = new Set(cases.map((item) => item.caseId));
+  const rows = [];
+  const observations = { actualSamples: 0, cacheHits: 0, unknown: 0 };
+  for (const line of text.split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    let row;
+    try {
+      row = JSON.parse(line);
+    } catch {
+      throw new Error('逐样本 JSONL 格式错误');
+    }
+    if (row?.sutId !== state.sutId || row.datasetVersionId !== state.versionId || row.split !== 'EVAL') {
+      throw new Error('逐样本明细与 SUT、数据版本或分区不符');
+    }
+    if (!pending.delete(row.sampleId) || (row.prediction && (row.prediction.sampleId !== row.sampleId ||
+      (state.sutVersion && row.prediction.sutVersion !== state.sutVersion)))) {
+      throw new Error('逐样本明细含重复或不匹配的题号');
+    }
+    const hit = row.prediction?.reporting?.cacheHit;
+    if (hit === 1 || hit === true) observations.cacheHits++;
+    else if (hit === 0 || hit === false) observations.actualSamples++;
+    else observations.unknown++;
+    rows.push(row);
   }
-  endpoint.searchParams.set('param_project', state.projectId);
-  endpoint.searchParams.set('param_target', state.sutId);
-  endpoint.searchParams.set('param_version', state.versionId);
-  const response = await fetch(endpoint, {
-    method: 'POST', redirect: 'error', signal: AbortSignal.timeout(15_000),
-    headers: {
-      'X-ClickHouse-User': process.env.HUB_CLICKHOUSE_USERNAME,
-      'X-ClickHouse-Key': process.env.HUB_CLICKHOUSE_PASSWORD,
-      'X-ClickHouse-Database': process.env.HUB_CLICKHOUSE_DATABASE,
-      'Content-Type': 'text/plain',
-    },
-    body: [
-      'SELECT eval_task_id, sample_id, prediction_json, error_code FROM eval_sample_results FINAL',
-      'WHERE project_id={project:String} AND target_id={target:String} AND dataset_version_id={version:String}',
-      'ORDER BY sample_id FORMAT JSONEachRow',
-    ].join('\n'),
-  });
-  if (!response.ok) throw new Error('读取本机 ClickHouse 明细失败：HTTP ' + response.status);
-  return (await response.text()).split(/\r?\n/).filter(Boolean).map(JSON.parse);
+  if (pending.size) throw new Error('逐样本明细缺少 ' + pending.size + ' 题，请稍后重导');
+  if (state.performanceMode && (observations.cacheHits || observations.unknown)) {
+    throw new Error('性能模式存在缓存命中或缺少调用观测');
+  }
+  return { rows, observations };
 }
 
 function verifyCitations(sample, answer, anchors) {
   const parts = answer.answer.split(/ \[(\d+)\](?:\n\n|$)/);
-  if (parts.length <= 1 || parts.at(-1)) throw new Error('正文缺少段落引用编号');
+  if (parts.length <= 1 || parts.at(-1)) {
+    throw new Error(/\[\d+\]/.test(answer.answer)
+      ? '正文引用格式不符，每段须以空格和 [编号] 结尾' : '正文缺少段落引用编号');
+  }
   const references = [];
   for (let offset = 0; offset < parts.length - 1; offset += 2) {
     const quote = parts[offset];
@@ -51,15 +60,14 @@ function verifyCitations(sample, answer, anchors) {
   return references;
 }
 
-export async function exportResults({ cases, manifest, scores, directory, state, metric }) {
-  const rows = await readPredictions(state);
-  if (rows.length !== cases.length || new Set(rows.map((row) => row.sample_id)).size !== cases.length ||
-    new Set(rows.map((row) => row.eval_task_id)).size !== 1) {
-    throw new Error('实际推理明细未覆盖同一任务的全部 16 个样本');
-  }
+export async function exportResults({ cases, manifest, rows, directory, state, metric }) {
+  const byId = new Map(rows.map((row) => [row.sampleId, row]));
+  const items = rows.map(({ sampleId, sutId, scores, reasons, errorCode }) =>
+    ({ sampleId, sutId, scores, reasons, errorCode }));
+  await writeFile(join(directory, 'scores.json'), JSON.stringify({
+    page: 1, pageSize: items.length, total: items.length, items,
+  }, null, 2));
   await writeFile(join(directory, 'predictions.jsonl'), rows.map((row) => JSON.stringify(row)).join('\n') + '\n');
-  const byId = new Map(rows.map((row) => [row.sample_id, row]));
-  const scoreById = new Map(scores.items.filter((row) => row.sutId === state.sutId).map((row) => [row.sampleId, row]));
   const anchors = new Map();
   for (const binding of manifest.bindings) {
     for (const id of binding.caseIds) anchors.set(id, [...(anchors.get(id) ?? []), ...binding.quotes]);
@@ -68,11 +76,10 @@ export async function exportResults({ cases, manifest, scores, directory, state,
   for (const sample of cases) {
     const id = sample.caseId;
     const row = byId.get(id);
-    const score = scoreById.get(id);
     const answerable = sample.expectedPostIds.length > 0;
     try {
-      if (!row || row.error_code || score?.errorCode || score?.scores?.[metric] !== 1) throw new Error('Hub 结构评测未通过');
-      const output = JSON.parse(row.prediction_json).output;
+      if (row.errorCode || row.scores?.[metric] !== 1) throw new Error('Hub 结构评测未通过');
+      const output = row.prediction?.output;
       if (!answerable) {
         if (output.doneReason !== 'refused' || output.evidenceSufficient !== false) throw new Error('应拒答题返回了作答状态');
         checks.push({ id, answerable, passed: true, references: [] });
@@ -110,5 +117,40 @@ export async function exportResults({ cases, manifest, scores, directory, state,
   markdown.push('', '[Hub 报告](./report.md) · [样本评分](./scores.json) · [来源证明](./sources.json)');
   await writeFile(join(directory, 'citations.md'), markdown.join('\n') + '\n');
   console.log('验收通过 ' + passed + '/16，直接证据 ' + answerable + '/8，应拒答 ' + (passed - answerable) + '/8');
-  if (passed !== cases.length) throw new Error('正文引用或结构验收未全部通过，已保存独立核验明细');
+  return passed === cases.length;
+}
+
+// 比较接口按题号及输入哈希配对。只在每道题都有同口径评分时发布完整对比。
+export async function exportComparison(diff, state, rows, directory, metric) {
+  const baseline = state.baseline;
+  if (baseline.evalId === state.evalId || diff.baselineSutId !== baseline.sutId ||
+    diff.candidateSutId !== state.sutId || diff.metric !== metric ||
+    diff.baselineOnly !== 0 || diff.candidateOnly !== 0 || diff.unscored !== 0 ||
+    diff.total !== rows.length || diff.items.length !== rows.length) {
+    throw new Error('基线与候选未完整配对，或存在未评分样本');
+  }
+  const expected = new Map(rows.map((row) => [row.sampleId, row.scores?.[metric]]));
+  const counts = { improved: 0, unchanged: 0, regressed: 0 };
+  const markdown = [
+    '# 星笺结构评分对比', '',
+    '基线任务 ' + baseline.evalId + '，候选任务 ' + state.evalId + '。',
+    '套件 ' + state.suiteId + '，指标 ' + metric + '。正文引用另见 [核验明细](./citations.md)。', '',
+    '| 题号 | 基线 | 候选 | 变化 |', '| --- | ---: | ---: | ---: |',
+  ];
+  for (const { sampleId, baselineScore, candidateScore, delta } of diff.items) {
+    if (!Number.isFinite(baselineScore) || !Number.isFinite(candidateScore) ||
+      candidateScore !== expected.get(sampleId) || !expected.delete(sampleId) ||
+      delta !== candidateScore - baselineScore) {
+      throw new Error('逐题对比存在重复、未知题号或评分不符');
+    }
+    counts[delta > 0 ? 'improved' : delta < 0 ? 'regressed' : 'unchanged']++;
+    markdown.push('| ' + markdownCell(sampleId) + ' | ' + baselineScore + ' | ' + candidateScore + ' | ' + delta + ' |');
+  }
+  if (Object.keys(counts).some((key) => counts[key] !== diff[key])) throw new Error('对比汇总与逐题评分不一致');
+  markdown.push('', '配对 ' + diff.total + ' 题，改善 ' + counts.improved + '，持平 ' + counts.unchanged +
+    '，退化 ' + counts.regressed + '。');
+  await writeFile(join(directory, 'comparison.json'), JSON.stringify({
+    ...diff, baselineTaskId: baseline.evalId, candidateTaskId: state.evalId, suiteId: state.suiteId,
+  }, null, 2) + '\n');
+  await writeFile(join(directory, 'comparison.md'), markdown.join('\n') + '\n');
 }
