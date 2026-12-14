@@ -148,6 +148,12 @@ D3 接口、固定训练基线、共享撤回与验收记录见 [防泄漏、血
 
 `http-rest` 的 `authorizationMode: "RAW"` 将凭证值直接放入 `Authorization`，适用于使用原样 JWT 的接口。默认模式添加 `Bearer ` 前缀。两个模式均从项目凭证引用取值，沿用 HTTPS 和目标 origin 约束。
 
+`http-rest` 可选配置 `usageMapping`。配置后必须同时声明 `inputTokens` 和 `outputTokens`，可另声明 `totalTokens` 和 `usageComplete`。各路径相对于 `responsePath` 选出的对象，省略 `responsePath` 时从根对象读取。只允许不同的单值字段或数组下标路径，最长 512 字符。不配置时保留旧预测格式。变更映射需要登记新 SUT 版本。
+
+- 计数须为非负 JSON 整数，输入与输出之和须在有符号 64 位整数范围内。有两项时合计必须相等，只有一项时合计不得小于已知量。完整性标记须为布尔值。错误类型、负数、溢出和矛盾合计返回不可重试的样本错误 `SUT_INVALID_USAGE`。
+- 已配置的字段缺失、值为 null 或完整性为 false 时，预测中 `usageComplete=false`，已知计数仍计入预算。原始输出保持不变，不补算缺失字段，不累加分模型记录。真实全零且完整时保留 0。
+- 实调不完整时 `reporting.sutUsageUnknown=true`，对应的报告总量和费用为空。缓存保留预测用量，本次 SUT 增量为 0。断点续跑保留历史计量及未知状态。仅在配置可靠单价且实调用量完整时估价。
+
 星笺 `POST /ai/qa` 接入示例使用 `http-rest`，endpoint 指向星笺 HTTPS 网关。将有 `READER` 权限的 JWT 存入项目凭证库，用 `credentialRef` 引用。为每个 `holdout_v3` 样本保留原始问题 `prompt`，并加入整数 `topK`，例如 `5`。星笺 Java 服务转发时需要这个字段，评判参考字段保留在 Hub。
 
 本地启动、凭证绑定、全量评测与正文引用核验可使用[星笺 SUT 本地回归脚本](./stellar-sut-local.md)。
@@ -156,7 +162,13 @@ D3 接口、固定训练基线、共享撤回与验收记录见 [防泄漏、血
 {
   "authorizationMode": "RAW",
   "requestTemplate": { "question": "$.prompt", "topK": "$.topK" },
-  "responsePath": "$.data"
+  "responsePath": "$.data",
+  "usageMapping": {
+    "inputTokens": "$.usage.promptTokens",
+    "outputTokens": "$.usage.completionTokens",
+    "totalTokens": "$.usage.totalTokens",
+    "usageComplete": "$.usage.usageComplete"
+  }
 }
 ```
 

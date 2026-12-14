@@ -124,7 +124,7 @@ public class SuiteScoring {
             }
             return new PredictionResult(source.getSampleId(), source.getSutVersion(), output, source.getLatencyMs(),
                     source.getTtftMs(), source.getInputTokens(), source.getOutputTokens(), source.getTrace(),
-                    source.getTpotMs());
+                    source.getTpotMs(), source.getUsageComplete());
         }
     }
 }

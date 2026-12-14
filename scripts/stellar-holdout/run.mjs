@@ -3,7 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
-import { exportResults, parseDetails, exportComparison } from './verify-report.mjs';
+import { exportResults, parseDetails, exportComparison, verifyUsage } from './verify-report.mjs';
 
 const [action, directory, runtime, hub, fixture, projectArg, credentialArg, build, baselineDir, mode] =
   process.argv.slice(2);
@@ -288,6 +288,10 @@ async function createBinding(prefix, identity, samples) {
 async function resolveSut(prefix, state) {
   const config = {
     authorizationMode: 'RAW', requestTemplate: { question: '$.prompt', topK: '$.topK' }, responsePath: '$.data',
+    usageMapping: {
+      inputTokens: '$.usage.promptTokens', outputTokens: '$.usage.completionTokens',
+      totalTokens: '$.usage.totalTokens', usageComplete: '$.usage.usageComplete',
+    },
   };
   const endpoint = state.origin + '/ai/qa';
   // 相同构建及模型可复用登记，语料或调用参数变化必须隔离旧推理缓存。
@@ -302,7 +306,7 @@ async function resolveSut(prefix, state) {
   requireResult(sut.status === 'ACTIVE' && sut.version === version && sut.endpoint === endpoint &&
     sut.adapterId === 'http-rest' && sut.credentialRef === state.credentialId &&
     isDeepStrictEqual(sut.config, config), '星笺 SUT 登记已停用或与配置不符');
-  return { sutId: requireId(sut.id), sutVersion: version };
+  return { sutId: requireId(sut.id), sutVersion: version, usageMapping: config.usageMapping };
 }
 
 async function checkTask(state, waitForFinish) {
@@ -376,9 +380,12 @@ async function saveReport(state) {
   const details = await api(base + '/report/samples/export?sutId=' + state.sutId);
   const { rows, observations } = parseDetails(details, state, cases);
   await writeJson(join(directory, 'evaluation.json'), task);
-  await writeJson(join(directory, 'report.json'), await api(base + '/report'));
+  const report = await api(base + '/report');
+  await writeJson(join(directory, 'report.json'), report);
   await writeFile(join(directory, 'report.md'), await api(base + '/report/export?format=md'));
   const passed = await exportResults({ cases, manifest, rows, directory, state, metric });
+  // 旧任务从未配置标准计量，不用响应自报值补写历史账目。
+  if (state.usageMapping) observations.usage = verifyUsage(rows, report);
   await writeJson(join(directory, 'observations.json'), { taskId: state.evalId, ...observations });
   if (state.baseline) {
     const query = new URLSearchParams({ baselineTaskId: requireId(state.baseline.evalId),

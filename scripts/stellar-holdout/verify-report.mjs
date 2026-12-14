@@ -37,6 +37,39 @@ export function parseDetails(text, state, cases) {
   return { rows, observations };
 }
 
+// 报告按断点累计的实际消耗汇总，命中缓存的预测仍可能保留旧用量或先前尝试的费用。
+export function verifyUsage(rows, report) {
+  let incompleteSamples = 0;
+  let unmeteredSamples = 0;
+  let inputTokens = 0;
+  let outputTokens = 0;
+  for (const { prediction } of rows) {
+    const billing = prediction?.reporting;
+    if (typeof prediction?.usageComplete !== 'boolean' || typeof billing?.sutUsageUnknown !== 'boolean') {
+      throw new Error('缺少已配置的用量完整性标记');
+    }
+    if (!prediction.usageComplete) incompleteSamples++;
+    if (billing.sutUsageUnknown) {
+      unmeteredSamples++;
+      continue;
+    }
+    for (const count of [billing.billedInputTokens, billing.billedOutputTokens]) {
+      if (!Number.isSafeInteger(count) || count < 0) throw new Error('断点用量不是非负安全整数');
+    }
+    inputTokens += billing.billedInputTokens;
+    outputTokens += billing.billedOutputTokens;
+  }
+  if (unmeteredSamples) {
+    inputTokens = outputTokens = null;
+  } else if (!Number.isSafeInteger(inputTokens) || !Number.isSafeInteger(outputTokens)) {
+    throw new Error('任务用量超出安全整数范围');
+  }
+  if (report.usage?.inputTokens !== inputTokens || report.usage?.outputTokens !== outputTokens) {
+    throw new Error('报告用量与逐题断点累计结果不一致');
+  }
+  return { inputTokens, outputTokens, incompleteSamples, unmeteredSamples };
+}
+
 function verifyCitations(sample, answer, anchors) {
   const parts = answer.answer.split(/ \[(\d+)\](?:\n\n|$)/);
   if (parts.length <= 1 || parts.at(-1)) {

@@ -146,6 +146,7 @@ public class InferenceCache {
                 .tpotMs(cached.getTpotMs())
                 .inputTokens(cached.getInputTokens())
                 .outputTokens(cached.getOutputTokens())
+                .usageComplete(cached.getUsageComplete())
                 .build();
         return new InferenceSampleOutcome(sample, hash, result, null, 0L, true);
     }

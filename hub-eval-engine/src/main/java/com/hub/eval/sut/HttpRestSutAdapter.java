@@ -40,6 +40,7 @@ public class HttpRestSutAdapter extends AbstractSutAdapter {
     @Override
     Map<String, Object> configProperties() {
         var properties = new LinkedHashMap<>(LimitedJsonPath.MAPPING_SCHEMA);
+        properties.put("usageMapping", RestUsageMapping.SCHEMA);
         properties.put("authorizationMode", Map.of(
                 "type", "string", "enum", List.of("BEARER", "RAW"), "default", "BEARER"));
         return Map.copyOf(properties);
@@ -50,6 +51,7 @@ public class HttpRestSutAdapter extends AbstractSutAdapter {
     void validate(Map<String, Object> config) {
         super.validate(config);
         validateMapping(config);
+        RestUsageMapping.validate(config);
         authorizationFormat(config);
     }
 
@@ -59,13 +61,16 @@ public class HttpRestSutAdapter extends AbstractSutAdapter {
         long started = System.nanoTime();
         var response = invoke(sample, config, credential, authorizationFormat(config.getParameters()));
         var output = LimitedJsonPath.object(response, text(config.getParameters(), "responsePath"));
-        return PredictionResult.builder()
+        var prediction = PredictionResult.builder()
                 .sampleId(sample.getSampleId())
                 .sutVersion(config.getSutVersion())
                 .output(output)
                 .trace(List.of())
-                .latencyMs(elapsed(started))
-                .build();
+                .latencyMs(elapsed(started));
+        if (config.getParameters().get("usageMapping") instanceof Map<?, ?> paths) {
+            RestUsageMapping.apply(paths, output, prediction);
+        }
+        return prediction.build();
     }
 
     /**

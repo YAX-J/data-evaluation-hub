@@ -103,6 +103,30 @@ $candidate = "$runtime/runs/$session-candidate"
 - `predictions.jsonl` 保留 Hub 导出的完整行，正文从 `prediction.output` 读取。同步生成 `scores.json`、`evaluation.json`、`report.json`、`report.md`、`citations.json` 和 `citations.md`。`observations.json` 分别统计实际推理样本、缓存命中和未知观测，非模型内部调用次数。性能模式不允许命中或未知观测。
 - 指定基线时另生成 `comparison.json`、`comparison.md`。由 Hub 按样本 ID 与输入指纹配对，脚本再核对完整性与逐题分差。结构或正文核验失败会保留有效的对比结果并以非零退出。结构分数不代表语义正确率。未完成任务、缺失明细或配对不全时不报告成功。
 
+## S3 用量计量与回放
+
+[四轮真实模型实测](stellar-qa-s3-live-20261214.md) 验证了两层缓存的区别。`-PerformanceMode` 跳过 Hub 预测缓存，星笺仍可复用进程内的向量。需要复测嵌入和对话的完整用量时，先在空闲的专用测试环境重启星笺 Python 应用，再执行性能复跑。仅切换 Hub 版本不会清空星笺向量缓存。
+
+发起新版 `Run` 前，评测服务须运行支持 [REST 用量映射](README.md) 的构建。脚本把 `usageMapping` 计入版本指纹并保存到 `run.json`。首次运行会登记新 SUT，继续复用原套件。旧归档使用原任务重导，不会根据响应补记历史用量。
+
+星笺的 `$.data` 成为预测输出。脚本只映射 `usage` 顶层的 `promptTokens`、`completionTokens`、`totalTokens` 和 `usageComplete`。输出保留 `modelCalls` 供追溯，分模型计数不参与二次求和。嵌入和对话的单价可能不同，未提供可靠的统一单价时不估算实调费用。
+
+| 查看位置 | 含义 |
+| --- | --- |
+| `predictions.jsonl` 的 `prediction.inputTokens`、`outputTokens`、`usageComplete` | 预测本身的已知用量与完整性。缓存命中仍保留首次预测的值 |
+| `evaluation.json` 的 `actualTokens` | 任务已知预算消耗。实调已知的输入和输出计入预算，命中缓存的本次 SUT 增量为零 |
+| `observations.json` 的 `usage` | `incompleteSamples` 统计预测用量不完整的样本，`unmeteredSamples` 统计断点累计消耗不完整的样本。存在后者时总量为空 |
+| `report.json` 的 `usage` | 任务累计计量。脚本逐题汇总 `reporting.billedInputTokens` 和 `billedOutputTokens` 与报告核对，避免把缓存或续跑重复计入 |
+
+默认 `mvn test` 使用两轮取值一致的[脱敏计数样例](../../hub-eval-engine/src/test/resources/stellar/usage.jsonl)。要回放 12 月 11 日的两个原任务，指定 S1 重导目录，目录下需有 `20261211-134331-44e9b733/predictions.jsonl` 和 `reusable-20261211-134743/predictions.jsonl`。
+
+```powershell
+$root = (Resolve-Path 'target/stellar-live-1214/reexport').Path
+mvn -pl hub-eval-engine -am test "-Dtest=StellarUsageReplayTest" "-Dsurefire.failIfNoSpecifiedTests=false" "-Dstellar.replayRoot=$root"
+```
+
+回放只将归档中每题的用量发给本机回环 HTTP 测试服务，经过真实适配器、预算计算及断点序列化，在写入数据库前校验。每轮 16 题，输入 28,420、输出 282、合计 28,702。此过程不调用模型、不更新历史账目。
+
 ## 脚本测试
 
 在 Hub 仓库根执行 `node --test scripts/tests/StellarHoldout.test.mjs`，使用合成题集和回环 HTTP 服务验证脚本，不访问实际模型或数据库。真实双版本联调另按上面的命令执行。

@@ -34,7 +34,9 @@ public interface SutAdapter {
 - `credentialRef`：可空；非空时为非空白凭证引用，禁止传入明文 API Key。
 - `parameters`：必填 JSON Map，无参数时显式传空 Map。core 只保护结构和不可变性，语义配置、凭证授权由业务模块校验。
 
-`PredictionResult` 包含 `sampleId`、`sutVersion`、JSON `output`、`trace` 对象列表，以及可空的 `latencyMs`、`ttftMs`、`inputTokens`、`outputTokens`。未知观测保留 null，已观测为零时使用 0；禁止负数。输出和轨迹深层复制且不可修改。配置的 endpoint、凭证引用、参数以及预测正文和轨迹不出现在 Lombok 生成的 toString 中。
+`PredictionResult` 包含 `sampleId`、`sutVersion`、JSON `output`、`trace` 对象列表，以及可空的 `latencyMs`、`ttftMs`、`tpotMs`、`inputTokens`、`outputTokens`。未知观测保留 null，已观测为零时使用 0，禁止负数。输出和轨迹深层复制且不可修改。配置的 endpoint、凭证引用、参数以及预测正文和轨迹不出现在 Lombok 生成的 toString 中。
+
+可选的 `usageComplete` 标明 Token 用量完整性。true 要求输入和输出计数均已提供。false 表示只知道部分用量或完全缺失，已知部分进入预算，报告不据此估算完整总量或收费。未声明的适配器沿用旧行为，序列化时省略该字段。REST 映射示例见 [SUT 接入说明](README.md)。
 
 评测编排器负责确认样本已通过 `DataSampleFactory.verify`、预测的样本/服务版本与调用绑定一致，并校验项目权限。推理缓存仍采用 `(sutVersion, configHash, sampleHash)`，在项目命名空间内隔离。
 

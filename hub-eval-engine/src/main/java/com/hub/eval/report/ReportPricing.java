@@ -39,6 +39,11 @@ public class ReportPricing {
         var original = outcome.getPrediction();
         Long input = hit ? Long.valueOf(0) : original.getInputTokens();
         Long output = hit ? Long.valueOf(0) : original.getOutputTokens();
+        // 部分观测只用于预算扣减。报告不能把已知下限当作总量，纯缓存命中仍为零增量。
+        if (!hit && Boolean.FALSE.equals(original.getUsageComplete())) {
+            input = null;
+            output = null;
+        }
         BigDecimal cost = cost(target, input, output, hit);
         var previous = prior.path("reporting");
         // 裁判单价和被测版本单价独立，真实 Token 单列，不套用被测模型价格。

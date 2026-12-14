@@ -1,6 +1,7 @@
 package com.hub.core.vo.sut;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.hub.core.util.ContractChecks;
 import com.hub.core.util.PayloadSnapshot;
@@ -50,6 +51,10 @@ public final class PredictionResult {
     @PositiveOrZero
     private final Long outputTokens;
 
+    /** 用量映射是否完整。部分计量只代表已知量，旧适配器未声明时省略此字段。 */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private final Boolean usageComplete;
+
     /** 中间调用轨迹对象列表，列表及内部对象均不可修改。 */
     @NotNull
     @ToString.Exclude
@@ -93,6 +98,34 @@ public final class PredictionResult {
      * @param trace 中间调用轨迹。
      * @param tpotMs 后续 Token 的平均生成间隔。
      */
+    public PredictionResult(
+            String sampleId,
+            String sutVersion,
+            Map<String, Object> output,
+            Long latencyMs,
+            Long ttftMs,
+            Long inputTokens,
+            Long outputTokens,
+            List<Map<String, Object>> trace,
+            Double tpotMs) {
+        this(sampleId, sutVersion, output, latencyMs, ttftMs, inputTokens, outputTokens, trace, tpotMs, null);
+    }
+
+    /**
+     * 构造或还原包含用量完整性标记的预测，兼容未提供该标记的缓存。
+     *
+     * @param sampleId 样本标识。
+     * @param sutVersion 固定被测版本。
+     * @param output 原始输出。
+     * @param latencyMs 端到端耗时毫秒数。
+     * @param ttftMs 首 Token 耗时毫秒数。
+     * @param inputTokens 已知输入 Token 数。
+     * @param outputTokens 已知输出 Token 数。
+     * @param trace 调用轨迹。
+     * @param tpotMs 后续 Token 的平均生成间隔。
+     * @param usageComplete 是否完整计量，未声明时为空。
+     * @throws IllegalArgumentException 标记完整却缺少输入或输出计数。
+     */
     @Builder
     @JsonCreator
     public PredictionResult(
@@ -104,7 +137,8 @@ public final class PredictionResult {
             @JsonProperty("inputTokens") Long inputTokens,
             @JsonProperty("outputTokens") Long outputTokens,
             @JsonProperty("trace") List<Map<String, Object>> trace,
-            @JsonProperty("tpotMs") Double tpotMs) {
+            @JsonProperty("tpotMs") Double tpotMs,
+            @JsonProperty("usageComplete") Boolean usageComplete) {
         this.sampleId = ContractChecks.text(sampleId, "sampleId");
         this.sutVersion = ContractChecks.text(sutVersion, "sutVersion");
         this.output = PayloadSnapshot.snapshot(output);
@@ -116,6 +150,10 @@ public final class PredictionResult {
         this.tpotMs = tpotMs;
         this.inputTokens = ContractChecks.optionalCount(inputTokens, "inputTokens");
         this.outputTokens = ContractChecks.optionalCount(outputTokens, "outputTokens");
+        if (Boolean.TRUE.equals(usageComplete) && (inputTokens == null || outputTokens == null)) {
+            throw new IllegalArgumentException("完整用量必须包含输入和输出 Token 数");
+        }
+        this.usageComplete = usageComplete;
         this.trace = PayloadSnapshot.maps(trace);
     }
 }

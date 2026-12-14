@@ -24,6 +24,7 @@ import com.hub.core.enums.Modality;
 import com.hub.core.exception.HubException;
 import com.hub.core.exception.SutInvocationException;
 import com.hub.core.model.DataSample;
+import com.hub.core.vo.sut.PredictionResult;
 import io.grpc.MethodDescriptor;
 import io.grpc.ServerServiceDefinition;
 import io.grpc.netty.shaded.io.grpc.netty.NettyServerBuilder;
@@ -56,6 +57,102 @@ class SutAdaptersTest {
 
     /** 安全传输使用的 JSON 配置。 */
     private final ObjectMapper json = new ObjectMapper();
+
+    /** 受限下标路径相对输出对象，未启用映射的同一响应保留原行为和独立缓存指纹。 */
+    @Test
+    void mapsRestUsageRelativeToOutputOnlyWhenConfigured() {
+        SERVER.stubFor(post(urlEqualTo("/counts")).willReturn(aResponse().withBody("""
+                {"counts":[99,99],"data":{"counts":[0,5],"details":{"tokens":5}}}
+                """)));
+        var rest = new HttpRestSutAdapter(transport(properties(SERVER.getPort())), json);
+        var legacy = config(SERVER.getPort(), "/counts", Map.of("responsePath", "$.data"));
+        var enabled = config(SERVER.getPort(), "/counts", Map.of("responsePath", "$.data",
+                "usageMapping", Map.of("inputTokens", "$.counts[0]", "outputTokens", "$.counts[1]")));
+        rest.validate(enabled.getParameters());
+        assertThat(rest.configProperties()).containsKey("usageMapping");
+        assertThat(rest.canonicalConfigHash(enabled)).isNotEqualTo(rest.canonicalConfigHash(legacy));
+        var request = sample(Map.of("prompt", "question"));
+        var old = rest.predict(request, legacy);
+        var result = rest.predict(request, enabled);
+        assertThat(old.getInputTokens()).isNull();
+        assertThat(old.getOutputTokens()).isNull();
+        assertThat(old.getUsageComplete()).isNull();
+        assertThat(result.getOutput()).isEqualTo(old.getOutput());
+        assertThat(result.getInputTokens()).isZero();
+        assertThat(result.getOutputTokens()).isEqualTo(5);
+        assertThat(result.getUsageComplete()).isTrue();
+    }
+
+    /** 登记拒绝空配置、非法路径、未知参数和重复计数。 */
+    @Test
+    void rejectsInvalidUsageMappings() {
+        var rest = new HttpRestSutAdapter(transport(properties(SERVER.getPort())), json);
+        for (Object mapping : List.of("wrong", Map.of(), Map.of("inputTokens", "$.in"),
+                Map.of("inputTokens", "$.in", "outputTokens", "$.in"),
+                Map.of("inputTokens", "$.in", "outputTokens", "$.out", "price", "$.cost"))) {
+            assertThatThrownBy(() -> rest.validate(Map.of("usageMapping", mapping))).isInstanceOf(HubException.class);
+        }
+        for (Object path : List.of("$", "", "$..in", "$.list[*]", "$.a[?(@.b)]", "$." + "a".repeat(511), 1)) {
+            var mapping = Map.of("inputTokens", "$.in", "outputTokens", "$.out", "totalTokens", path);
+            assertThatThrownBy(() -> rest.validate(Map.of("usageMapping", mapping))).isInstanceOf(HubException.class);
+        }
+        var nullMapping = new java.util.HashMap<String, Object>();
+        nullMapping.put("usageMapping", null);
+        assertThatThrownBy(() -> rest.validate(nullMapping)).isInstanceOf(HubException.class);
+    }
+
+    /** 缺失、空值、显式部分统计与全部为零必须可区分。 */
+    @Test
+    void keepsKnownUsageWithoutInferringMissingValues() {
+        assertThat(mappedUsage(Map.of()).getUsageComplete()).isFalse();
+        var missing = new java.util.HashMap<String, Object>();
+        missing.put("in", null);
+        missing.put("out", 0);
+        missing.put("sum", 10);
+        missing.put("complete", true);
+        var partial = mappedUsage(Map.of("u", missing));
+        assertThat(partial.getInputTokens()).isNull();
+        assertThat(partial.getOutputTokens()).isZero();
+        assertThat(partial.getUsageComplete()).isFalse();
+        for (var usage : List.of(Map.of("in", 4, "out", 2, "sum", 6, "complete", false),
+                Map.of("in", 4, "out", 2, "sum", 6), Map.of("in", 4, "out", 2, "complete", true))) {
+            var result = mappedUsage(Map.of("u", usage));
+            assertThat(result.getInputTokens()).isEqualTo(4L);
+            assertThat(result.getOutputTokens()).isEqualTo(2L);
+            assertThat(result.getUsageComplete()).isFalse();
+        }
+        assertThat(mappedUsage(Map.of("u", Map.of("in", 0, "out", 0, "sum", 0, "complete", true)))
+                .getUsageComplete()).isTrue();
+    }
+
+    /** 异常用量只返回固定错误码，不泄露响应、截断数值或触发重试。 */
+    @Test
+    void rejectsInvalidUsageWithoutDisclosingResponse() {
+        for (var usage : List.of(Map.of("in", -1), Map.of("out", 1.5), Map.of("in", "secret-value"),
+                Map.of("in", true), Map.of("out", List.of(1)), Map.of("complete", "true"),
+                Map.of("in", java.math.BigInteger.ONE.shiftLeft(63)), Map.of("in", Long.MAX_VALUE, "out", 1),
+                Map.of("in", 2, "sum", 1), Map.of("in", 2, "out", 1, "sum", 4))) {
+            assertThatThrownBy(() -> mappedUsage(Map.of("u", usage)))
+                    .isInstanceOfSatisfying(SutInvocationException.class, error -> {
+                        assertThat(error.getReason()).isEqualTo("SUT_INVALID_USAGE");
+                        assertThat(error.isRetryable()).isFalse();
+                        assertThat(error.getMessage()).doesNotContain("secret-value");
+                    });
+        }
+    }
+
+    /**
+     * 通过同一组可选路径解析测试响应。
+     *
+     * @param output 选定的输出对象。
+     * @return 已构建的预测快照。
+     */
+    private PredictionResult mappedUsage(Map<String, Object> output) {
+        var builder = PredictionResult.builder().sampleId("sample").sutVersion("v1").output(output).trace(List.of());
+        RestUsageMapping.apply(Map.of("inputTokens", "$.u.in", "outputTokens", "$.u.out",
+                "totalTokens", "$.u.sum", "usageComplete", "$.u.complete"), output, builder);
+        return builder.build();
+    }
 
     /** 流式模型应使用实际文本帧计算首 Token 与后续生成耗时。 */
     @Test

@@ -191,6 +191,7 @@ class PluginModelsTest {
     @Test
     void unknownUsageIsNullWhileObservedZeroRemainsZero() throws Exception {
         var unknown = mapper.readTree(mapper.writeValueAsString(prediction()));
+        assertFalse(unknown.has("usageComplete"));
         for (String name : List.of("latencyMs", "ttftMs", "inputTokens", "outputTokens")) {
             assertTrue(unknown.has(name));
             assertTrue(unknown.get(name).isNull());
@@ -199,6 +200,21 @@ class PluginModelsTest {
         assertEquals(0L, zero.getInputTokens());
         assertEquals(
                 zero, mapper.readValue(mapper.writeValueAsString(zero), PredictionResult.class));
+    }
+
+    /**
+     * 保留部分用量标记，禁止将缺失计数声明为完整。
+     *
+     * @throws Exception 预测 JSON 往返失败。
+     */
+    @Test
+    void preservesPartialUsageAndRequiresBothCompleteCounts() throws Exception {
+        var builder = PredictionResult.builder().sampleId("s").sutVersion("v1").output(Map.of())
+                .inputTokens(0L).trace(List.of()).usageComplete(false);
+        var partial = builder.build();
+        assertEquals(partial, mapper.readValue(mapper.writeValueAsBytes(partial), PredictionResult.class));
+        assertThrows(IllegalArgumentException.class, () -> builder.usageComplete(true).build());
+        assertTrue(builder.outputTokens(0L).build().getUsageComplete());
     }
 
     /** 验证默认字符串表示排除地址、凭证引用和插件参数，避免日志泄露。 */

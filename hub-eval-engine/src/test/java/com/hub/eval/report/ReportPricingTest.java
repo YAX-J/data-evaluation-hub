@@ -40,6 +40,36 @@ class ReportPricingTest {
         assertEquals(0, new BigDecimal("0.000045").compareTo(billing.path("cost").decimalValue()));
     }
 
+    /** 有单价也不能将不完整的分项当作实际总量，缓存续跑不能补齐历史。 */
+    @Test
+    void partialUsageStaysUnknownAfterCacheResume() {
+        var price = new ReportPricing.Price();
+        price.setInputPerMillion(BigDecimal.ONE);
+        price.setOutputPerMillion(BigDecimal.ONE);
+        var properties = new ReportPricing.Properties();
+        properties.setPrices(Map.of("sut", price));
+        var calculator = new ReportPricing(properties);
+        var partial = PredictionResult.builder().sampleId("s").sutVersion("v")
+                .output(Map.of()).trace(List.of()).inputTokens(7L).outputTokens(0L).usageComplete(false).build();
+        var first = json.createObjectNode();
+        calculator.write(first, json.missingNode(), "sut",
+                new InferenceSampleOutcome(null, "hash", partial, null, 7, false));
+        var retry = json.createObjectNode();
+        calculator.write(retry, first, "sut", new InferenceSampleOutcome(null, "hash", partial, null, 0, true));
+        for (var observation : List.of(first, retry)) {
+            var billing = observation.required("reporting");
+            assertTrue(billing.required("sutUsageUnknown").asBoolean());
+            assertTrue(billing.required("billedInputTokens").isNull());
+            assertTrue(billing.required("billedOutputTokens").isNull());
+            assertTrue(billing.required("cost").isNull());
+        }
+        var independent = json.createObjectNode();
+        calculator.write(independent, json.missingNode(), "sut",
+                new InferenceSampleOutcome(null, "hash", partial, null, 0, true));
+        assertEquals(0, independent.required("reporting").required("billedInputTokens").longValue());
+        assertFalse(independent.required("reporting").required("sutUsageUnknown").booleanValue());
+    }
+
     /** 验证旧格式或失败断点不能使未知历史成本变成已知零值。 */
     @Test
     void leavesLegacyRetryChargesUnknown() {

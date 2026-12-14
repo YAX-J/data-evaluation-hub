@@ -66,6 +66,21 @@ final class LimitedJsonPath {
     }
 
     /**
+     * 读取可选观测。路径缺失与显式空值均为未报告，其他解析错误不能吞掉。
+     *
+     * @param input 响应映射后的输出对象。
+     * @param path 通过受限路径校验的表达式。
+     * @return 提取值，未报告时为空。
+     */
+    static Object optional(Map<String, Object> input, String path) {
+        try {
+            return JsonPath.read(input, path);
+        } catch (PathNotFoundException exception) {
+            return null;
+        }
+    }
+
+    /**
      * 安全提取已通过约束的单值路径。
      *
      * @param input 数据对象。

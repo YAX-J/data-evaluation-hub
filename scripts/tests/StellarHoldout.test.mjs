@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
-import { exportComparison, parseDetails } from '../stellar-holdout/verify-report.mjs';
+import { exportComparison, parseDetails, verifyUsage } from '../stellar-holdout/verify-report.mjs';
 
 const exec = promisify(execFile);
 const script = fileURLToPath(new URL('../stellar-holdout/run.mjs', import.meta.url));
@@ -32,7 +32,8 @@ const details = (state, cacheHit = 0) => cases.map(({ caseId, expectedAnswer }) 
   sampleId: caseId, sampleHash: hash(caseId), sutId: state.sutId, datasetVersionId: state.versionId,
   split: 'EVAL', errorCode: '', scores: { [metric]: 1 }, reasons: { [metric]: '正常' },
   prediction: {
-    sampleId: caseId, sutVersion: state.sutVersion, reporting: { cacheHit },
+    sampleId: caseId, sutVersion: state.sutVersion, usageComplete: true, inputTokens: 10, outputTokens: 2,
+    reporting: { cacheHit, sutUsageUnknown: false, billedInputTokens: cacheHit ? 0 : 10, billedOutputTokens: cacheHit ? 0 : 2 },
     output: expectedAnswer ? {
       answer: '合成原句 [1]', citations: [{ kind: 'post', postId: 123, snippet: '合成原句', chunkIndex: 0 }],
       doneReason: 'stop', evidenceSufficient: true, usage: { model: 'chat' },
@@ -58,6 +59,23 @@ test('逐行读出全部评分，拒绝不完整、混入其他版本和错误�
   assert.throws(() => parse(details(state, 1)), /性能模式/);
   delete rows[0].prediction.reporting;
   assert.throws(() => parse(rows), /缺少调用观测/);
+});
+
+test('逐题断点对账区分缓存、续跑、部分上报与未知总量，拒绝虚报用量', () => {
+  const rows = details({}, 1);
+  const report = { usage: { inputTokens: 7, outputTokens: 2 } };
+  Object.assign(rows[0].prediction.reporting, { billedInputTokens: 7, billedOutputTokens: 2 });
+  assert.deepEqual(verifyUsage(rows, report), { ...report.usage, incompleteSamples: 0, unmeteredSamples: 0 });
+  rows[1].prediction.usageComplete = false;
+  assert.equal(verifyUsage(rows, report).incompleteSamples, 1);
+  rows[2].prediction.reporting.sutUsageUnknown = true;
+  assert.throws(() => verifyUsage(rows, report), /不一致/);
+  report.usage = { inputTokens: null, outputTokens: null };
+  assert.equal(verifyUsage(rows, report).unmeteredSamples, 1);
+  rows[0].prediction.reporting.billedOutputTokens = -1;
+  assert.throws(() => verifyUsage(rows, report), /非负/);
+  delete rows[0].prediction.usageComplete;
+  assert.throws(() => verifyUsage(rows, report), /完整性标记/);
 });
 
 function comparison(baselineSutId, candidateSutId) {
@@ -158,7 +176,9 @@ async function setup(t) {
     if (!task) return send({}, 'application/json', 404);
     const sut = db.suts.find((item) => item.id === task.sutIds[0]);
     if (route.endsWith(task.id)) return send(task);
-    if (route.endsWith('/report')) return send({ id: task.id });
+    if (route.endsWith('/report')) {
+      return send({ id: task.id, usage: { inputTokens: task.hit ? 0 : 160, outputTokens: task.hit ? 0 : 32 } });
+    }
     if (route.endsWith('/report/export')) return send('报告', 'text/markdown');
     if (route.endsWith('/report/samples/export') && url.searchParams.get('sutId') === sut.id) {
       db.exports.push(task.id);
@@ -259,9 +279,15 @@ test('首次建集、同套件双构建比较、同 SUT 复跑及按任务独立
   assert.equal(db.suites.length, 1);
   assert.equal(db.suts.length, 2);
   assert.deepEqual(db.suts[0].config.requestTemplate, { question: '$.prompt', topK: '$.topK' });
+  assert.deepEqual(db.suts[0].config.usageMapping, {
+    inputTokens: '$.usage.promptTokens', outputTokens: '$.usage.completionTokens',
+    totalTokens: '$.usage.totalTokens', usageComplete: '$.usage.usageComplete',
+  });
+  assert.deepEqual(state.usageMapping, db.suts[1].config.usageMapping);
   assert.ok(db.tasks.every((item) => item.samplingRate === 1 && item.suiteId === state.suiteId));
   assert.equal(db.tasks[2].performanceMode, true);
   assert.equal((await json(join(fresh, 'observations.json'))).actualSamples, 16);
+  assert.equal((await json(join(fresh, 'observations.json'))).usage.inputTokens, 160);
   assert.equal((await json(join(candidate, 'comparison.json'))).unchanged, 16);
   assert.equal((await json(join(candidate, 'citations.json'))).passed, 16);
   db.tasks[1].hit = 1;
@@ -271,6 +297,7 @@ test('首次建集、同套件双构建比较、同 SUT 复跑及按任务独立
   await exec('pwsh', ['-NoProfile', '-File', entry, '-Action', 'Export', '-RunDirectory', candidate,
     '-RuntimeDirectory', candidate, '-MiddlewareEnv', credentials, '-HubOrigin', hub], { timeout: 20000 });
   assert.equal((await json(join(candidate, 'observations.json'))).cacheHits, 16);
+  assert.equal((await json(join(candidate, 'observations.json'))).usage.inputTokens, 0);
   await invoke('Export', { dir: fresh });
   assert.deepEqual(db.exports, [0, 1, 2, 1, 2].map((index) => db.tasks[index].id));
   assert.equal(db.tasks.length, 3);
