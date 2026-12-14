@@ -55,7 +55,11 @@ function Read-AccessEvidence {
 
 # 只从当轮指定测试提取数值，不向验收摘要复制原始 SQL、会话或任意日志字段。
 function Read-ControlContentionEvidence {
-    param([string]$Root, [datetime]$Since, [ValidateRange(1,300)][int]$DurationSeconds)
+    param([string]$Root, [datetime]$Since, [ValidateRange(1,300)][int]$DurationSeconds, [int]$StaircasePoolSize)
+
+    if ($StaircasePoolSize -and $StaircasePoolSize -notin 2..32) { throw '阶梯连接池大小无效' }
+    $poolSize = if ($StaircasePoolSize) { $StaircasePoolSize } else { 5 }
+    $levels = @(8,16,24,32)
 
     $class = 'com.hub.controlplane.database.GovernanceHttpIT'
     $path = Join-Path $Root "hub-control-plane/failsafe-reports/TEST-$class.xml"
@@ -69,7 +73,10 @@ function Read-ControlContentionEvidence {
     }
     $results = @{}
     $checks = [ordered]@{}
-    foreach ($name in 'serializesReservationsButAllowsTokenSettlement','recoversQuotaAfterDatabaseDisconnect') {
+    $required = if (!$StaircasePoolSize) {
+        'serializesReservationsButAllowsTokenSettlement','recoversQuotaAfterDatabaseDisconnect'
+    }
+    foreach ($name in $required) {
         $cases = $suite.SelectNodes("testcase[@name='$name']")
         if ($cases.Count -ne 1 -or $cases[0].classname -cne $class -or
             $cases[0].SelectSingleNode('*[not(self::system-out or self::system-err or self::properties)]')) {
@@ -80,7 +87,8 @@ function Read-ControlContentionEvidence {
     $fields = @('samples','poolCapacity','activePeak','pendingPeak','pendingSamples','acquisitions',
         'meanAcquireMs','acquireTimeouts','lockWaitersPeak','oldestObservedWaitMs','blockedSamples',
         'projectLockSamples','sessionLockSamples','monthlyLockSamples','reservationLockSamples')
-    foreach ($type in 'BLOCKED','MIXED') {
+    $types = if ($StaircasePoolSize) { 'STEP' } else { 'BLOCKED','MIXED' }
+    foreach ($type in $types) {
         $forced = $type -eq 'BLOCKED'
         $name = if ($forced) { 'distinguishesProjectLockFromPoolQueue' } else { 'measuresMixedQuotaTraffic' }
         $cases = $suite.SelectNodes("testcase[@name='$name']")
@@ -90,25 +98,30 @@ function Read-ControlContentionEvidence {
         }
         $output = $cases[0].SelectSingleNode('system-out')
         $lines = [regex]::Matches([string]$output.InnerText, "(?m)^CONTROL_$type (\{.*\})\r?$")
-        $expected = if ($forced) { 1 } else { 2 }
+        $expected = if ($forced) { 1 } elseif ($StaircasePoolSize) { $levels.Count } else { 2 }
         if ($lines.Count -ne $expected) { throw '压测阶段记录缺失或重复' }
         $keys = $fields
         if (!$forced) {
             $keys += @('projects','distinctUsers','elapsedMs','readers','writers','reads','settlements',
                 'httpRequests','readP95Ms','reserveAndSettleP95Ms')
         }
+        if ($StaircasePoolSize) {
+            $keys += @('meanPending','readP99Ms','reserveAndSettleP99Ms','reservationConcurrency','meanAdmissionMs')
+        }
+        $index = 0
         $results[$type] = @(foreach ($line in $lines) {
             $sample = $line.Groups[1].Value | ConvertFrom-Json
             $values = [ordered]@{}
             foreach ($key in $keys) {
                 $value = $sample.$key
                 if (($value -isnot [long] -and $value -isnot [int] -and
-                    !($key -in 'meanAcquireMs','oldestObservedWaitMs' -and $value -is [double] -and [double]::IsFinite($value))) -or
+                    !($key -in 'meanAcquireMs','oldestObservedWaitMs','meanPending','meanAdmissionMs' -and $value -is [double] -and [double]::IsFinite($value))) -or
                     $value -lt 0) { throw "压测数值缺失或无效 $key" }
                 $values[$key] = $value
             }
             if (!$sample.samples -or !$sample.acquisitions -or $sample.acquireTimeouts -or
-                $sample.poolCapacity -ne 5 -or $sample.activePeak -gt $sample.poolCapacity) {
+                $sample.poolCapacity -ne $poolSize -or $sample.activePeak -gt $sample.poolCapacity -or
+                $sample.pendingSamples -gt $sample.samples) {
                 throw '连接池指标无效或出现借用超时'
             }
             if ($forced) {
@@ -117,8 +130,18 @@ function Read-ControlContentionEvidence {
                 }
             } else {
                 $totals = $sample.settledPerProject
-                if ($sample.distinctUsers -ne 8) { throw '混合读写必须使用八个独立用户' }
-                if ($sample.elapsedMs -lt $DurationSeconds * 1000 -or $sample.readers -ne 4 -or $sample.writers -ne 4 -or
+                $users = if ($StaircasePoolSize) { $levels[$index] } else { 8 }
+                if ($StaircasePoolSize) {
+                    if (!$index) { $admission = $sample.reservationConcurrency }
+                    if ($admission -gt 32 -or $admission -ne $sample.reservationConcurrency -or
+                        (!$admission -and $sample.meanAdmissionMs)) { throw '预占并发配置或等待耗时异常' }
+                }
+                if ($sample.distinctUsers -ne $users) { throw "混合读写独立用户数或阶梯顺序错误，预期 $users" }
+                if ($StaircasePoolSize -and ($sample.projects -ne 1 -or $sample.meanPending -gt $sample.pendingPeak -or
+                    $sample.readP99Ms -lt $sample.readP95Ms -or $sample.reserveAndSettleP99Ms -lt $sample.reserveAndSettleP95Ms)) {
+                    throw '阶梯压测项目、排队或分位数异常'
+                }
+                if ($sample.elapsedMs -lt $DurationSeconds * 1000 -or $sample.readers -ne $users / 2 -or $sample.writers -ne $users / 2 -or
                     !$sample.reads -or !$sample.settlements -or $sample.httpRequests -ne ($sample.reads + 2 * $sample.settlements) -or
                     $totals -isnot [array] -or $totals.Count -ne $sample.projects -or
                     @($totals | Where-Object { $_ -isnot [long] -or $_ -lt 1 }).Count -or
@@ -126,9 +149,18 @@ function Read-ControlContentionEvidence {
                     throw '混合读写时长、请求数或结算记录不一致'
                 }
                 $values.settledPerProject = $totals
+                $index++
             }
             $values
         })
+    }
+    if ($StaircasePoolSize) {
+        return [ordered]@{
+            Scope = 'isolated-control-plane-staircase'
+            DurationSecondsPerPhase = $DurationSeconds
+            ReportSha256 = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
+            Steps = $results.STEP
+        }
     }
     if ($results.MIXED[0].projects -ne 1 -or $results.MIXED[1].projects -ne 4) { throw '缺少项目对照' }
     return [ordered]@{

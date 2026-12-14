@@ -86,7 +86,7 @@ class QuotaServiceTest {
                                                 new QuotaReservationRequest(
                                                         "key", 11L, 1L, Permission.EVAL_WRITE)))
                         .getErrorCode());
-        verify(quotas, never()).insert(anyString(), any());
+        verify(quotas, never()).insertWithAudit(anyString(), any(), anyString());
     }
 
     /** 同键同内容返回原预占，即便配额已经耗尽也不重复扣减。 */
@@ -102,7 +102,20 @@ class QuotaServiceTest {
                                 new QuotaReservationRequest("key", 10L, 20L, Permission.EVAL_WRITE))
                         .getId());
         verify(quotas, never()).usage(anyString(), anyString());
-        verify(quotas, never()).insert(anyString(), any());
+        verify(quotas, never()).insertWithAudit(anyString(), any(), anyString());
+    }
+
+    /** 预占未生成对应审计时必须抛出异常，让事务回滚。 */
+    @Test
+    void rejectsMissingReservationAudit() {
+        when(access.requireReservation("p", Permission.EVAL_WRITE)).thenReturn("u");
+        when(quotas.usage("p", "2026-12"))
+                .thenReturn(QuotaConverter.entity(new QuotaVO(100, 0, 0, 100, 0, 0, "2026-12")));
+        when(quotas.insertWithAudit(eq("p"), any(), anyString())).thenReturn(0);
+        var request = new QuotaReservationRequest("key", 0L, 1L, Permission.EVAL_WRITE);
+
+        assertEquals(ErrorCode.SERVICE_UNAVAILABLE,
+                assertThrows(HubException.class, () -> service.reserve("p", request)).getErrorCode());
     }
 
     /** 同键不同内容返回冲突，不能悄悄复用另一预算。 */

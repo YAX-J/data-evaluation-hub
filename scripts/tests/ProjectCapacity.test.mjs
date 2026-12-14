@@ -153,7 +153,9 @@ test('连续无效响应熔断，孤立异常按错误率验收，失败耗时�
 test('第二档发生限流后保留第一档证据，不再发起第三档', async (t) => {
   const { stats, run } = await fixture(t, () => stats.peak > 1 ? { code: 429 } : {});
   const report = await run(1, '1,2,4', limits);
-  assert.equal(report.HighestPassedConcurrency, 1);
+  // 单线程档也必须完整计时，第二档提前终止不能抹去首档结果。
+  assert.equal(report.HighestPassedConcurrency, 1, JSON.stringify(report.Stages));
+  assert.ok(report.Stages[0].ElapsedMs >= 1000);
   assert.equal(report.StoppedAtConcurrency, 2);
   assert.deepEqual(report.Stages.map(s => s.Status), ['PASS', 'FAIL']);
   assert.ok(report.Stages[1].Reasons.includes('HTTP_REJECTED'));

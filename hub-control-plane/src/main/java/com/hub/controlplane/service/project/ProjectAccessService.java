@@ -52,7 +52,13 @@ public class ProjectAccessService {
             Permission permission,
             boolean lock) {
         var subjectId = accounts.current().getId();
-        return authorize(projectId, subjectId, permission, ProjectConverter.row(projects.find(projectId, lock)));
+        if (!lock) {
+            var project = ProjectConverter.row(projects.findMemberProject(projectId, subjectId));
+            return authorize(permission, project, project.map(ProjectRow::getRole));
+        }
+        // 写请求等待项目锁后另起语句，确保能看到等待期间已提交的成员变更。
+        var project = ProjectConverter.row(projects.find(projectId, true));
+        return authorize(permission, project, projects.role(projectId, subjectId));
     }
 
     /**
@@ -64,7 +70,8 @@ public class ProjectAccessService {
      */
     public String requireReservation(String projectId, Permission permission) {
         var subjectId = accounts.current().getId();
-        authorize(projectId, subjectId, permission, ProjectConverter.row(projects.lockForReservation(projectId)));
+        var project = ProjectConverter.row(projects.lockForReservation(projectId));
+        authorize(permission, project, projects.role(projectId, subjectId));
         return subjectId;
     }
 
@@ -80,28 +87,24 @@ public class ProjectAccessService {
         var project = storageBytes == 0
                 ? projects.lockForTokenSettlement(projectId)
                 : projects.find(projectId, true);
-        authorize(projectId, subjectId, Permission.PROJECT_READ, ProjectConverter.row(project));
+        authorize(Permission.PROJECT_READ, ProjectConverter.row(project), projects.role(projectId, subjectId));
         return subjectId;
     }
 
     /**
      * 统一校验各类项目锁下的成员关系、归档状态与角色权限。
      *
-     * @param projectId 请求的项目标识。
-     * @param subjectId 登录主体。
      * @param permission 所需权限。
      * @param project 当前事务读取的项目。
+     * @param membership 本次读取的真实主体角色。
      * @return 带成员角色的活动项目。
      */
     private ProjectRow authorize(
-            String projectId,
-            String subjectId,
             Permission permission,
-            Optional<ProjectRow> project) {
+            Optional<ProjectRow> project,
+            Optional<ProjectRole> membership) {
         // 先校验成员关系，私有项目越权始终为 403，不泄露其资产或配额。
-        var role =
-                projects.role(projectId, subjectId)
-                        .orElseThrow(() -> new HubException(ErrorCode.FORBIDDEN, "没有访问该项目的权限"));
+        var role = membership.orElseThrow(() -> new HubException(ErrorCode.FORBIDDEN, "没有访问该项目的权限"));
 
         if (project.isEmpty() || project.get().isArchived()) {
             throw new HubException(ErrorCode.NOT_FOUND, "项目不存在或已归档");

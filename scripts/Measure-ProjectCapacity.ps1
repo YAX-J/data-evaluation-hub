@@ -54,9 +54,11 @@ function Invoke-CapacityStage {
                     if (!$sync.SignalAndWait(30000, $cancel.Token)) { throw '并发线程未全部就绪' }
                     $measuring = $phase -eq 'measure'
                     $seconds = if ($measuring) { $using:DurationSeconds } else { $using:WarmupSeconds }
-                    $clock = [Diagnostics.Stopwatch]::StartNew()
-                    if ($measuring) { $start = [Diagnostics.Stopwatch]::GetTimestamp() }
-                    while (!$cancel.IsCancellationRequested -and $clock.Elapsed.TotalSeconds -lt $seconds) {
+                    # 循环与验收共用同一时间戳，避免最后一次请求恰好到达边界时被判定为未跑满。
+                    $phaseStart = [Diagnostics.Stopwatch]::GetTimestamp()
+                    if ($measuring) { $start = $phaseStart }
+                    while (!$cancel.IsCancellationRequested -and
+                        [Diagnostics.Stopwatch]::GetElapsedTime($phaseStart).TotalSeconds -lt $seconds) {
                         $request = [Diagnostics.Stopwatch]::StartNew()
                         try {
                             $snapshot = Read-ProjectOperationsSnapshot -Reader $reader

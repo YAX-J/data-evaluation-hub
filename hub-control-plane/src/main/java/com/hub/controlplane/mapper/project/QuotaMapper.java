@@ -68,15 +68,17 @@ public interface QuotaMapper extends BaseMapper<QuotaReservationEntity> {
             @Param("reservationId") String reservationId);
 
     /**
-     * 写入业务已完成校验并生成标识的实体。
+     * 一次请求写入预占并用实际插入的记录生成审计，缩短项目锁持有时间。
      *
      * @param projectId 项目隔离标识。
      * @param entity 本服务数据库实体。
-     * @return 受影响行数。
+     * @param eventId 预占审计标识。
+     * @return 追加审计的行数。
      */
-    int insert(
+    int insertWithAudit(
             @Param("projectId") String projectId,
-            @Param("entity") QuotaReservationEntity entity);
+            @Param("entity") QuotaReservationEntity entity,
+            @Param("eventId") String eventId);
 
     /**
      * 只更新预占结算行，多表累计由业务事务编排。

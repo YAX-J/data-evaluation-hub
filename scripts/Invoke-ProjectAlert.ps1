@@ -14,7 +14,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $lock = $null
-$delivered = 0
+$receipts = [Collections.Generic.List[object]]::new()
 $exitCode = 4
 $stage = 'CONFIG'
 
@@ -54,9 +54,19 @@ function Send-PendingTransition {
         $payload | ConvertTo-Json -Compress -Depth 4
     ) -MaximumRedirection 0 -TimeoutSec 10 -SkipHttpErrorCheck
     if ($response.StatusCode -lt 200 -or $response.StatusCode -ge 300) { throw '接收端未确认' }
+    $acceptedUtc = [datetimeoffset]::UtcNow.ToString('o')
     $State.Active = $after
     $State.Pending = $null
     Save-DeliveryState $Path $State
+    # 只保留本轮已持久化的 HTTP 接收凭据，不输出接收端返回的正文、地址或认证信息。
+    return [ordered]@{
+        EventId = $id
+        CheckedUtc = $payload.checkedUtc
+        AcceptedUtc = $acceptedUtc
+        HttpStatus = [int]$response.StatusCode
+        Opened = $payload.opened
+        Resolved = $payload.resolved
+    }
 }
 
 try {
@@ -91,8 +101,7 @@ try {
     # 上一次若在接收确认之前中断，则用同一个事件 ID 重投，再判断最新样本。
     if ($null -ne $state.Pending) {
         $stage = 'RETRY'
-        Send-PendingTransition $state $destination $path
-        $delivered++
+        $receipts.Add((Send-PendingTransition $state $destination $path))
     }
     $stage = 'PROBE'
     $reading = & "$PSScriptRoot/Test-ProjectOperations.ps1" -Gateway $Gateway -ProjectId $ProjectId
@@ -109,16 +118,19 @@ try {
         $stage = 'DELIVERY'
         $state.Pending = @{ Id = [guid]::NewGuid().ToString('N'); CheckedUtc = $sample.CheckedUtc; Active = $active }
         Save-DeliveryState $path $state
-        Send-PendingTransition $state $destination $path
-        $delivered++
+        $receipts.Add((Send-PendingTransition $state $destination $path))
     }
     $exitCode = $probeCode
-    [ordered]@{ Project = $ProjectId; Status = $sample.Status; Delivered = $delivered; Active = $active } |
-        ConvertTo-Json -Compress
+    [ordered]@{
+        Project = $ProjectId; Status = $sample.Status; Delivered = $receipts.Count
+        Active = $active; Receipts = $receipts.ToArray()
+    } | ConvertTo-Json -Depth 5 -Compress
 } catch {
     # HTTP 异常可能含接收端地址及其查询参数，只公开失败阶段。
-    [ordered]@{ Project = $ProjectId; Status = 'ERROR'; Stage = $stage; Delivered = $delivered } |
-        ConvertTo-Json -Compress
+    [ordered]@{
+        Project = $ProjectId; Status = 'ERROR'; Stage = $stage
+        Delivered = $receipts.Count; Receipts = $receipts.ToArray()
+    } | ConvertTo-Json -Depth 5 -Compress
 } finally {
     if ($lock) { $lock.Dispose() }
 }

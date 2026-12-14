@@ -32,6 +32,13 @@
         SELECT * FROM projects WHERE project_id=#{projectId} <if test="lock">FOR UPDATE</if>
     </select>
 
+    <!-- 读请求合并项目与角色查询，保留归档标记交由授权服务处理。 -->
+    <select id="findMemberProject" resultMap="ProjectEntityMap">
+        SELECT p.project_id, p.name, p.description, p.created_at, p.archived, m.role
+        FROM projects p JOIN project_members m ON m.project_id=p.project_id
+        WHERE p.project_id=#{projectId} AND m.subject_id=#{subjectId}
+    </select>
+
     <!-- 预占互斥；只结算 Token 的请求可共享项目键。治理写操作仍使用 FOR UPDATE。 -->
     <select id="lockForReservation" resultMap="ProjectEntityMap">
         SELECT * FROM projects WHERE project_id=#{projectId} FOR NO KEY UPDATE

@@ -5,6 +5,7 @@ import com.hub.controlplane.service.auth.InternalScope;
 import com.hub.controlplane.service.auth.InternalServiceGuard;
 import com.hub.controlplane.service.auth.SessionCsrfService;
 import com.hub.controlplane.service.project.ProjectAccessService;
+import com.hub.controlplane.service.project.QuotaReservationAdmission;
 import com.hub.controlplane.service.project.QuotaService;
 import com.hub.core.dto.auth.AuthorizationRequest;
 import com.hub.core.dto.project.QuotaReservationRequest;
@@ -45,6 +46,9 @@ public class InternalAuthorizationController {
 
     /** 事务性资源预占。 */
     private final QuotaService quotas;
+
+    /** 仅预占入口在开启事务前排队，结算不受此队列影响。 */
+    private final QuotaReservationAdmission admission;
 
     /**
      * 业务服务验证原始用户会话和项目权限，不接受外部主体或角色字段。
@@ -91,7 +95,7 @@ public class InternalAuthorizationController {
         guard.require(InternalScope.QUOTA, caller, token);
         csrf.verify(request);
 
-        return quotas.reserve(projectId, body);
+        return admission.reserve(projectId, body);
     }
 
     /**

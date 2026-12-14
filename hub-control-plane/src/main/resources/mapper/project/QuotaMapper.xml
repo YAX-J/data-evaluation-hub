@@ -76,11 +76,17 @@
         FOR UPDATE
     </select>
 
-    <!-- 写入业务已完成校验并生成标识的实体。 -->
-    <insert id="insert">
-        INSERT INTO quota_reservations(reservation_id,project_id,subject_id,
-        request_key,storage_bytes,tokens,month,permission)
-        VALUES (#{entity.id},#{projectId},#{entity.subjectId},#{entity.requestKey},#{entity.storageBytes},#{entity.tokens},#{entity.month},#{entity.permission})
+    <!-- 只从本次插入结果追加审计，避免持有项目锁期间再发一次数据库请求。 -->
+    <insert id="insertWithAudit">
+        WITH reserved AS (
+            INSERT INTO quota_reservations(reservation_id, project_id, subject_id, request_key,
+                                           storage_bytes, tokens, month, permission)
+            VALUES (#{entity.id}, #{projectId}, #{entity.subjectId}, #{entity.requestKey},
+                    #{entity.storageBytes}, #{entity.tokens}, #{entity.month}, #{entity.permission})
+            RETURNING project_id, subject_id, reservation_id
+        )
+        INSERT INTO project_audit_events(event_id, project_id, subject_id, action, resource_id)
+        SELECT #{eventId}, project_id, subject_id, 'QUOTA_RESERVED', reservation_id FROM reserved
     </insert>
 
     <!-- 只更新预占结算行，多表累计由业务事务编排。 -->

@@ -143,9 +143,9 @@ public class QuotaServiceImpl implements QuotaService {
                         false,
                         null,
                         null);
-        quotas.insert(value.getProjectId(), QuotaConverter.entity(value));
-        projects.audit(
-                projectId, UUID.randomUUID().toString(), subject, "QUOTA_RESERVED", value.getId());
+        if (quotas.insertWithAudit(projectId, QuotaConverter.entity(value), UUID.randomUUID().toString()) != 1) {
+            throw new HubException(ErrorCode.SERVICE_UNAVAILABLE, "预占审计写入失败");
+        }
 
         return view(value);
     }

@@ -51,7 +51,7 @@ class ProjectAccessServiceTest {
     void verifiesEveryPermissionForEachRole(ProjectRole role) {
         var subject = UserAccount.builder().id("u").enabled(true).platformAdmin(true).build();
         when(accounts.current()).thenReturn(subject);
-        when(projects.find("p", false))
+        when(projects.findMemberProject("p", "u"))
                 .thenReturn(
                         Optional.of(
                                 ProjectConverter.entity(
@@ -60,9 +60,8 @@ class ProjectAccessServiceTest {
                                                 "项目",
                                                 "",
                                                 OffsetDateTime.now(),
-                                                null,
+                                                role,
                                                 false))));
-        when(projects.role("p", "u")).thenReturn(Optional.of(role));
         var expected =
                 switch (role) {
                     case PROJECT_ADMIN ->
@@ -116,8 +115,7 @@ class ProjectAccessServiceTest {
                                 .enabled(true)
                                 .platformAdmin(true)
                                 .build());
-        when(projects.find("private", false)).thenReturn(Optional.empty());
-        when(projects.role("private", "admin")).thenReturn(Optional.empty());
+        when(projects.findMemberProject("private", "admin")).thenReturn(Optional.empty());
         assertEquals(
                 ErrorCode.FORBIDDEN,
                 assertThrows(
@@ -130,13 +128,8 @@ class ProjectAccessServiceTest {
     @Test
     void rejectsArchivedProject() {
         when(accounts.current()).thenReturn(UserAccount.builder().id("u").build());
-        when(projects.find("p", false))
-                .thenReturn(
-                        Optional.of(
-                                ProjectConverter.entity(
-                                        new ProjectRow(
-                                                "p", "项目", "", OffsetDateTime.now(), null, true))));
-        when(projects.role("p", "u")).thenReturn(Optional.of(ProjectRole.PROJECT_ADMIN));
+        var archived = new ProjectRow("p", "项目", "", OffsetDateTime.now(), ProjectRole.PROJECT_ADMIN, true);
+        when(projects.findMemberProject("p", "u")).thenReturn(Optional.of(ProjectConverter.entity(archived)));
         assertEquals(
                 ErrorCode.NOT_FOUND,
                 assertThrows(HubException.class, () -> access.require("p", Permission.PROJECT_READ))

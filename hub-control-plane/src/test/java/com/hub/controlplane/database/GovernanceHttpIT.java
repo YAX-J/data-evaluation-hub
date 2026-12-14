@@ -14,7 +14,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.hub.clients.eval.EvaluationClient;
 import com.hub.clients.pipeline.PipelineClient;
 import com.hub.controlplane.config.GovernanceSecurityConfiguration;
+import com.hub.controlplane.config.GovernanceProperties;
 import com.hub.controlplane.config.MybatisPlusConfiguration;
+import com.hub.controlplane.config.SessionDatabaseFailureFilter;
 import com.hub.controlplane.config.SdkTokenProperties;
 import com.hub.controlplane.config.TaskExecutionConfiguration;
 import com.hub.controlplane.config.VaultProperties;
@@ -40,6 +42,7 @@ import com.hub.controlplane.service.impl.credential.CredentialServiceImpl;
 import com.hub.controlplane.service.impl.project.OverviewServiceImpl;
 import com.hub.controlplane.service.impl.project.ProjectServiceImpl;
 import com.hub.controlplane.service.impl.project.QuotaServiceImpl;
+import com.hub.controlplane.service.project.QuotaReservationAdmission;
 import com.hub.controlplane.service.impl.registry.PluginServiceImpl;
 import com.hub.controlplane.service.impl.task.TaskServiceImpl;
 import com.hub.controlplane.service.project.ProjectAccessService;
@@ -102,7 +105,6 @@ import org.springframework.transaction.support.TransactionTemplate;
         webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = {
             "hub.clients.enabled=false",
-            "spring.datasource.hikari.maximum-pool-size=5",
             // 本测试在上下文关闭前删除专用 Schema，避免整分钟清理线程与拆库并发。
             "spring.session.jdbc.cleanup-cron=-",
             "hub.governance.secure-cookies=false",
@@ -122,6 +124,9 @@ import org.springframework.transaction.support.TransactionTemplate;
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class GovernanceHttpIT {
+
+    /** 仅对控制面应用池注入测试套接字，独立 JDBC 观察连接始终直连。 */
+    private static final boolean NETWORK_CUT = Boolean.parseBoolean(System.getenv("HUB_IT_NETWORK_CUT"));
 
     /** 测试专用初始密码，不进入响应。 */
     private static final String PASSWORD = "Only-for-integration-tests-2026";
@@ -178,6 +183,10 @@ class GovernanceHttpIT {
     @Autowired
     private MeterRegistry metrics;
 
+    /** 读取运行中的真实预占并发上限，避免报告与启动参数脱节。 */
+    @Autowired
+    private GovernanceProperties governance;
+
     /**
      * 只在显式配置的专用测试数据库创建随机 Schema。
      *
@@ -205,9 +214,13 @@ class GovernanceHttpIT {
         }
         registry.add(
                 "spring.datasource.url",
-                () -> url + (url.contains("?") ? "&" : "?") + "currentSchema=" + SCHEMA);
+                () -> url + (url.contains("?") ? "&" : "?") + "currentSchema=" + SCHEMA
+                        + (NETWORK_CUT ? "&socketFactory=" + DrillSocketFactory.class.getName() : ""));
         registry.add("spring.datasource.username", () -> user);
         registry.add("spring.datasource.password", () -> password);
+        int size = Integer.parseInt(System.getenv().getOrDefault("HUB_IT_STAIR_POOL", "5"));
+        assertTrue(size >= 2 && size <= 32, "阶梯压测连接池须在 2 到 32 之间");
+        registry.add("HUB_CONTROL_DB_POOL_SIZE", () -> size);
         registry.add("spring.datasource.hikari.connection-init-sql", () -> "SET application_name = '" + SCHEMA + "'");
         registry.add("spring.flyway.default-schema", () -> SCHEMA);
         registry.add("spring.flyway.schemas", () -> SCHEMA);
@@ -754,14 +767,17 @@ class GovernanceHttpIT {
     }
 
     /**
-     * 持有项目行锁，令同时到达的写请求占满五个连接。观测到两层等待后立即释放并核对幂等性。
+     * 持有多个项目的行锁，避免单项目事务外排队掩盖连接池等待。释放后分项目核对同键幂等性。
      *
      * @throws Exception 锁、连接池或真实 HTTP 行为异常。
      */
     @Test
     void distinguishesProjectLockFromPoolQueue() throws Exception {
-        String project = project();
-        int writers = pool.getMaximumPoolSize() + 1;
+        var projects = new ArrayList<String>();
+        for (int index = 0; index <= pool.getMaximumPoolSize(); index++) {
+            projects.add(project());
+        }
+        String project = projects.getFirst();
         try (var observer = connection();
                 var probe = new PoolContentionProbe(observer, SCHEMA, pool, metrics);
                 var executor = Executors.newVirtualThreadPerTaskExecutor();
@@ -769,16 +785,21 @@ class GovernanceHttpIT {
             blocker.setAutoCommit(false);
             var requests = new ArrayList<Future<String>>();
             boolean observed = false;
-            String initialVersion;
+            String initialVersion = null;
             try (var statement = blocker.prepareStatement(
                     "SELECT xmin::text FROM projects WHERE project_id = ? FOR UPDATE")) {
-                statement.setString(1, project);
-                try (var result = statement.executeQuery()) {
-                    assertTrue(result.next());
-                    initialVersion = result.getString(1);
+                for (String target : projects) {
+                    statement.setString(1, target);
+                    try (var result = statement.executeQuery()) {
+                        assertTrue(result.next());
+                        if (target.equals(project)) {
+                            initialVersion = result.getString(1);
+                        }
+                    }
                 }
-                for (int i = 0; i < writers; i++) {
-                    requests.add(executor.submit(() -> reserveTokens(admin, project, "same-key")));
+                for (String target : projects) {
+                    requests.add(executor.submit(() -> reserveTokens(admin, target, "same-key")));
+                    requests.add(executor.submit(() -> reserveTokens(admin, target, "same-key")));
                 }
                 long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
                 while (System.nanoTime() < deadline) {
@@ -793,12 +814,15 @@ class GovernanceHttpIT {
                 blocker.rollback();
             }
             var ids = new HashSet<String>();
-            for (var request : requests) {
-                ids.add(request.get(15, TimeUnit.SECONDS));
+            for (int index = 0; index < projects.size(); index++) {
+                String target = projects.get(index);
+                String id = requests.get(index * 2).get(15, TimeUnit.SECONDS);
+                assertEquals(id, requests.get(index * 2 + 1).get(15, TimeUnit.SECONDS));
+                assertTrue(ids.add(id));
+                settleTokens(admin, target, id);
+                checkUsage(target, 1);
+                checkSettlementAudits(target, id, 1);
             }
-            assertEquals(1, ids.size());
-            settleTokens(admin, project, ids.iterator().next());
-            checkUsage(project, 1);
             // 只有 Token 发生变化，项目行锁仍然生效，但不应再物理更新同一行的存储总量。
             try (var statement = observer.prepareStatement("SELECT xmin::text FROM projects WHERE project_id = ?")) {
                 statement.setString(1, project);
@@ -946,27 +970,214 @@ class GovernanceHttpIT {
     }
 
     /**
-     * 通知外部演练脚本并核实实例启动时间已改变。观察连接独立于应用池，不替应用刷新旧连接。
+     * 停库和主备切换须观察到新实例，应用断链须确认原实例始终未重启。
      *
      * @throws Exception 未观察到实例重新启动或无法重新连接。
      */
     private void awaitPostgresRestart() throws Exception {
+        int outageSeconds = Integer.parseInt(System.getenv().getOrDefault("HUB_IT_OUTAGE_SECONDS", "0"));
+        assertTrue(outageSeconds == 0 || outageSeconds >= 10 && outageSeconds <= 120);
+        // 另建待结算预占，验证停库窗口中的写请求没有被后台延迟执行。
+        String project = outageSeconds > 0 ? project() : null;
+        String pending = outageSeconds > 0 ? reserveTokens(admin, project, "outage") : null;
+        if (outageSeconds > 0) {
+            try (var probe = browser()) {
+                assertEquals("UP", expect(200, health(probe, "readiness")).required("status").asText());
+            }
+        }
+        try (var alerts = NETWORK_CUT ? new AlertDeliveryDrill(port, project) : null) {
+            exerciseDatabaseRecovery(project, pending, outageSeconds, alerts);
+        }
+    }
+
+    /**
+     * 执行指定故障，在应用重新就绪后核对业务和通知投递。
+     *
+     * @param project 专用项目，快速重启时为空。
+     * @param pending 未结算预占，快速重启时为空。
+     * @param outageSeconds 最短不可用时长。
+     * @param alerts 仅应用断链演练使用的通知接收器。
+     * @throws Exception 故障、业务恢复或通知核对失败。
+     */
+    private void exerciseDatabaseRecovery(
+            String project,
+            String pending,
+            int outageSeconds,
+            AlertDeliveryDrill alerts) throws Exception {
+        String session = NETWORK_CUT
+                ? ((CookieManager) admin.cookieHandler().orElseThrow()).getCookieStore().getCookies().stream()
+                        .filter(cookie -> cookie.getName().equals("HUB_SESSION"))
+                        .findFirst().orElseThrow().getValue()
+                : null;
         var original = postgresStartTime();
-        System.out.println("CONTROL_RESTART_READY");
+        if (!NETWORK_CUT) {
+            System.out.println("CONTROL_RESTART_READY");
+        }
+        if (outageSeconds > 0) {
+            try {
+                if (NETWORK_CUT) {
+                    int closed = DrillSocketFactory.disconnect();
+                    assertTrue(closed > 0, "未断开任何应用连接");
+                    assertEquals(original, postgresStartTime());
+                    System.out.println("CONTROL_NETWORK_CLOSED " + closed);
+                }
+                verifyUnavailable(project, pending, outageSeconds);
+                if (NETWORK_CUT) {
+                    alerts.sample(session, true, false);
+                    alerts.sample(session, true, true);
+                    assertEquals(original, postgresStartTime());
+                }
+            } finally {
+                if (NETWORK_CUT) {
+                    DrillSocketFactory.reconnect();
+                } else {
+                    System.out.println("CONTROL_OUTAGE_FINISHED");
+                }
+            }
+        }
         long start = System.nanoTime();
         while (System.nanoTime() - start < TimeUnit.SECONDS.toNanos(45)) {
             Thread.sleep(200);
             try {
-                if (postgresStartTime().isAfter(original)) {
-                    long elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
-                    System.out.println("CONTROL_RESTART_OBSERVED_MS " + elapsed);
-                    return;
+                var observed = postgresStartTime();
+                if (NETWORK_CUT) {
+                    assertEquals(original, observed);
+                } else if (!observed.isAfter(original)) {
+                    continue;
                 }
             } catch (SQLException unavailable) {
-                // 停机窗口内允许观察连接失败，恢复后的首次业务请求仍须直接成功。
+                // 停机窗口内允许观察连接失败，应用重新就绪后首次业务请求仍须直接成功。
+                continue;
             }
+            long elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+            System.out.println("CONTROL_RESTART_OBSERVED_MS " + elapsed);
+            if (outageSeconds > 0) {
+                awaitControlReadiness(start);
+                String standby = System.getenv("HUB_IT_STANDBY_PORT");
+                if (standby != null) {
+                    // 从实际应用池验证连接目标与可写性，不以管理命令成功代替业务切换。
+                    try (var db = pool.getConnection();
+                            var sql = db.createStatement();
+                            var result = sql.executeQuery("SELECT inet_server_port(), pg_is_in_recovery()")) {
+                        assertTrue(result.next());
+                        assertEquals(Integer.parseInt(standby), result.getInt(1));
+                        assertFalse(result.getBoolean(2));
+                    }
+                    System.out.println("CONTROL_STANDBY_WRITABLE");
+                }
+                String path = "/api/v1/projects/" + project + "/quota";
+                var usage = expect(200, send(admin, "GET", path, null, false, false));
+                assertEquals(0, usage.required("monthlyTokensUsed").longValue());
+                assertEquals(2, usage.required("monthlyTokensReserved").longValue());
+                checkSettlementAudits(project, pending, 0);
+                settleTokens(admin, project, pending);
+                settleTokens(admin, project, pending);
+                checkUsage(project, 1);
+                checkSettlementAudits(project, pending, 1);
+                long recovered = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+                System.out.println("CONTROL_OUTAGE_RECOVERED_MS " + recovered);
+                if (NETWORK_CUT) {
+                    alerts.sample(session, false, false);
+                }
+            }
+            return;
         }
         throw new AssertionError("未观察到临时 PostgreSQL 实例重启");
+    }
+
+    /**
+     * 以无会话探针读取应用健康组，避免把业务登录状态混入就绪判定。
+     *
+     * @param probe 独立探针客户端。
+     * @param group 存活或就绪组。
+     * @return 原始健康响应。
+     * @throws Exception 请求失败。
+     */
+    private HttpResponse<String> health(HttpClient probe, String group) throws Exception {
+        return send(probe, "GET", "/actuator/health/" + group, null, false, false);
+    }
+
+    /**
+     * 数据库主进程可连接时池内连接未必已经补齐，只轮询真实就绪端点，不重试业务写入。
+     *
+     * @param start 请求启动数据库的单调时钟起点。
+     * @throws Exception 超出恢复时限或收到非预期响应。
+     */
+    private void awaitControlReadiness(long start) throws Exception {
+        int rejected = 0;
+        try (var probe = browser()) {
+            while (System.nanoTime() - start < TimeUnit.SECONDS.toNanos(45)) {
+                var response = health(probe, "readiness");
+                if (response.statusCode() == 200) {
+                    assertEquals("UP", expect(200, response).required("status").asText());
+                    long ready = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+                    assertTrue(ready <= 45_000, "控制面就绪超时");
+                    System.out.println("CONTROL_READY_MS " + ready);
+                    System.out.println("CONTROL_READY_REJECTIONS " + rejected);
+                    return;
+                }
+                assertEquals("DOWN", expect(503, response).required("status").asText());
+                rejected++;
+                Thread.sleep(200);
+            }
+        }
+        throw new AssertionError("数据库恢复后控制面未在 45 秒内就绪");
+    }
+
+    /**
+     * 外部脚本停库后反复并发读配额和提交结算，确认所有请求都在客户端超时前返回安全的不可用错误。
+     *
+     * @param project 新项目。
+     * @param pending 停机前未结算的预占标识。
+     * @param seconds 至少持续的停库秒数。
+     * @throws Exception 没有实际停库、响应不符合约定或出现超时。
+     */
+    private void verifyUnavailable(String project, String pending, int seconds) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
+        while (!NETWORK_CUT) {
+            Thread.sleep(200);
+            try {
+                postgresStartTime();
+                assertTrue(System.nanoTime() < deadline, "未观察到临时数据库停机");
+            } catch (SQLException unavailable) {
+                assertTrue(unavailable.getSQLState().startsWith("08") || unavailable.getSQLState().startsWith("57P0"));
+                break;
+            }
+        }
+        var read = "/api/v1/projects/" + project + "/quota";
+        var write = "/internal/v1/projects/" + project + "/quota-reservations/" + pending + "/settle";
+        var body = Map.of("storageBytes", 0, "tokens", 1);
+        int rounds = 0;
+        long longest = 0;
+        long begin = System.nanoTime();
+        try (var executor = Executors.newVirtualThreadPerTaskExecutor(); var probe = browser()) {
+            var readiness = executor.submit(() -> health(probe, "readiness"));
+            assertEquals("UP", expect(200, health(probe, "liveness")).required("status").asText());
+            do {
+                long sent = System.nanoTime();
+                var query = executor.submit(() -> send(admin, "GET", read, null, false, false));
+                var settle = executor.submit(() -> send(admin, "POST", write, body, true, true));
+                for (var request : List.of(query, settle)) {
+                    var response = request.get(15, TimeUnit.SECONDS);
+                    var failure = expect(503, response);
+                    assertEquals("SERVICE_UNAVAILABLE", failure.required("code").asText());
+                    assertEquals("持久化服务暂不可用", failure.required("message").asText());
+                    assertEquals("no-store", response.headers().firstValue("Cache-Control").orElseThrow());
+                }
+                longest = Math.max(longest, TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - sent));
+                rounds++;
+                Thread.sleep(200);
+            } while (rounds < 2 || System.nanoTime() - begin < TimeUnit.SECONDS.toNanos(seconds));
+            assertEquals("DOWN", expect(503, readiness.get(15, TimeUnit.SECONDS)).required("status").asText());
+        }
+        var result = Map.of(
+                "observedMs", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - begin),
+                "acquireTimeoutMs", pool.getConnectionTimeout(),
+                "validationTimeoutMs", pool.getValidationTimeout(),
+                "read503", rounds,
+                "write503", rounds,
+                "maxPairMs", longest);
+        System.out.println("CONTROL_OUTAGE " + JSON.writeValueAsString(result));
     }
 
     /**
@@ -985,23 +1196,27 @@ class GovernanceHttpIT {
     }
 
     /**
-     * 使用独立连接核对已提交的结算事件。
+     * 使用独立连接核对已提交的预占及结算审计，重放不能产生第二条预占事件。
      *
      * @param project 项目标识。
      * @param id 预占标识。
-     * @param expected 预期事件数。
+     * @param expected 预期结算事件数。
      * @throws SQLException 查询失败。
      */
     private void checkSettlementAudits(String project, String id, int expected) throws SQLException {
         try (var db = connection(); var statement = db.prepareStatement("""
-                SELECT count(*) FROM project_audit_events
-                WHERE project_id=? AND resource_id=? AND action='QUOTA_SETTLED'
+                SELECT count(*) FILTER (WHERE e.action='QUOTA_RESERVED'),
+                       count(*) FILTER (WHERE e.action='QUOTA_SETTLED')
+                FROM project_audit_events e JOIN quota_reservations r
+                    ON r.project_id=e.project_id AND r.reservation_id=e.resource_id AND r.subject_id=e.subject_id
+                WHERE e.project_id=? AND e.resource_id=?
                 """)) {
             statement.setString(1, project);
             statement.setString(2, id);
             try (var rows = statement.executeQuery()) {
                 assertTrue(rows.next());
-                assertEquals(expected, rows.getInt(1));
+                assertEquals(1, rows.getInt(1));
+                assertEquals(expected, rows.getInt(2));
             }
         }
     }
@@ -1015,30 +1230,61 @@ class GovernanceHttpIT {
     void measuresMixedQuotaTraffic() throws Exception {
         int seconds = Integer.parseInt(System.getenv().getOrDefault("HUB_IT_MIXED_SECONDS", "2"));
         assertTrue(seconds >= 1 && seconds <= 300, "混合负载时长应在 1 到 300 秒内");
+        boolean staircase = System.getenv("HUB_IT_STAIR_POOL") != null;
+        int users = staircase ? 32 : 8;
         var single = project();
-        var separate = List.of(project(), project(), project(), project());
+        var separate = staircase ? List.<String>of() : List.of(project(), project(), project(), project());
         var clients = new ArrayList<HttpClient>();
         var subjects = new HashSet<String>();
+        var names = new ArrayList<String>();
         try {
-            for (int index = 0; index < 8; index++) {
+            for (int index = 0; index < users; index++) {
                 String name = newUser();
+                names.add(name);
                 var client = browser();
                 clients.add(client);
                 login(client, name);
                 var me = expect(200, send(client, "GET", "/api/v1/auth/me", null, false, false));
                 assertTrue(subjects.add(me.required("id").asText()));
-                // 每对用户只加入同一个公共测试项目和自己负责的对照项目。
-                String role = index % 2 == 0 ? "EVALUATOR" : "VIEWER";
-                for (var project : List.of(single, separate.get(index / 2))) {
-                    var body = Map.of("email", name + "@example.test", "role", role);
-                    expect(200, send(admin, "POST", "/api/v1/projects/" + project + "/members", body, true, false));
+                addLoadMember(single, name, index);
+                if (!staircase) {
+                    addLoadMember(separate.get(index / 2), name, index);
                 }
             }
-            runMixedPhase(seconds, List.of(single), clients);
-            runMixedPhase(seconds, separate, clients);
+            if (staircase) {
+                // 使用独立项目预热。每档均从空账本开始，避免把历史记录累积混入并发差异。
+                runMixedPhase(3, List.of(single), clients.subList(0, 8));
+                for (int level : List.of(8, 16, 24, 32)) {
+                    var project = project();
+                    for (int i = 0; i < level; i++) {
+                        addLoadMember(project, names.get(i), i);
+                    }
+                    var report = runMixedPhase(seconds, List.of(project), clients.subList(0, level));
+                    System.out.println("CONTROL_STEP " + JSON.writeValueAsString(report));
+                }
+            } else {
+                for (var projects : List.of(List.of(single), separate)) {
+                    var report = runMixedPhase(seconds, projects, clients);
+                    System.out.println("CONTROL_MIXED " + JSON.writeValueAsString(report));
+                }
+            }
         } finally {
             clients.forEach(HttpClient::close);
         }
+    }
+
+    /**
+     * 通过真实管理员会话加入压测成员，授权过程不计入负载。
+     *
+     * @param project 本档项目。
+     * @param name 已登录的账号名。
+     * @param index 偶数写入，奇数只读。
+     * @throws Exception 角色授予失败。
+     */
+    private void addLoadMember(String project, String name, int index) throws Exception {
+        String role = index % 2 == 0 ? "EVALUATOR" : "VIEWER";
+        var body = Map.of("email", name + "@example.test", "role", role);
+        expect(200, send(admin, "POST", "/api/v1/projects/" + project + "/members", body, true, false));
     }
 
     /**
@@ -1047,15 +1293,20 @@ class GovernanceHttpIT {
      * @param seconds 此阶段的持续秒数。
      * @param projects 当前阶段的新项目列表。
      * @param clients 已确认主体互异的登录会话，偶数下标写入，奇数下标只读。
+     * @return 核账成功后的汇总，不含用户信息。
      * @throws Exception 业务请求、采样或账目验证失败。
      */
-    private void runMixedPhase(int seconds, List<String> projects, List<HttpClient> clients) throws Exception {
+    private Map<String, Object> runMixedPhase(int seconds, List<String> projects, List<HttpClient> clients)
+            throws Exception {
         int workers = clients.size();
         int[] settled = new int[projects.size()];
         var ready = new CountDownLatch(workers);
         var start = new CountDownLatch(1);
         var reads = new ArrayList<Long>();
         var writes = new ArrayList<Long>();
+        var admission = metrics.get("hub.quota.admission.wait").timer();
+        long initialAdmitted = admission.count();
+        double initialWait = admission.totalTime(TimeUnit.MILLISECONDS);
         try (var observer = connection();
                 var probe = new PoolContentionProbe(observer, SCHEMA, pool, metrics);
                 var executor = Executors.newVirtualThreadPerTaskExecutor()) {
@@ -1067,7 +1318,7 @@ class GovernanceHttpIT {
                 requests.add(executor.submit(() -> {
                     ready.countDown();
                     assertTrue(start.await(10, TimeUnit.SECONDS));
-                    return mixedRequests(client, project, write, seconds);
+                    return mixedRequests(client, project, write, seconds, workers / projects.size());
                 }));
             }
             assertTrue(ready.await(10, TimeUnit.SECONDS));
@@ -1109,10 +1360,20 @@ class GovernanceHttpIT {
                 report.put("writers", workers / 2);
                 report.put("reads", reads.size());
                 report.put("settlements", writes.size());
+                int limit = governance.getReservationConcurrency();
+                long admitted = admission.count() - initialAdmitted;
+                assertEquals(limit == 0 ? 0 : writes.size(), admitted);
+                report.put("reservationConcurrency", limit);
+                report.put("meanAdmissionMs", admitted == 0 ? 0.0
+                        : (admission.totalTime(TimeUnit.MILLISECONDS) - initialWait) / admitted);
                 report.put("httpRequests", reads.size() + 2L * writes.size());
-                report.put("readP95Ms", percentile95(reads));
-                report.put("reserveAndSettleP95Ms", percentile95(writes));
-                System.out.println("CONTROL_MIXED " + JSON.writeValueAsString(report));
+                reads.sort(Long::compareTo);
+                writes.sort(Long::compareTo);
+                report.put("readP95Ms", percentile(reads, 95));
+                report.put("reserveAndSettleP95Ms", percentile(writes, 95));
+                report.put("readP99Ms", percentile(reads, 99));
+                report.put("reserveAndSettleP99Ms", percentile(writes, 99));
+                return report;
             } finally {
                 requests.forEach(request -> request.cancel(true));
             }
@@ -1126,10 +1387,16 @@ class GovernanceHttpIT {
      * @param project 独立项目。
      * @param write 是否为写线程。
      * @param seconds 持续时间，单位秒。
+     * @param reservationLimit 每个项目同时预占的 Token 上限。
      * @return 每次操作的纳秒耗时。
      * @throws Exception 任一请求、状态或计量不符合预期。
      */
-    private List<Long> mixedRequests(HttpClient client, String project, boolean write, int seconds) throws Exception {
+    private List<Long> mixedRequests(
+            HttpClient client,
+            String project,
+            boolean write,
+            int seconds,
+            int reservationLimit) throws Exception {
         var times = new ArrayList<Long>();
         long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(seconds);
         while (System.nanoTime() < end && !Thread.currentThread().isInterrupted()) {
@@ -1141,7 +1408,7 @@ class GovernanceHttpIT {
                 var quota = expect(200, send(client, "GET", path, null, false, false));
                 long reserved = quota.required("monthlyTokensReserved").longValue();
                 // 每个写线程至多持有一笔两 Token 预占。
-                assertTrue(reserved >= 0 && reserved <= 8 && reserved % 2 == 0);
+                assertTrue(reserved >= 0 && reserved <= reservationLimit && reserved % 2 == 0);
             }
             times.add(System.nanoTime() - began);
         }
@@ -1191,14 +1458,14 @@ class GovernanceHttpIT {
     }
 
     /**
-     * 汇总各线程耗时，用最近秩计算整体 P95。
+     * 按最近秩计算全部工作线程的耗时分位数。
      *
-     * @param times 非空纳秒耗时样本。
+     * @param times 升序排列的非空纳秒耗时样本。
+     * @param rank 百分位数。
      * @return 向上取整的毫秒数。
      */
-    private static long percentile95(List<Long> times) {
-        times.sort(Long::compareTo);
-        return (long) Math.ceil(times.get((int) Math.ceil(times.size() * 0.95) - 1) / 1_000_000.0);
+    private static long percentile(List<Long> times, int rank) {
+        return (long) Math.ceil(times.get((int) Math.ceil(times.size() * (rank / 100.0)) - 1) / 1_000_000.0);
     }
 
     /**
@@ -2486,6 +2753,7 @@ class GovernanceHttpIT {
     @Import({
         MybatisPlusConfiguration.class,
         GovernanceSecurityConfiguration.class,
+        SessionDatabaseFailureFilter.class,
         AuthController.class,
         SdkSessionController.class,
         SdkTokenService.class,
@@ -2498,6 +2766,7 @@ class GovernanceHttpIT {
         ProjectServiceImpl.class,
         ProjectAccessService.class,
         QuotaServiceImpl.class,
+        QuotaReservationAdmission.class,
         SessionCsrfService.class,
         InternalServiceGuard.class,
         LoginThrottleService.class,

@@ -73,10 +73,16 @@ test('项目告警隔离、去重、失联保留、失败重投及恢复通知',
     return JSON.parse(result.stdout);
   }
 
-  await sample(0);
+  assert.deepEqual((await sample(0)).Receipts, []);
   assert.equal(events.length, 0);
   alerts = ['TOKEN_OVERAGE', 'FEEDBACK_FAILURE'];
-  await sample(2);
+  const opened = await sample(2);
+  assert.equal(opened.Receipts.length, 1);
+  assert.equal(opened.Receipts[0].EventId, events[0].body.eventId);
+  assert.equal(opened.Receipts[0].HttpStatus, 204);
+  assert.deepEqual(opened.Receipts[0].Opened, events[0].body.opened);
+  assert.deepEqual(opened.Receipts[0].Resolved, []);
+  assert.ok(Date.parse(opened.Receipts[0].AcceptedUtc) >= Date.parse(opened.Receipts[0].CheckedUtc));
   assert.deepEqual(events[0].body.opened, ['FEEDBACK_FAILURE', 'TOKEN_OVERAGE']);
   alerts.reverse();
   await sample(2);
@@ -95,10 +101,15 @@ test('项目告警隔离、去重、失联保留、失败重投及恢复通知',
   assert.equal((await sample(4)).Stage, 'DELIVERY');
   assert.equal(redirected, false);
   responseCode = 503;
-  assert.equal((await sample(4)).Stage, 'RETRY');
+  const rejected = await sample(4);
+  assert.equal(rejected.Stage, 'RETRY');
+  assert.deepEqual(rejected.Receipts, []);
   responseCode = 204;
   alerts = [];
-  assert.equal((await sample(0)).Delivered, 2);
+  const recovered = await sample(0);
+  assert.equal(recovered.Delivered, 2);
+  assert.deepEqual(recovered.Receipts.map((r) => r.EventId), events.slice(5).map((e) => e.body.eventId));
+  assert.deepEqual(recovered.Receipts.map((r) => r.Resolved), events.slice(5).map((e) => e.body.resolved));
   assert.equal(events.length, 7);
   assert.deepEqual(events[3].body, events[4].body);
   assert.deepEqual(events[3].body, events[5].body);

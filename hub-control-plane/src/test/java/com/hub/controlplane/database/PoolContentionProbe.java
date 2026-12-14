@@ -65,6 +65,9 @@ final class PoolContentionProbe implements AutoCloseable {
     /** 至少有一个线程等待借用连接的采样次数。 */
     private int pendingSamples;
 
+    /** 所有采样点等待线程数之和，含零排队采样。 */
+    private long pendingTotal;
+
     /** 同时等待数据库锁的会话峰值。 */
     private int waitingPeak;
 
@@ -117,6 +120,7 @@ final class PoolContentionProbe implements AutoCloseable {
      */
     boolean sample() throws SQLException {
         int pending = pool.getThreadsAwaitingConnection();
+        pendingTotal += pending;
         pendingPeak = Math.max(pendingPeak, pending);
         activePeak = Math.max(activePeak, pool.getActiveConnections());
         if (pending > 0) {
@@ -164,6 +168,7 @@ final class PoolContentionProbe implements AutoCloseable {
         result.put("activePeak", activePeak);
         result.put("pendingPeak", pendingPeak);
         result.put("pendingSamples", pendingSamples);
+        result.put("meanPending", samples == 0 ? null : (double) pendingTotal / samples);
         result.put("acquisitions", count);
         result.put("meanAcquireMs", count == 0 ? null : millis / count);
         result.put("acquireTimeouts", (long) (timeouts.count() - initialTimeouts));

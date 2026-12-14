@@ -128,3 +128,41 @@ foreach ($change in @(
     Assert-VerificationRejection { Read-ControlContentionEvidence $root $start 2 } $change[2]
 }
 Write-Host '控制面压测证据、账目、时长和超时检查通过。'
+
+# 阶梯演练独立核验池大小、负载顺序、尾延迟与逐项目账目，不能当作常规验收证据。
+$levels = foreach ($users in 8,16,24,32) {
+    $sample = $phase + @{
+        meanPending = 0.25; projects = 1; settledPerProject = @(4)
+        reservationConcurrency = 2; meanAdmissionMs = 0.4
+        readP99Ms = 6; reserveAndSettleP99Ms = 13
+    }
+    $sample.poolCapacity = 10
+    $sample.distinctUsers = $users
+    $sample.readers = [int]($users / 2)
+    $sample.writers = $sample.readers
+    "CONTROL_STEP $($sample | ConvertTo-Json -Compress)"
+}
+$stairs = @"
+<testsuite name="$control" tests="1" failures="0" errors="0">
+<testcase classname="$control" name="measuresMixedQuotaTraffic">
+<system-out>$($levels -join [Environment]::NewLine)</system-out></testcase>
+</testsuite>
+"@
+Set-Content -LiteralPath $controlReport -Value $stairs
+$result = Read-ControlContentionEvidence $root $start 2 10
+if ($result.Steps.Count -ne 4 -or $result.Steps[3].distinctUsers -ne 32 -or
+    ($result | ConvertTo-Json -Depth 5) -match 'private') { throw '阶梯报告异常' }
+Assert-VerificationRejection { Read-ControlContentionEvidence $root $start 2 } '断连恢复'
+Assert-VerificationRejection { Read-ControlContentionEvidence $root $start 2 5 } '连接池'
+foreach ($change in @(
+        @($levels[2], '', '阶段记录'),
+        @('"distinctUsers":32', '"distinctUsers":24', '独立用户'),
+        @('"meanPending":0.25', '"meanPending":2', '排队'),
+        @('"reservationConcurrency":2', '"reservationConcurrency":0', '预占并发'),
+        @('"meanAdmissionMs":0.4', '"meanAdmissionMs":-1', '数值'),
+        @('"reserveAndSettleP99Ms":13', '"reserveAndSettleP99Ms":8', '分位数'),
+        @('"writers":16', '"writers":15', '结算'))) {
+    Set-Content -LiteralPath $controlReport -Value $stairs.Replace($change[0], $change[1])
+    Assert-VerificationRejection { Read-ControlContentionEvidence $root $start 2 10 } $change[2]
+}
+Write-Host '阶梯压测池大小、负载顺序与尾延迟检查通过。'

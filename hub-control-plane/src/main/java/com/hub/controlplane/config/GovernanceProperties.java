@@ -1,5 +1,7 @@
 package com.hub.controlplane.config;
 
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -13,6 +15,11 @@ import org.springframework.validation.annotation.Validated;
 @Validated
 @ConfigurationProperties("hub.governance")
 public class GovernanceProperties {
+
+    /** 同实例同项目的内部 HTTP 预占事务并发上限，零表示不在事务外排队。 */
+    @Min(0)
+    @Max(32)
+    private int reservationConcurrency = 2;
 
     /** 仅首次部署启用；初始化完成后应关闭。 */
     private boolean bootstrapEnabled;

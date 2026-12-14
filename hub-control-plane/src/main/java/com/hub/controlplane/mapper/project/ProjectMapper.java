@@ -22,6 +22,17 @@ public interface ProjectMapper extends BaseMapper<ProjectEntity> {
     Optional<ProjectEntity> find(@Param("projectId") String projectId, @Param("lock") boolean lock);
 
     /**
+     * 只读授权在同一快照内查询项目及当前成员角色，写入仍需先锁定项目。
+     *
+     * @param projectId 项目标识。
+     * @param subjectId 已认证主体。
+     * @return 当前成员所属项目，无成员关系时为空。
+     */
+    Optional<ProjectEntity> findMemberProject(
+            @Param("projectId") String projectId,
+            @Param("subjectId") String subjectId);
+
+    /**
      * 串行化同项目的配额申请，允许不增加总占用的同步结算并行。
      *
      * @param projectId 项目标识。
