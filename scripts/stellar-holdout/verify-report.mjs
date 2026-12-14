@@ -111,6 +111,11 @@ export async function exportResults({ cases, manifest, rows, directory, state, m
     const row = byId.get(id);
     const answerable = sample.expectedPostIds.length > 0;
     try {
+      const citation = state.rule?.citation?.id;
+      if (citation && row.scores?.[citation] !== 1) {
+        throw new Error(row.scores?.[citation] === 0
+          ? 'Hub 正文核验未通过，' + (row.reasons?.[citation] || '原因未提供') : 'Hub 正文评分缺失或无效');
+      }
       if (row.errorCode || row.scores?.[metric] !== 1) throw new Error('Hub 结构评测未通过');
       const output = row.prediction?.output;
       if (!answerable) {
@@ -164,8 +169,10 @@ export async function exportComparison(diff, state, rows, directory, metric) {
   }
   const expected = new Map(rows.map((row) => [row.sampleId, row.scores?.[metric]]));
   const counts = { improved: 0, unchanged: 0, regressed: 0 };
+  const citation = state.rule?.citation?.id === metric;
+  const file = citation ? 'citation-comparison' : 'comparison';
   const markdown = [
-    '# 星笺结构评分对比', '',
+    citation ? '# 星笺正文引用评分对比' : '# 星笺结构评分对比', '',
     '基线任务 ' + baseline.evalId + '，候选任务 ' + state.evalId + '。',
     '套件 ' + state.suiteId + '，指标 ' + metric + '。正文引用另见 [核验明细](./citations.md)。', '',
     '| 题号 | 基线 | 候选 | 变化 |', '| --- | ---: | ---: | ---: |',
@@ -182,8 +189,8 @@ export async function exportComparison(diff, state, rows, directory, metric) {
   if (Object.keys(counts).some((key) => counts[key] !== diff[key])) throw new Error('对比汇总与逐题评分不一致');
   markdown.push('', '配对 ' + diff.total + ' 题，改善 ' + counts.improved + '，持平 ' + counts.unchanged +
     '，退化 ' + counts.regressed + '。');
-  await writeFile(join(directory, 'comparison.json'), JSON.stringify({
+  await writeFile(join(directory, file + '.json'), JSON.stringify({
     ...diff, baselineTaskId: baseline.evalId, candidateTaskId: state.evalId, suiteId: state.suiteId,
   }, null, 2) + '\n');
-  await writeFile(join(directory, 'comparison.md'), markdown.join('\n') + '\n');
+  await writeFile(join(directory, file + '.md'), markdown.join('\n') + '\n');
 }

@@ -194,6 +194,8 @@ D3 接口、固定训练基线、共享撤回与验收记录见 [防泄漏、血
 
 内置客观指标使用 `hub.metric.` 前缀，包括 `exact-match`、`token-f1`、`bleu`、`rouge-l`、`regex`、`json-schema`、`accuracy`、`precision`、`recall`、`f1`、`mrr-at-k`、`ndcg-at-k` 和 `recall-at-k`。参考字段为 `reference` 或 `label`，预测字段为 `value`、`text` 或完整预测对象。可在 `config.metrics` 中按评判器标识配置 `threshold`、`k`、`pattern` 或 `schema`。JSON Schema 支持受限的本地自包含结构，正则指标单独使用 RE2。
 
+星笺指定来源抽取题可另绑定 `hub.metric.stellar-citation`。它读取评判专用的 `gold` 和完整预测对象，逐段检查编号、来源、原句和证据覆盖，对拒答核对完整模板。配置和数据格式见[星笺双指标回归](stellar-sut-local.md#s4-结构与正文引用双指标)。
+
 代码指标 `hub.sandbox.pass-at-1` 与 `hub.sandbox.pass-at-k` 接收 Python 文本或代码围栏。普通样本提供 `entry_point` 和结构化 `tests[{args,expected}]`，HumanEval 使用官方的 `prompt`、`entry_point` 和 `test`。多候选通过 `candidates` 提交，`pass-at-k` 使用无偏估计。SQL 指标 `hub.sandbox.sql-execution` 以 `sqliteSetup` 建立内存夹具，以 `referenceSql` 生成参考结果，候选只读执行并以多重集合比较，可配置 `ordered: true`。
 
 部署时将 `HUB_EVALUATION_SANDBOX_IMAGE` 设为 Docker 本地已有的 Linux Python 镜像摘要，格式为 `repository@sha256:...`。同服务内限制并发容器数量，容器断网、只读、非 root、256 MiB 内存、0.5 CPU、24 个 PID，单次约五秒。运行时不可用时记录评分失败，任务保留断点。真实容器专项由 `HUB_IT_SANDBOX_IMAGE` 启用。

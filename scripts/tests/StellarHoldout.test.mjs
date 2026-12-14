@@ -16,13 +16,16 @@ const entry = fileURLToPath(new URL('../Invoke-StellarHoldout.ps1', import.meta.
 const hash = (bytes) => createHash('sha256').update(bytes).digest('hex');
 const json = async (path) => JSON.parse(await readFile(path, 'utf8'));
 const metric = 'hub.metric.json-schema';
+const citation = 'hub.metric.stellar-citation';
 const cases = Array.from({ length: 16 }, (_, i) => ({
   caseId: 'case-' + i, question: '合成提问' + i, expectedPostIds: i < 8 ? [123] : [],
   expectedAnswer: i < 8 ? '合成原句' : null,
 }));
 const fixture = JSON.stringify({ cases });
 const manifest = JSON.stringify({
-  bindings: [{ caseIds: cases.slice(0, 8).map((sample) => sample.caseId), quotes: ['合成原句'] }],
+  bindings: [{ caseIds: cases.slice(0, 9).map((sample) => sample.caseId), kind: 'post', id: 123,
+    version: 'test-v1', quotes: ['合成原句'] }],
+  absent: [{ caseIds: ['case-9'], title: '不存在的文章' }],
 });
 const proof = {
   validated: true, fixtureSha256: hash(fixture), manifestFingerprint: hash(manifest),
@@ -30,14 +33,14 @@ const proof = {
 };
 const details = (state, cacheHit = 0) => cases.map(({ caseId, expectedAnswer }) => ({
   sampleId: caseId, sampleHash: hash(caseId), sutId: state.sutId, datasetVersionId: state.versionId,
-  split: 'EVAL', errorCode: '', scores: { [metric]: 1 }, reasons: { [metric]: '正常' },
+  split: 'EVAL', errorCode: '', scores: { [metric]: 1, [citation]: 1 }, reasons: { [metric]: '正常', [citation]: '正常' },
   prediction: {
     sampleId: caseId, sutVersion: state.sutVersion, usageComplete: true, inputTokens: 10, outputTokens: 2,
     reporting: { cacheHit, sutUsageUnknown: false, billedInputTokens: cacheHit ? 0 : 10, billedOutputTokens: cacheHit ? 0 : 2 },
     output: expectedAnswer ? {
       answer: '合成原句 [1]', citations: [{ kind: 'post', postId: 123, snippet: '合成原句', chunkIndex: 0 }],
       doneReason: 'stop', evidenceSufficient: true, usage: { model: 'chat' },
-    } : { answer: '证据不足', doneReason: 'refused', evidenceSufficient: false, citations: [] },
+    } : { answer: '文章里没有找到依据。', doneReason: 'refused', evidenceSufficient: false, citations: [] },
   },
 }));
 const lines = (rows) => rows.map((row) => JSON.stringify(row)).join('\r\n') + '\r\n';
@@ -136,7 +139,10 @@ async function setup(t) {
         (post && request.headers['x-xsrf-token'] !== 'test')) return send({}, 'application/json', 403);
     const route = path.slice(prefix.length);
     if (route === '/plugin-catalog') {
-      return send([{ descriptor: { kind: 'EVALUATOR', pluginId: metric, version: db.version } }]);
+      return send((db.legacy ? [metric] : [metric, citation]).map((pluginId) => ({
+        descriptor: { kind: 'EVALUATOR', capability: 'POINTWISE', pluginId,
+          version: pluginId === metric ? db.version : db.citationVersion ?? '1.0.0' },
+      })));
     }
     if (route === '/datasets' && post) {
       const dataset = { id: randomUUID(), version: { id: randomUUID(), version: 'holdout-v3', contentHash: hash(raw),
@@ -185,6 +191,11 @@ async function setup(t) {
       const versionId = db.suites.find((item) => item.id === task.suiteId).datasetVersionId;
       const rows = details({ versionId, sutId: sut.id, sutVersion: sut.version }, task.hit ?? 0);
       if (task.regressed) rows[0].scores[metric] = 0;
+      if (task.citationFailure) {
+        rows[0].scores[citation] = 0;
+        rows[0].reasons[citation] = '正文引用编号越界';
+      }
+      if (task.missingScore) delete rows[0].scores[citation];
       if (task.badCitations) {
         rows[0].prediction.output.answer = '合成原句[1]';
         rows[1].prediction.output.answer = '合成原句';
@@ -193,11 +204,13 @@ async function setup(t) {
     }
     if (route.endsWith('/comparison')) {
       const base = db.tasks.find((item) => item.id === url.searchParams.get('baselineTaskId'));
-      if (base?.suiteId !== task.suiteId || base.id === task.id || url.searchParams.get('metric') !== metric ||
+      const requested = url.searchParams.get('metric');
+      if (base?.suiteId !== task.suiteId || base.id === task.id || ![metric, citation].includes(requested) ||
         url.searchParams.get('baselineSutId') !== base.sutIds[0] || url.searchParams.get('candidateSutId') !== sut.id ||
         Number(url.searchParams.get('pageSize')) < 16) return send({}, 'application/json', 400);
       const diff = comparison(base.sutIds[0], sut.id);
-      if (task.regressed) {
+      diff.metric = requested;
+      if (requested === metric ? task.regressed : task.citationFailure) {
         diff.unchanged--;
         diff.regressed++;
         Object.assign(diff.items[0], { candidateScore: 0, delta: -1 });
@@ -277,6 +290,16 @@ test('首次建集、同套件双构建比较、同 SUT 复跑及按任务独立
   assert.equal(state.baseline.evalId, db.tasks[0].id);
   assert.equal(db.datasets.length, 1);
   assert.equal(db.suites.length, 1);
+  assert.deepEqual(db.suites[0].evaluatorIds, [metric, citation]);
+  assert.deepEqual(state.rule.citation, { id: citation, version: '1.0.0' });
+  const samples = (await readFile(join(prepared, 'dataset.jsonl'), 'utf8')).trim().split('\n').map(JSON.parse);
+  assert.deepEqual(Object.keys(samples[0]).sort(), ['gold', 'id', 'prompt', 'reference', 'topK']);
+  assert.deepEqual(samples[0].gold.sources, [{ kind: 'post', id: 123, version: 'test-v1', quotes: ['合成原句'] }]);
+  assert.equal(samples[0].gold.expectedAnswer, '合成原句');
+  assert.equal(samples[8].gold.answerable, false);
+  assert.deepEqual(samples[8].gold.sources[0].quotes, []);
+  assert.deepEqual(samples[9].gold.absentTitles, ['不存在的文章']);
+  assert.equal((await json(join(candidate, 'citation-comparison.json'))).metric, citation);
   assert.equal(db.suts.length, 2);
   assert.deepEqual(db.suts[0].config.requestTemplate, { question: '$.prompt', topK: '$.topK' });
   assert.deepEqual(db.suts[0].config.usageMapping, {
@@ -306,6 +329,32 @@ test('首次建集、同套件双构建比较、同 SUT 复跑及按任务独立
   await assert.rejects(invoke('Export', { dir: candidate }), /未全部通过/);
   assert.equal((await json(join(candidate, 'comparison.json'))).regressed, 1);
   assert.equal((await json(join(candidate, 'citations.json'))).passed, 15);
+});
+
+test('正文分数独立导出、缺失时拒绝验收，历史单指标任务仍可重导', async (t) => {
+  const { invoke, db } = await setup(t);
+  db.legacy = true;
+  await assert.rejects(invoke('Run'), /评判器缺失/);
+  assert.equal(db.datasets.length, 0);
+  db.legacy = false;
+  const baseline = await invoke('Run');
+  db.citationVersion = '2.0.0';
+  await assert.rejects(invoke('Run', { baseline }), /重新建立基线/);
+  db.citationVersion = '1.0.0';
+  const dir = await invoke('Run', { baseline, build: 'beta' });
+  db.tasks[1].citationFailure = true;
+  await assert.rejects(invoke('Export', { dir }), /未全部通过/);
+  assert.equal((await json(join(dir, 'comparison.json'))).unchanged, 16);
+  assert.equal((await json(join(dir, 'citation-comparison.json'))).regressed, 1);
+  assert.match((await json(join(dir, 'citations.json'))).checks[0].reason, /编号越界/);
+  db.tasks[0].missingScore = true;
+  await assert.rejects(invoke('Export', { dir: baseline }), /未全部通过/);
+  const path = join(baseline, 'run.json');
+  const old = await json(path);
+  delete old.rule.citation;
+  await writeFile(path, JSON.stringify(old));
+  await invoke('Export', { dir: baseline });
+  assert.equal(db.tasks.length, 2);
 });
 
 test('来源证明、评分版本及套件变化在预热和提交前被隔离，变更需新基线', async (t) => {

@@ -28,6 +28,7 @@ const cases = JSON.parse(fixtureBytes).cases;
 const manifest = JSON.parse(manifestBytes);
 const digest = (bytes) => createHash('sha256').update(bytes).digest('hex');
 const metric = 'hub.metric.json-schema';
+const citationMetric = 'hub.metric.stellar-citation';
 const cookies = new Map();
 
 function requireResult(condition, message) {
@@ -128,6 +129,32 @@ async function initialize() {
   console.log(JSON.stringify(connection));
 }
 
+// 拒答题可能关联其他问题的原文，不能把该文的其他证据当成这道题的答案。
+function goldFor(sample, answerable) {
+  const sources = manifest.bindings.filter((item) => item.caseIds.includes(sample.caseId))
+    .map(({ kind, id, version, quotes }) => ({ kind, id, version, quotes: answerable ? quotes : [] }));
+  const absentTitles = (manifest.absent ?? []).filter((item) => item.caseIds.includes(sample.caseId))
+    .map((item) => item.title);
+  const ids = new Set(sources.map((item) => String(item.id)));
+  requireResult(ids.size === sources.length && sources.every((item) => item.kind === 'post'
+    && /^[1-9][0-9]*$/.test(String(item.id)) && typeof item.version === 'string' && item.version.trim())
+    && absentTitles.every((title) => typeof title === 'string' && title.trim()), '逐题来源类型、编号或版本无效');
+  if (answerable) {
+    requireResult(!absentTitles.length && ids.size === sample.expectedPostIds.length &&
+      sample.expectedPostIds.every((id) => ids.has(String(id))) && sources.every(({ quotes }) =>
+        Array.isArray(quotes) && quotes.length && quotes.every((quote) => typeof quote === 'string' && quote.trim())),
+    '可答题来源与冻结证据不匹配');
+    return { answerable, expectedAnswer: sample.expectedAnswer, sources };
+  }
+  const refusal = '文章里没有找到依据。';
+  const refusals = [refusal, '这几篇文章里没有找到能回答这个问题的依据。可以换个说法，或者先去写一篇。'];
+  if (absentTitles.length) {
+    const names = absentTitles.map((title) => '《' + title + '》').join('、');
+    refusals.push(refusal + '本次公开语料中没有找到指定来源' + names + '，无法按该来源回答。');
+  }
+  return { answerable, sources, absentTitles, refusals };
+}
+
 function datasetJsonl() {
   return cases.map((sample) => {
     const answerable = sample.expectedPostIds.length > 0;
@@ -137,7 +164,7 @@ function datasetJsonl() {
     } } : { type: 'array' };
     return JSON.stringify({
       id: sample.caseId, prompt: sample.question, topK: retrieval.topK,
-      expectedPostIds: sample.expectedPostIds, expectedAnswer: sample.expectedAnswer,
+      gold: goldFor(sample, answerable),
       reference: {
         type: 'object', required: ['answer', 'doneReason', 'evidenceSufficient', 'citations'],
         properties: {
@@ -151,7 +178,7 @@ function datasetJsonl() {
 
 async function importDataset(prefix, runName, samples) {
   const dataset = await api(prefix + '/datasets', 'POST', {
-    name: 'stellar-ink holdout_v3 ' + runName, description: '冻结问答题与结构评判条件', modality: 'TEXT',
+    name: 'stellar-ink holdout_v3 ' + runName, description: '冻结问答题、结构条件与逐题引用证据', modality: 'TEXT',
   });
   const path = prefix + '/datasets/' + requireId(dataset.id);
   const upload = new FormData();
@@ -175,7 +202,7 @@ async function importDataset(prefix, runName, samples) {
   });
   await api(scope + '/review', 'POST', {
     privacyPassed: true, privacyEvidence: 'MANUAL_ATTESTATION', noSensitiveFieldsConfirmed: true,
-    leakagePassed: true, reason: '冻结题集仅含已校验的公开问题、来源标识、参考事实及结构评判条件',
+    leakagePassed: true, reason: '冻结题集仅含已校验的公开问题、来源版本、证据原句、拒答模板及结构条件',
   });
   const published = await api(scope + '/publish', 'POST', {});
   requireResult(published.status === 'PUBLISHED', '数据版本尚未发布');
@@ -184,7 +211,9 @@ async function importDataset(prefix, runName, samples) {
 
 // 指纹包含题集、原文清单、实际导入内容和评分口径。模型或构建变化只影响 SUT。
 const retrieval = { topK: 5, store: 'memory' };
-const suiteConfig = { benchmark: 'native' };
+const suiteConfig = { benchmark: 'native', metrics: {
+  [citationMetric]: { ignoreWhitespace: true, requireSourceVersion: false },
+} };
 const hashObject = (value) => digest(JSON.stringify(value));
 
 function checkProof(proof) {
@@ -196,10 +225,13 @@ function checkProof(proof) {
 
 async function scoringRule(prefix) {
   const catalog = await api(prefix + '/plugin-catalog');
-  const matches = catalog.filter(({ descriptor }) =>
-    descriptor.kind === 'EVALUATOR' && descriptor.pluginId === metric);
-  requireResult(matches.length === 1 && matches[0].descriptor.version, '结构评判器缺失或版本不唯一');
-  return { id: metric, version: matches[0].descriptor.version, config: suiteConfig };
+  function resolve(id) {
+    const matches = catalog.filter(({ descriptor }) =>
+      descriptor.kind === 'EVALUATOR' && descriptor.pluginId === id && descriptor.capability === 'POINTWISE');
+    requireResult(matches.length === 1 && matches[0].descriptor.version, id + ' 评判器缺失或版本不唯一');
+    return { id, version: matches[0].descriptor.version };
+  }
+  return { ...resolve(metric), citation: resolve(citationMetric), config: suiteConfig };
 }
 
 // 本地索引只用于定位。每次使用前仍通过项目 API 检查发布状态和不可变绑定。
@@ -211,8 +243,8 @@ async function verifyAssets(prefix, assets) {
     version.sampleCount === cases.length && version.splits.EVAL === cases.length &&
     version.contentHash && version.contentHash === assets.contentHash &&
     suite.id === assets.suiteId && suite.datasetId === assets.datasetId &&
-    suite.datasetVersionId === version.id && suite.evaluatorIds.length === 1 &&
-    suite.evaluatorIds[0] === metric && isDeepStrictEqual(suite.config, suiteConfig),
+    suite.datasetVersionId === version.id && isDeepStrictEqual(suite.evaluatorIds, [metric, citationMetric]) &&
+    isDeepStrictEqual(suite.config, suiteConfig),
   '项目数据版本或套件与冻结记录不符');
 }
 
@@ -279,7 +311,7 @@ async function createBinding(prefix, identity, samples) {
   const dataset = await importDataset(prefix, identity.snapshot.slice(0, 12), samples);
   const suite = await api(prefix + '/suites', 'POST', {
     name: '星笺 holdout_v3', datasetId: dataset.datasetId, datasetVersionId: dataset.versionId,
-    evaluatorIds: [metric], config: suiteConfig,
+    evaluatorIds: [metric, citationMetric], config: suiteConfig,
   });
   requireResult(isDeepStrictEqual(await scoringRule(prefix), identity.rule), '建套件期间评判器版本变化');
   return { ...identity, ...dataset, suiteId: requireId(suite.id) };
@@ -388,10 +420,12 @@ async function saveReport(state) {
   if (state.usageMapping) observations.usage = verifyUsage(rows, report);
   await writeJson(join(directory, 'observations.json'), { taskId: state.evalId, ...observations });
   if (state.baseline) {
-    const query = new URLSearchParams({ baselineTaskId: requireId(state.baseline.evalId),
-      baselineSutId: requireId(state.baseline.sutId), candidateSutId: state.sutId, metric, pageSize: '50' });
-    const diff = await api(base + '/comparison?' + query);
-    await exportComparison(diff, state, rows, directory, metric);
+    for (const id of state.rule?.citation ? [metric, citationMetric] : [metric]) {
+      const query = new URLSearchParams({ baselineTaskId: requireId(state.baseline.evalId),
+        baselineSutId: requireId(state.baseline.sutId), candidateSutId: state.sutId, metric: id, pageSize: '50' });
+      const diff = await api(base + '/comparison?' + query);
+      await exportComparison(diff, state, rows, directory, id);
+    }
   }
   console.log('已导出 Hub 报告：' + directory);
   requireResult(passed, '正文引用或结构验收未全部通过，已保存核验明细');

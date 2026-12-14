@@ -58,6 +58,27 @@ class SutAdaptersTest {
     /** 安全传输使用的 JSON 配置。 */
     private final ObjectMapper json = new ObjectMapper();
 
+    /** 录制星笺实际 HTTP 请求，评判专用的答案、Schema、来源和证据不得进入请求。 */
+    @Test
+    void sendsOnlyQuestionAndTopKForStellar() {
+        SERVER.stubFor(post(urlEqualTo("/qa")).willReturn(aResponse().withBody("""
+                {"data":{"answer":"测试答案"}}
+                """)));
+        var benchmark = new com.hub.eval.evaluator.benchmark.BenchmarkSamples();
+        var sample = sample(Map.of("prompt", "问题", "topK", 5, "reference", Map.of("type", "object"),
+                "gold", Map.of("expectedAnswer", "隐藏答案", "sources", List.of(Map.of(
+                        "kind", "post", "id", 20, "version", "v1", "quotes", List.of("隐藏原句"))))));
+        var input = benchmark.input(benchmark.adapt(sample, "native"), "native");
+        assertThat(input.getPayload()).containsOnlyKeys("prompt", "topK");
+        var rest = new HttpRestSutAdapter(transport(properties(SERVER.getPort())), json);
+        var target = config(SERVER.getPort(), "/qa", Map.of("responsePath", "$.data",
+                "requestTemplate", Map.of("question", "$.prompt", "topK", "$.topK")));
+        rest.predict(input, target);
+        SERVER.verify(1, postRequestedFor(urlEqualTo("/qa")).withRequestBody(equalToJson("""
+                {"question":"问题","topK":5}
+                """, false, false)));
+    }
+
     /** 受限下标路径相对输出对象，未启用映射的同一响应保留原行为和独立缓存指纹。 */
     @Test
     void mapsRestUsageRelativeToOutputOnlyWhenConfigured() {

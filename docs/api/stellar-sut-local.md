@@ -101,7 +101,41 @@ $candidate = "$runtime/runs/$session-candidate"
 - 调用使用 `http-rest`、RAW Authorization、`topK=5` 和响应路径 `$.data`。请求模板只映射 `question` 和 `topK`。每次运行写入 `run.json`、题集、来源清单和校验凭据。首次接入如需更换服务端口，请同步调整凭证原点绑定。
 - `Export` 按项目、任务和 SUT 请求 [逐样本 JSONL](README.md)，核对版本、EVAL 分区、16 个题号和预测绑定。新归档自带题集与来源清单，重导无需启动星笺。旧归档缺少快照时仍需原检出，只有摘要一致才可重导。旧任务不能跨套件追认成基线。
 - `predictions.jsonl` 保留 Hub 导出的完整行，正文从 `prediction.output` 读取。同步生成 `scores.json`、`evaluation.json`、`report.json`、`report.md`、`citations.json` 和 `citations.md`。`observations.json` 分别统计实际推理样本、缓存命中和未知观测，非模型内部调用次数。性能模式不允许命中或未知观测。
-- 指定基线时另生成 `comparison.json`、`comparison.md`。由 Hub 按样本 ID 与输入指纹配对，脚本再核对完整性与逐题分差。结构或正文核验失败会保留有效的对比结果并以非零退出。结构分数不代表语义正确率。未完成任务、缺失明细或配对不全时不报告成功。
+- 指定基线时另生成结构对比 `comparison.json`、`comparison.md`。S4 套件还会生成正文对比 `citation-comparison.json`、`citation-comparison.md`。由 Hub 按样本 ID 与输入指纹配对，脚本再核对完整性与逐题分差。结构或正文核验失败会保留有效的对比结果并以非零退出。结构分数不代表语义正确率。未完成任务、缺失明细或配对不全时不报告成功。
+
+## S4 结构与正文引用双指标
+
+评测引擎需已加载 [StellarCitationEvaluator](../../hub-eval-engine/src/main/java/com/hub/eval/evaluator/deterministic/StellarCitationEvaluator.java)。首次运行按新样本和两项指标的版本、配置计算快照，创建新数据版本和套件。先重跑基线，再切换星笺构建，用同一套件重跑候选。实测两版时均加 `-PerformanceMode`。旧单指标任务仍可单独重导。
+
+```json
+{
+  "evaluatorIds": ["hub.metric.json-schema", "hub.metric.stellar-citation"],
+  "config": {
+    "benchmark": "native",
+    "metrics": {
+      "hub.metric.stellar-citation": {
+        "ignoreWhitespace": true,
+        "requireSourceVersion": false
+      }
+    }
+  }
+}
+```
+
+- `reference` 保存结构 Schema。`gold.answerable` 声明作答预期。可答题的 `gold.sources` 逐篇保存 `kind`、`id`、`version` 和 `quotes`，另留 `gold.expectedAnswer` 供复核。原生 Benchmark 将 `reference` 和 `gold` 从推理输入移除。请求模板只发送 `question`、`topK`。
+- 仅用于指定文章原句抽取。每段须以空格和 `[编号]` 结尾，段间空一行，编号从 1 起算。引用须指向对应文章的返回片段，原句须包含在片段内，各来源的冻结证据均须被覆盖。默认仅忽略排版空白，保留标点和字序。当前星笺片段不携带版本，运行前由来源证明校验。响应提供 `version` 时始终检查，开启 `requireSourceVersion` 后缺失也判失败。
+- 应拒答题允许返回候选片段，状态须为 `refused` 且 `evidenceSufficient=false`。正文必须匹配 `gold.refusals` 中一条完整模板。缺失来源的题目另存 `gold.absentTitles`，可使用对应书名的拒答语。新增有效话术需复核并更新套件。此规则不评价一般改写答案的语义。
+- 两项独立计分。引用规则全部通过得 1，否则得 0，在 `scores.json` 的 `reasons` 查看失败原因。评判异常会保留独立的错误状态。Hub 任务成功完成但基线有零分时，核对已导出的明细后仍可将其指定为候选的基线。
+
+用 S1 两份历史重导和 S4 新导入文件做独立回放，可执行下列命令。留出题与预测只保存在本机。
+
+```powershell
+$root = (Resolve-Path 'target/stellar-live-1214/reexport').Path
+$dataset = (Resolve-Path 'target/stellar-s4-20261214/prepare/dataset.jsonl').Path
+mvn -pl hub-eval-engine -am test "-Dtest=StellarCitationEvaluatorTest,SutAdaptersTest" "-Dsurefire.failIfNoSpecifiedTests=false" "-Dstellar.replayRoot=$root" "-Dstellar.citationDataset=$dataset"
+```
+
+本机结果见 [S4 真实双版本联调](stellar-qa-s4-live-20261214.md)。
 
 ## S3 用量计量与回放
 
