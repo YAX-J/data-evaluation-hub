@@ -1,17 +1,81 @@
-hub-web/node_modules/
-hub-web/dist/
-hub-web/coverage/
-hub-web/.env.local
-hub-web/.env.*.local
-hub-web/test-results/
-hub-web/playwright-report/
-hub-web/.qa/
-*.log
+# Maven 多模块构建、隔离构建和本机联调归档
+target/
+/.m2/
+/out/
+
+# 本机运行测试时产生的覆盖率数据、堆转储和性能录制
+jacoco.exec
+*.hprof
+*.jfr
+
+# 个人测试可放在 .local-tests/，放在正式测试目录时用以下命名
+.local-tests/
+*.local.test.*
+*.local.spec.*
+*.local.Tests.ps1
+/scripts/tests/test_localonly_*.py
+**/src/test/java/**/LocalOnly*Test.java
+**/src/test/java/**/LocalOnly*IT.java
+
+# 本地联调脚本、请求和样本，保留正式测试夹具和数据库脚本
+*.local.ps1
+*.local.mjs
+*.local.py
+*.local.http
+*.local.rest
+http-client.private.env.json
+*.local.json
+*.local.jsonl
+*.local.sql
+
+# 前端依赖、构建和测试缓存
+node_modules/
+/hub-web/dist/
+/coverage/
+/hub-web/coverage/
+.nyc_output/
+/hub-web/.vite/
+/hub-web/.vite-temp/
 *.tsbuildinfo
-**/target/
+
+# Playwright 报告、浏览器登录态与本机调试记录
+test-results/
+playwright-report/
+blob-report/
+/playwright/.auth/
+/hub-web/playwright/.auth/
+/hub-web/e2e/.auth/
+/hub-web/.qa/
+.playwright-cli/
+/output/playwright/
+*.har
+release-evidence.json
+stellar-feedback-*-[0-9]*.json
+
+# Python 数据库脚本与星笺回归脚本的本地环境
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+
+# 编辑器与本机运行目录
 .idea/
 *.iml
-/out/
+/.vscode/
+/.cache/
+/logs/
+/hub-*/logs/
+*.log
+
+# 私有配置和凭证。保留 .env.example、*.env.example 等模板。
+.env
+.env.local
+.env.*.local
+/.aws/
 /config/*.env.local
 # 中间件服务端私有配置可能包含认证哈希，不纳入版本控制。
 /config/*.xml.local
