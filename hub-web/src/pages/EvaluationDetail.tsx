@@ -34,6 +34,7 @@ import { PollStatus } from '../components/PollStatus';
 import { DetailPage } from '../components/templates';
 import { ResourceSelect } from '../components/ResourceSelect';
 import { ArenaQueuePanel } from '../components/ArenaPanels';
+import { EvidenceButton } from '../components/AnswerEvidence';
 import { formatDate, formatNumber, isRunning, isTerminalStatus } from '../lib/pipeline';
 import { arenaLabels } from '../lib/labels';
 import { chartAxisColors, chartPalette, colors } from '../theme';
@@ -51,7 +52,12 @@ function SampleScores({ taskId }: { taskId: string }) {
       rowKey={(row) => JSON.stringify([row.sutId, row.sampleId])}
       emptyText="暂无评分"
       columns={[
-        { title: '样本', dataIndex: 'sampleId' },
+        {
+          title: '样本',
+          render: (_, row) => (
+            <EvidenceButton taskId={taskId} sutId={row.sutId} sampleId={row.sampleId} />
+          ),
+        },
         { title: '被测版本', dataIndex: 'sutId' },
         {
           title: '指标得分',
@@ -364,7 +370,12 @@ function Badcases({ taskId }: { taskId: string }) {
           }),
         }}
         columns={[
-          { title: '样本 ID', dataIndex: 'sampleId' },
+          {
+            title: '样本 ID',
+            render: (_, row) => (
+              <EvidenceButton taskId={taskId} sutId={row.sutId} sampleId={row.sampleId} />
+            ),
+          },
           { title: '原被测版本', dataIndex: 'sutId', ellipsis: true },
           { title: '错误归因', dataIndex: 'reason' },
           { title: '得分', dataIndex: 'score', render: (value) => value ?? '—' },
@@ -521,7 +532,19 @@ function Comparison({ taskId, sutIds }: { taskId: string; sutIds: string[] }) {
                   onChange: setPage,
                 }}
                 columns={[
-                  { title: '样本', dataIndex: 'sampleId' },
+                  {
+                    title: '样本',
+                    render: (_, row) => (
+                      <EvidenceButton
+                        taskId={taskId}
+                        sutId={data.candidateSutId}
+                        sampleId={row.sampleId}
+                        metric={data.metric}
+                        delta={row.delta}
+                        baseline={{ taskId: baselineId, sutId: data.baselineSutId }}
+                      />
+                    ),
+                  },
                   {
                     title: '基线输出',
                     dataIndex: 'baseline',

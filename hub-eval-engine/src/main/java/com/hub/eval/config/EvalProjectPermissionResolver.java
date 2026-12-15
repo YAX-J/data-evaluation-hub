@@ -42,6 +42,11 @@ public final class EvalProjectPermissionResolver implements ProjectPermissionRes
             return Permission.PROJECT_MANAGE;
         }
 
+        if ("POST".equals(method) && domain.equals("evaluations") && segments.length == 9
+                && segments[7].equals("evidence") && segments[8].equals("reviews")) {
+            return Permission.ARENA_REVIEW;
+        }
+
         if (!write) {
             return Permission.PROJECT_READ;
         }

@@ -447,6 +447,61 @@ export const evalSampleScoreSchema = z.object({
   errorCode: z.string().nullable(),
 });
 
+const verdict = z.enum(['CORRECT', 'INCORRECT', 'UNSURE']);
+
+export const answerReviewSchema = z.object({
+  answerFingerprint: z.string().regex(/^[0-9a-f]{64}$/),
+  verdict,
+  containsFacts: z.boolean().optional(),
+  comment: z.string().trim().min(1).max(1000),
+});
+
+export const evidenceSchema = z.object({
+  sampleId: id,
+  prompt: z.string(),
+  answerable: z.boolean().nullish(),
+  expectedAnswer: z.string(),
+  refusals: z.array(z.string()),
+  absentTitles: z.array(z.string()),
+  sources: z.array(
+    z.object({
+      kind: z.string(),
+      id: z.string(),
+      version: z.string(),
+      quotes: z.array(z.string()),
+    }),
+  ),
+  answer: z.string(),
+  doneReason: z.string(),
+  evidenceSufficient: z.boolean().nullish(),
+  citations: z.array(
+    z.object({
+      kind: z.string(),
+      postId: z.string(),
+      title: z.string(),
+      version: z.string(),
+      chunkIndex: z.string(),
+      snippet: z.string(),
+    }),
+  ),
+  scores: evalSampleScoreSchema.shape.scores,
+  reasons: evalSampleScoreSchema.shape.reasons,
+  errorCode: z.string(),
+  answerFingerprint: answerReviewSchema.shape.answerFingerprint,
+  reviews: z.array(
+    z.object({
+      reviewerId: id,
+      verdict,
+      containsFacts: z.boolean().nullish(),
+      comment: z.string(),
+      reviewedAt: timestamp,
+    }),
+  ),
+});
+
+export type AnswerEvidence = z.infer<typeof evidenceSchema>;
+export type AnswerReview = z.infer<typeof answerReviewSchema>;
+
 export const reportSchema = z.object({
   taskId: id,
   name: z.string(),
@@ -935,6 +990,8 @@ export const schemas = {
   Suite: suiteSchema,
   EvalTask: evalTaskSchema,
   EvalSampleScore: evalSampleScoreSchema,
+  AnswerEvidence: evidenceSchema,
+  AnswerReview: answerReviewSchema,
   Report: reportSchema,
   Badcase: badcaseSchema,
   BadcaseCluster: badcaseClusterSchema,

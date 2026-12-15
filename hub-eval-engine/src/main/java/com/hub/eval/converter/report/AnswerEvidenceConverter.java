@@ -1,0 +1,104 @@
+package com.hub.eval.converter.report;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.hub.core.vo.dataset.DatasetSampleVO;
+import com.hub.core.vo.report.AnswerEvidenceVO;
+import com.hub.eval.sut.SutFingerprint;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+
+/** 仅投影核对所需字段，禁止透传原始样本、推理跟踪或计量信息。 */
+public final class AnswerEvidenceConverter {
+
+    /** 禁止实例化。 */
+    private AnswerEvidenceConverter() {}
+
+    /**
+     * 按冻结样本还原预期，按原始位置保留片段，包括缺失或异常的条目。
+     *
+     * @param json 服务序列化配置。
+     * @param project 项目。
+     * @param task 父任务。
+     * @param sut 被测版本。
+     * @param source 冻结样本。
+     * @param row 断点行。
+     * @param output 被测对象输出。
+     * @return 单题证据，不含历史。
+     */
+    public static AnswerEvidenceVO convert(ObjectMapper json, String project, String task, String sut,
+            DatasetSampleVO source, JsonNode row, JsonNode output) {
+        JsonNode payload = json.valueToTree(source.getPayload());
+        var gold = payload.path("gold");
+        var sources = new ArrayList<AnswerEvidenceVO.Source>();
+        if (gold.path("sources").isArray()) {
+            for (var item : gold.path("sources")) {
+                sources.add(new AnswerEvidenceVO.Source(item.path("kind").asText(""), identifier(item.path("id")),
+                        item.path("version").asText(""), texts(item.path("quotes"))));
+            }
+        }
+        var citations = new ArrayList<AnswerEvidenceVO.Citation>();
+        if (output.path("citations").isArray()) {
+            for (var item : output.path("citations")) {
+                citations.add(new AnswerEvidenceVO.Citation(item.path("kind").asText(""),
+                        identifier(item.path("postId")), item.path("title").asText(""),
+                        item.path("version").asText(""), item.path("chunkIndex").asText(""),
+                        item.path("snippet").asText("")));
+            }
+        }
+        var scores = new LinkedHashMap<String, Double>();
+        var reasons = new LinkedHashMap<String, String>();
+        row.path("scores").fields().forEachRemaining(entry -> {
+            if (entry.getValue().isNumber()) {
+                scores.put(entry.getKey(), entry.getValue().doubleValue());
+            }
+        });
+        row.path("reasons").fields().forEachRemaining(entry -> reasons.put(entry.getKey(), entry.getValue().asText("")));
+        String error = row.path("error_code").asText("");
+        String fingerprint = SutFingerprint.hash(List.of(project, task, sut, source.getId(),
+                row.path("dataset_version_id").asText(), row.path("sample_hash").asText(),
+                output.path("answer"), output.path("doneReason"), output.path("evidenceSufficient"),
+                output.path("citations")));
+        return AnswerEvidenceVO.builder().sampleId(source.getId())
+                .prompt(payload.path("prompt").asText(payload.path("question").asText("")))
+                .answerable(gold.path("answerable").isBoolean() ? gold.get("answerable").booleanValue() : null)
+                .expectedAnswer(gold.path("expectedAnswer").asText("")).refusals(texts(gold.path("refusals")))
+                .absentTitles(texts(gold.path("absentTitles")))
+                .sources(sources).answer(output.path("answer").isTextual() ? output.get("answer").textValue() : "")
+                .doneReason(output.path("doneReason").asText(""))
+                .evidenceSufficient(output.path("evidenceSufficient").isBoolean()
+                        ? output.get("evidenceSufficient").booleanValue() : null)
+                .citations(citations).scores(scores).reasons(reasons)
+                .errorCode(error.matches("[A-Z0-9_]{0,80}") ? error : "INFERENCE_ERROR")
+                .answerFingerprint(fingerprint).build();
+    }
+
+    /**
+     * 统一数字型文章编号的十进制展示。
+     *
+     * @param id 来源编号。
+     * @return 可直接比对的文本。
+     */
+    private static String identifier(JsonNode id) {
+        return id.isNumber() ? id.decimalValue().stripTrailingZeros().toPlainString() : id.asText("");
+    }
+
+    /**
+     * 忽略非字符串的参考内容。
+     *
+     * @param array 参考文本数组。
+     * @return 原序文本。
+     */
+    private static List<String> texts(JsonNode array) {
+        var values = new ArrayList<String>();
+        if (array.isArray()) {
+            for (var value : array) {
+                if (value.isTextual()) {
+                    values.add(value.textValue());
+                }
+            }
+        }
+        return values;
+    }
+}

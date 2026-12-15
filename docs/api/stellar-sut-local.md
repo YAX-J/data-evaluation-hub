@@ -137,6 +137,25 @@ mvn -pl hub-eval-engine -am test "-Dtest=StellarCitationEvaluatorTest,SutAdapter
 
 本机结果见 [S4 真实双版本联调](stellar-qa-s4-live-20261214.md)。
 
+## S5 单题证据与语义复核
+
+2026-12-15 的[真实环境联调记录](stellar-qa-s5-live-20261215.md)包含两个版本的证据核对、独立测试任务标识、复核隔离结果和部署注意事项。
+
+使用包含 V9 迁移的评测引擎和对应新版 `hub-web`。原有评测任务保留推理断点并能读取冻结样本时，可以直接查看。早期未保存 `gold` 的样本会显示预期未标注。
+
+1. 打开评测详情的「基线对比」，选择同一套件下的基线、左右被测版本和正文引用指标。分差升序排列，从负分差样本点「对比证据」。在「样本评分」或「难例与回流」也可点「查看证据」只看一侧。
+2. 核对冻结问题、来源、版本和预期原句。左右两侧按段落位置标出正文变化，点击正文编号可展开对应片段，逐字命中时高亮原句。片段按返回顺序编号，未被引用的候选不代表正文证据。结构错误、证据不符、待语义复核和调用失败分别展示。
+3. 有 `ARENA_REVIEW` 权限时，在对应版本下判断语义，写明依据。拒答需明确核对正文是否夹带事实。调用失败或空答案不接受语义复核。历史按最新意见在前展示，自动分保持不变。旧指纹提交失败时重新加载证据并核对。复核不会生成回流草稿，留出题禁止进入开发难例库。
+
+离线复核接口回放使用 S4 归档目录中的 `prepare/dataset.jsonl` 和两份 `predictions.jsonl`，以测试替身提供数据源。数据库集成测试 `AnswerReviewStorageIT` 使用 `HUB_IT_PG_URL`、`HUB_IT_PG_USERNAME`、`HUB_IT_PG_PASSWORD` 指定的测试库，在随机临时 Schema 内迁移和写入合成记录，用后清理。
+
+```powershell
+$archive = (Resolve-Path 'target/stellar-s4-20261214').Path
+mvn -pl hub-eval-engine -am test "-Dtest=AnswerEvidenceServiceTest" "-Dsurefire.failIfNoSpecifiedTests=false" "-Dstellar.evidenceRoot=$archive"
+```
+
+前端启动后，在 `hub-web` 下将 `E2E_BASE_URL` 设为前端地址，运行 `npm run test:e2e -- answer-evidence.spec.ts`。该用例拦截 API，用独立构造题验证双版本退化定位与拒答提交，不会写入真实项目。
+
 ## S3 用量计量与回放
 
 [四轮真实模型实测](stellar-qa-s3-live-20261214.md) 验证了两层缓存的区别。`-PerformanceMode` 跳过 Hub 预测缓存，星笺仍可复用进程内的向量。需要复测嵌入和对话的完整用量时，先在空闲的专用测试环境重启星笺 Python 应用，再执行性能复跑。仅切换 Hub 版本不会清空星笺向量缓存。

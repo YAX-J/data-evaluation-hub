@@ -388,6 +388,21 @@ export const api = {
       ...json({}),
       headers: { 'Idempotency-Key': crypto.randomUUID() },
     }),
+  evidence: (p: string, id: string, sutId: string, sampleId: string, signal?: AbortSignal) =>
+    request(
+      projectPath(p, `/evaluations/${segment(id)}/evidence${search({ sutId, sampleId })}`),
+      c.evidenceSchema,
+      { signal },
+    ),
+  reviewAnswer: (p: string, id: string, sutId: string, sampleId: string, review: c.AnswerReview) =>
+    request(
+      projectPath(p, `/evaluations/${segment(id)}/evidence/reviews${search({ sutId, sampleId })}`),
+      c.evidenceSchema,
+      {
+        ...json(c.answerReviewSchema.parse(review)),
+        headers: { 'Idempotency-Key': crypto.randomUUID() },
+      },
+    ),
   report: (p: string, id: string, signal?: AbortSignal) =>
     request(projectPath(p, `/evaluations/${segment(id)}/report`), c.reportSchema, { signal }),
   reportDetailsUrl: (p: string, id: string, sutId?: string) =>

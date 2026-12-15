@@ -1829,6 +1829,98 @@ svg {
   align-items: center;
   gap: 20px;
 }
+/* 单题证据与双版本复核，避免长引用和版本号撑开抽屉。 */
+.evidence-link.ant-btn {
+  padding-inline: 0;
+}
+.qa-evidence,
+.qa-panel,
+.qa-pair {
+  display: grid;
+  gap: var(--space-3);
+  align-content: start;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.qa-evidence h3,
+.qa-evidence h4 {
+  margin: 0;
+}
+.qa-evidence p {
+  white-space: pre-wrap;
+  line-height: 1.8;
+  margin: var(--space-2) 0;
+}
+.qa-pair {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+}
+.qa-expected,
+.qa-panel {
+  border: 1px solid var(--border);
+  padding: var(--space-4);
+  border-radius: var(--radius-md);
+}
+.qa-expected {
+  background: var(--surface-muted);
+}
+.qa-expected h3,
+.qa-review h4 {
+  margin-bottom: var(--space-3);
+}
+.qa-source {
+  border-left: 3px solid var(--border-strong);
+  padding-left: var(--space-3);
+  margin-block: var(--space-3);
+}
+.qa-changed {
+  background: var(--brand-weak);
+  border-left: 3px solid var(--brand);
+  padding: var(--space-2);
+}
+.qa-body button {
+  border: 1px solid var(--brand-border);
+  background: var(--surface);
+  color: var(--brand);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+.qa-body button[aria-pressed='true'] {
+  background: var(--brand);
+  color: var(--on-brand);
+}
+.qa-invalid {
+  color: var(--danger);
+}
+.qa-snippets details,
+.qa-review {
+  border-top: 1px solid var(--border);
+  padding-block: var(--space-2);
+}
+.qa-snippets summary {
+  cursor: pointer;
+  line-height: 2;
+}
+.qa-snippets .ant-tag {
+  margin-inline: var(--space-1);
+}
+.qa-snippets details[open] summary {
+  color: var(--brand);
+  margin-bottom: var(--space-2);
+}
+.qa-snippets p {
+  max-height: 260px;
+  overflow: auto;
+}
+.qa-review .ant-alert {
+  margin-block: var(--space-3);
+}
+@media (max-width: 760px) {
+  .qa-pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 .sample-comparison {
   display: grid;
   grid-template-columns: 1fr 1fr 1fr;

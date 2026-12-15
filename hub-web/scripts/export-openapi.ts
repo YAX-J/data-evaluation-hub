@@ -695,6 +695,23 @@ const operations: Operation[] = [
   },
   {
     method: 'get',
+    path: '/projects/{projectId}/evaluations/{taskId}/evidence',
+    summary: '按被测版本与样本读取单题证据及复核历史',
+    response: 'AnswerEvidence',
+    query: ['sutId', 'sampleId'],
+  },
+  {
+    method: 'post',
+    path: '/projects/{projectId}/evaluations/{taskId}/evidence/reviews',
+    summary: '按答案指纹追加人工复核，保留自动评分',
+    response: 'AnswerEvidence',
+    body: 'AnswerReview',
+    permission: 'ARENA_REVIEW',
+    query: ['sutId', 'sampleId'],
+    idempotent: true,
+  },
+  {
+    method: 'get',
     path: '/projects/{projectId}/evaluations/{taskId}/comparison',
     summary: '校验同套件与样本口径后返回整体摘要和分页差异',
     response: 'Comparison',
