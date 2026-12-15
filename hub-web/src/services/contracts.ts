@@ -449,6 +449,18 @@ export const evalSampleScoreSchema = z.object({
 
 const verdict = z.enum(['CORRECT', 'INCORRECT', 'UNSURE']);
 
+/** 分析页只读取题号、标注、作答状态和结论，正文按需在证据抽屉读取。 */
+export const answerQualitySchema = z.object({
+  sampleId: id,
+  sampleHash: id,
+  category: id.nullish(),
+  answerable: z.boolean().nullish(),
+  outcome: z.enum(['ANSWERED', 'REFUSED', 'ERROR', 'UNKNOWN']),
+  passed: z.record(z.string(), z.boolean()),
+  verdict: verdict.nullish(),
+});
+export type AnswerQuality = z.infer<typeof answerQualitySchema>;
+
 export const answerReviewSchema = z.object({
   answerFingerprint: z.string().regex(/^[0-9a-f]{64}$/),
   verdict,
@@ -991,6 +1003,7 @@ export const schemas = {
   EvalTask: evalTaskSchema,
   EvalSampleScore: evalSampleScoreSchema,
   AnswerEvidence: evidenceSchema,
+  AnswerQuality: answerQualitySchema,
   AnswerReview: answerReviewSchema,
   Report: reportSchema,
   Badcase: badcaseSchema,

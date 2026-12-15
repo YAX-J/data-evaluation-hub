@@ -388,6 +388,15 @@ export const api = {
       ...json({}),
       headers: { 'Idempotency-Key': crypto.randomUUID() },
     }),
+  answerQuality: (p: string, id: string, sutId: string, page: number, signal?: AbortSignal) =>
+    request(
+      projectPath(
+        p,
+        `/evaluations/${segment(id)}/answer-quality${search({ sutId, page, pageSize: 50 })}`,
+      ),
+      c.page(c.answerQualitySchema),
+      { signal },
+    ),
   evidence: (p: string, id: string, sutId: string, sampleId: string, signal?: AbortSignal) =>
     request(
       projectPath(p, `/evaluations/${segment(id)}/evidence${search({ sutId, sampleId })}`),

@@ -10,7 +10,7 @@ type Operation = {
   summary: string;
   response?: string;
   successStatus?: 201 | 202;
-  paged?: boolean;
+  paged?: boolean | { defaultSize: number; maxSize: number; searchable: boolean };
   array?: boolean;
   body?: string;
   permission?: string;
@@ -695,6 +695,14 @@ const operations: Operation[] = [
   },
   {
     method: 'get',
+    path: '/projects/{projectId}/evaluations/{taskId}/answer-quality',
+    summary: '分页读取已完成版本的作答状态、自动通过标记与当前答案最新复核',
+    response: 'AnswerQuality',
+    paged: { defaultSize: 50, maxSize: 50, searchable: false },
+    query: ['sutId'],
+  },
+  {
+    method: 'get',
     path: '/projects/{projectId}/evaluations/{taskId}/evidence',
     summary: '按被测版本与样本读取单题证据及复核历史',
     response: 'AnswerEvidence',
@@ -960,9 +968,13 @@ for (const operation of operations) {
         : '必须属于当前项目的资源 ID',
   }));
   if (operation.paged) {
+    const paging =
+      operation.paged === true
+        ? { defaultSize: 20, maxSize: 100, searchable: true }
+        : operation.paged;
     for (const [name, value] of [
       ['page', 1],
-      ['pageSize', 20],
+      ['pageSize', paging.defaultSize],
     ] as const) {
       parameters.push({
         in: 'query',
@@ -970,17 +982,19 @@ for (const operation of operations) {
         schema: {
           type: 'integer',
           minimum: 1,
-          ...(name === 'pageSize' ? { maximum: 100 } : {}),
+          ...(name === 'pageSize' ? { maximum: paging.maxSize } : {}),
           default: value,
         },
       });
     }
-    parameters.push({
-      in: 'query',
-      name: 'query',
-      schema: { type: 'string' },
-      description: '按名称或相关资源名搜索',
-    });
+    if (paging.searchable) {
+      parameters.push({
+        in: 'query',
+        name: 'query',
+        schema: { type: 'string' },
+        description: '按名称或相关资源名搜索',
+      });
+    }
   }
   for (const name of operation.query || []) {
     parameters.push({

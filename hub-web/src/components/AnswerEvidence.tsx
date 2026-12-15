@@ -299,6 +299,9 @@ function ReviewPanel({ data, target }: { data: AnswerEvidence; target: Target })
       }),
     onSuccess: (result) => {
       client.setQueryData(key, result);
+      void client.invalidateQueries({
+        queryKey: ['project', projectId, 'answer-quality', target.taskId, target.sutId],
+      });
       form.resetFields();
       void message.success('已记录复核意见，自动评分保持不变');
     },

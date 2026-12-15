@@ -42,7 +42,7 @@ async function fixture(page: Page, refused: boolean) {
     chunkIndex: '0',
     version: 'v1',
   }));
-  const reviews: unknown[] = [];
+  const reviews: { verdict: string }[] = [];
   await page.addInitScript(() => localStorage.setItem('hub:project', 'p'));
   // React 开发模式会取消首次挂载的读取，只统计真正完成的证据查询。
   page.on('requestfinished', (request) => {
@@ -74,6 +74,23 @@ async function fixture(page: Page, refused: boolean) {
         return send(task);
       case '/baseline':
         return send(base);
+      case '/candidate/answer-quality':
+      case '/baseline/answer-quality': {
+        const left = path.startsWith('/baseline');
+        return send(
+          list([
+            {
+              sampleId,
+              sampleHash: 'input',
+              category: 'extract',
+              answerable: !refused,
+              outcome: refused ? 'REFUSED' : 'ANSWERED',
+              passed: { [metric]: left },
+              verdict: left ? 'CORRECT' : (reviews[0]?.verdict ?? null),
+            },
+          ]),
+        );
+      }
       case '/candidate/scores':
         return send(
           list([
@@ -304,4 +321,38 @@ test('拒答须核实夹带事实，提交后保留原分与复核记录', async
       comment: '拒答后仍有断言',
     },
   ]);
+});
+
+test('质量页从未复核样本下钻，提交后刷新统计，按同题比较并导出', async ({ page }) => {
+  await fixture(page, true);
+  await page.getByRole('tab', { name: '问答质量' }).click();
+  const quality = page.locator('.quality-panel');
+  await expect(quality.getByText(/未复核 1 题/)).toBeVisible();
+  await quality.getByRole('button', { name: '查看证据' }).click();
+  const drawer = page.getByRole('dialog');
+  await drawer.getByText('夹带事实', { exact: true }).click();
+  await drawer.getByText('错误', { exact: true }).click();
+  await drawer.getByRole('textbox').fill('实际夹带事实');
+  await drawer.getByRole('button', { name: '提交复核' }).click();
+  await expect(drawer.getByText('实际夹带事实', { exact: true })).toBeVisible();
+  await drawer.locator('.ant-drawer-close').click();
+  await expect(drawer).toBeHidden();
+  await expect(quality.getByText(/未复核 0 题/)).toBeVisible();
+  await quality.locator('.quality-baseline .ant-select').click();
+  await page.getByText('基线任务', { exact: true }).last().click();
+  await expect(quality.getByText(/语义改善 0 题，持平 0 题，退化 1 题/)).toBeVisible();
+  await quality.getByRole('button', { name: '对比证据' }).click();
+  await expect(page.getByRole('dialog').getByText('问答证据对比', { exact: false })).toBeVisible();
+  await drawer.locator('.ant-drawer-close').click();
+  await expect(drawer).toBeHidden();
+  const pending = page.waitForEvent('download');
+  await quality.getByRole('button', { name: '导出质量报告' }).click();
+  const download = await pending;
+  const { readFile } = await import('node:fs/promises');
+  const text = await readFile(await download.path(), 'utf8');
+  expect(text).not.toContain('实际夹带事实');
+  expect(JSON.parse(text)).toMatchObject({
+    comparison: { paired: 1, comparable: 1, regressed: 1 },
+    current: { summary: { coverage: { value: 1 }, semantic: { value: 0 } } },
+  });
 });

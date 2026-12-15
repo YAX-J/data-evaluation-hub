@@ -56,10 +56,7 @@ public final class AnswerEvidenceConverter {
         });
         row.path("reasons").fields().forEachRemaining(entry -> reasons.put(entry.getKey(), entry.getValue().asText("")));
         String error = row.path("error_code").asText("");
-        String fingerprint = SutFingerprint.hash(List.of(project, task, sut, source.getId(),
-                row.path("dataset_version_id").asText(), row.path("sample_hash").asText(),
-                output.path("answer"), output.path("doneReason"), output.path("evidenceSufficient"),
-                output.path("citations")));
+        String fingerprint = fingerprint(project, task, sut, source.getId(), row, output);
         return AnswerEvidenceVO.builder().sampleId(source.getId())
                 .prompt(payload.path("prompt").asText(payload.path("question").asText("")))
                 .answerable(gold.path("answerable").isBoolean() ? gold.get("answerable").booleanValue() : null)
@@ -72,6 +69,25 @@ public final class AnswerEvidenceConverter {
                 .citations(citations).scores(scores).reasons(reasons)
                 .errorCode(error.matches("[A-Z0-9_]{0,80}") ? error : "INFERENCE_ERROR")
                 .answerFingerprint(fingerprint).build();
+    }
+
+    /**
+     * 统计和单题复核共用的指纹。保留候选片段顺序，避免回答更新后沿用历史意见。
+     *
+     * @param project 项目。
+     * @param task 评测父任务。
+     * @param sut 被测版本。
+     * @param sample 样本标识。
+     * @param row 推理断点。
+     * @param output 被测回答。
+     * @return 绑定本次回答和样本范围的指纹。
+     */
+    public static String fingerprint(String project, String task, String sut, String sample,
+            JsonNode row, JsonNode output) {
+        return SutFingerprint.hash(List.of(project, task, sut, sample,
+                row.path("dataset_version_id").asText(), row.path("sample_hash").asText(),
+                output.path("answer"), output.path("doneReason"), output.path("evidenceSufficient"),
+                output.path("citations")));
     }
 
     /**

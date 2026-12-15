@@ -5,7 +5,9 @@ import com.hub.core.enums.ErrorCode;
 import com.hub.core.exception.HubException;
 import com.hub.core.vo.report.AnswerReviewVO;
 import java.time.OffsetDateTime;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.annotation.Profile;
@@ -20,15 +22,80 @@ import org.springframework.stereotype.Repository;
 public class AnswerReviewStore {
 
     /** 由父任务关联子任务，禁止直接传入任意推理任务。 */
-    private static final String OBSERVATION = """
+    private static final String TARGET = """
             FROM evaluation_inference_runs child JOIN inference_sample_checkpoints result
               ON child.project_id = result.project_id AND child.inference_task_id = result.task_id
             WHERE child.project_id = :project AND child.eval_task_id = :task
-              AND child.target_id = :sut AND result.sample_id = :sample
+              AND child.target_id = :sut
             """;
+
+    /** 单题操作额外限定题号。 */
+    private static final String OBSERVATION = TARGET + " AND result.sample_id = :sample ";
 
     /** 评测库。 */
     private final NamedParameterJdbcTemplate jdbc;
+
+    /**
+     * 只统计当前项目、父任务和版本共同关联的推理断点。
+     *
+     * @param project 项目。
+     * @param task 评测父任务。
+     * @param sut 被测版本。
+     * @return 当前版本样本总数。
+     */
+    public long count(String project, String task, String sut) {
+        return jdbc.queryForObject("SELECT COUNT(*) " + TARGET, scope(project, task, sut, null), Long.class);
+    }
+
+    /**
+     * 按稳定题号顺序读取一页断点，不将私有内容直接返回给浏览器。
+     *
+     * @param project 项目。
+     * @param task 评测父任务。
+     * @param sut 被测版本。
+     * @param offset 跳过条数。
+     * @param size 页大小。
+     * @return 断点 JSON。
+     */
+    public List<String> observations(String project, String task, String sut, long offset, int size) {
+        return jdbc.query("SELECT result.result_json::text " + TARGET
+                        + " ORDER BY result.sample_id LIMIT :size OFFSET :offset",
+                scope(project, task, sut, null).addValue("size", size).addValue("offset", offset),
+                (row, index) -> row.getString(1));
+    }
+
+    /**
+     * 对本页每个当前答案指纹仅取最新一条意见，排序与单题历史相同。
+     *
+     * @param project 项目。
+     * @param task 评测父任务。
+     * @param sut 被测版本。
+     * @param answers 题号到当前答案指纹的映射。
+     * @return 已复核题号到结论的映射。
+     */
+    public Map<String, String> latest(String project, String task, String sut, Map<String, String> answers) {
+        if (answers.isEmpty()) {
+            return Map.of();
+        }
+        var params = scope(project, task, sut, null).addValue("samples", answers.keySet())
+                .addValue("fingerprints", answers.values());
+        return jdbc.query("""
+                SELECT DISTINCT ON (sample_id, answer_fingerprint) sample_id, answer_fingerprint, verdict
+                FROM answer_reviews
+                WHERE project_id = :project AND task_id = :task AND target_id = :sut
+                    AND sample_id IN (:samples) AND answer_fingerprint IN (:fingerprints)
+                ORDER BY sample_id, answer_fingerprint, id DESC
+                """, params, rows -> {
+            var verdicts = new HashMap<String, String>();
+            while (rows.next()) {
+                String sample = rows.getString("sample_id");
+                if (rows.getString("answer_fingerprint").equals(answers.get(sample))) {
+                    verdicts.put(sample, rows.getString("verdict"));
+                }
+            }
+            return verdicts;
+        });
+    }
 
     /**
      * 读取已登记的当前样本断点。

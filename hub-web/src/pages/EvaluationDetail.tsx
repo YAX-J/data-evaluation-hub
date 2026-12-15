@@ -35,6 +35,7 @@ import { DetailPage } from '../components/templates';
 import { ResourceSelect } from '../components/ResourceSelect';
 import { ArenaQueuePanel } from '../components/ArenaPanels';
 import { EvidenceButton } from '../components/AnswerEvidence';
+import { AnswerQualityPanel } from '../components/AnswerQualityPanel';
 import { formatDate, formatNumber, isRunning, isTerminalStatus } from '../lib/pipeline';
 import { arenaLabels } from '../lib/labels';
 import { chartAxisColors, chartPalette, colors } from '../theme';
@@ -876,7 +877,9 @@ export default function EvaluationDetail() {
                 <section className="panel">
                   <Tabs
                     destroyOnHidden
-                    defaultActiveKey={tab === 'report' || tab === 'badcases' ? tab : 'scores'}
+                    defaultActiveKey={
+                      tab === 'report' || tab === 'badcases' || tab === 'quality' ? tab : 'scores'
+                    }
                     items={[
                       {
                         key: 'scores',
@@ -887,6 +890,18 @@ export default function EvaluationDetail() {
                         key: 'report',
                         label: '评测报告',
                         children: <ReportView taskId={taskId} />,
+                      },
+                      {
+                        key: 'quality',
+                        label: '问答质量',
+                        children: (
+                          <AnswerQualityPanel
+                            key={taskId}
+                            taskId={taskId}
+                            suiteId={task.suiteId}
+                            sutIds={task.sutIds}
+                          />
+                        ),
                       },
                       {
                         key: 'badcases',

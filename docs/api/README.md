@@ -220,6 +220,7 @@ D3 接口、固定训练基线、共享撤回与验收记录见 [防泄漏、血
 - `GET /evaluations/{id}/report/export?format=pdf` 直接下载报告，也支持 `md` 和 `xlsx`。PDF 使用可嵌入的中文 TrueType 字体。可在评测引擎配置 `hub.reporting.pdf-font`，默认查找 Windows 的 Noto Sans SC 或 Linux 常见路径下的 `NotoSansSC-Regular.ttf`。
 - `GET /evaluations/{id}/report/samples/export` 流式下载已成功完成的逐样本 JSONL，可选 `sutId`。每条记录含完整结构化预测、原始及归一化评分、通过标志与归因；预测中原有的正文和引用结构随记录一并导出。
 - `GET /evaluations/{id}/evidence?sutId=…&sampleId=…` 需要 `PROJECT_READ`。按父任务与被测版本查单题断点，通过控制面读取套件冻结样本，返回问答正文、原序片段、预期证据、原始自动分及原因、答案指纹和同指纹复核历史。响应禁止缓存。
+- `GET /evaluations/{id}/answer-quality?sutId=…&page=1&pageSize=50` 需要 `PROJECT_READ`，仅支持成功的推理子任务。按题号分页，每页最多 50 条。返回题号、输入指纹、题型、可答标注、作答状态、原始通过标记和本次答案最新复核结论，不含正文或评审身份。响应禁止缓存。详见[问答质量统计与双版本对比](stellar-qa-s8-quality-20261215.md)。
 - `POST /evaluations/{id}/evidence/reviews?sutId=…&sampleId=…` 需要 `ARENA_REVIEW` 和 UUID 格式的 `Idempotency-Key`。请求含 `answerFingerprint`、`verdict`（`CORRECT`、`INCORRECT`、`UNSURE`）及 1–1000 字的 `comment`。仅 `doneReason=refused` 时必须提交布尔字段 `containsFacts`，夹带事实的拒答不能标为正确。服务端取当前登录身份，仅追加意见并返回更新后的单题视图。答案变更、重跑冲突、无有效答案或幂等键被用于不同内容时返回 409。详见[问答复核步骤](stellar-sut-local.md#s5-单题证据与语义复核)。
 - `GET /evaluations/{id}/comparison?baselineTaskId=...` 仅支持同项目、同一固定套件下两个成功完成的评测子任务。可用 `baselineSutId`、`candidateSutId` 和 `metric` 指定比较对象。逐样本明细按样本 ID 和内容指纹配对，统计未配对或未评分的样本，分页列出评分差异。
 - `GET /leaderboard?suiteId=...&samplingPercent=100` 默认全量。指定 1 至 99 的整数查询相应预检榜，例如 `samplingPercent=5`。先按项目、套件、抽样率及可选的名称或版本关键词 `query` 筛选，再按提交时间为每个 SUT 取最近成功运行。单次最多比较 200 个版本，超过时需缩小搜索范围。没有成功推理断点总数、分析明细未写齐或指标未全覆盖的任务不入榜。

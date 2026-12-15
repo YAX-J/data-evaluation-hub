@@ -74,6 +74,16 @@ class AnswerReviewStorageIT {
                 assertThat(history.getLast().getContainsFacts()).isNull();
                 assertThat(store.history("p", task, "sut", "sample", "2".repeat(64))).isEmpty();
                 assertThat(store.history("p", task, "other", "sample", fingerprint)).isEmpty();
+                assertThat(store.count("p", task, "sut")).isOne();
+                assertThat(store.count("other", task, "sut")).isZero();
+                assertThat(store.observations("p", task, "sut", 0, 50)).containsExactly(before);
+                assertThat(store.observations("p", task, "sut", 1, 50)).isEmpty();
+                var current = Map.of("sample", fingerprint);
+                assertThat(store.latest("p", task, "sut", current)).containsOnlyKeys("sample")
+                        .containsEntry("sample", "INCORRECT");
+                assertThat(store.latest("p", task, "sut", Map.of("sample", "2".repeat(64)))).isEmpty();
+                assertThat(store.latest("p", "child", "sut", current)).isEmpty();
+                assertThat(store.latest("other", task, "sut", current)).isEmpty();
                 assertThat(store.observation("p", task, "sut", "sample")).isEqualTo(before);
             } finally {
                 sql.execute("DROP SCHEMA " + schema + " CASCADE");
