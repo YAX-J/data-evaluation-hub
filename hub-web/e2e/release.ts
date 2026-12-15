@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { z } from 'zod';
 import * as c from '../src/services/contracts';
+import { projectApi } from './project-api';
 
 // 复用浏览器的真实登录会话，所有写操作均由网关校验项目权限和 CSRF。
 export async function verifyRelease(
@@ -16,54 +17,8 @@ export async function verifyRelease(
   badSha: string,
   reviewAndPublish: (page: Page, version: string) => Promise<void>,
 ) {
-  const root = `/api/v1/projects/${projectId}`;
+  const { root, post, read, create, run } = projectApi(browser, projectId);
   const evidence: Record<string, string> = { projectId, evaluationId, goodSha, badSha };
-  const post = async (path: string, data: unknown, key: string = randomUUID()) => {
-    const cookie = (await browser.context().cookies(browser.url())).find(
-      (item) => item.name === 'XSRF-TOKEN',
-    );
-    expect(cookie).toBeDefined();
-    return browser.request.post(path, {
-      headers: { 'X-XSRF-TOKEN': decodeURIComponent(cookie!.value), 'Idempotency-Key': key },
-      data,
-    });
-  };
-  async function read<T>(path: string, schema: z.ZodType<T>) {
-    const response = await browser.request.get(root + path);
-    expect(response.status(), path).toBe(200);
-    return schema.parse(await response.json());
-  }
-  async function create<T>(path: string, data: unknown, schema: z.ZodType<T>, key?: string) {
-    const response = await post(root + path, data, key);
-    expect(response.ok(), `${path} 返回 HTTP ${response.status()}`).toBeTruthy();
-    return schema.parse(await response.json());
-  }
-  async function run(suiteId: string, sutId: string, commitSha?: string, samplingRate = 1) {
-    const task = await create(
-      '/evaluations',
-      {
-        suiteId,
-        sutIds: [sutId],
-        name: `验收-${randomUUID()}`,
-        commitSha,
-        tokenBudget: 1000,
-        concurrency: 1,
-        samplingRate,
-        performanceMode: true,
-      },
-      c.evalTaskSchema,
-    );
-    await expect
-      .poll(
-        async () => {
-          const current = await read(`/evaluations/${task.id}`, c.evalTaskSchema);
-          return current.status;
-        },
-        { intervals: [1000, 3000, 5000], timeout: 180_000 },
-      )
-      .toBe('SUCCEEDED');
-    return task.id;
-  }
 
   try {
     expect(goodSha).toMatch(/^([a-f0-9]{40}|[a-f0-9]{64})$/);

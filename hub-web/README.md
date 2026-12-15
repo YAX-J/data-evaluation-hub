@@ -103,6 +103,8 @@ F2.1/F2.2 与 D1/D2 的真实联调范围见上文；加工、评测执行与报
 
 ## 端到端测试（Playwright）
 
+星笺 S6 的[独立开发集难例回流演练](../docs/api/stellar-sut-local.md#s6-独立开发集难例回流)使用 `e2e/stellar-feedback.spec.ts`，由 `E2E_STELLAR_PORT` 单独启用。该测试运行两个受控问答端点，调用真实 Hub 服务，覆盖选题、幂等回流、审核发布与双版本复测。
+
 `e2e/main-flow.spec.ts` 覆盖登录、建项目、数据集导入/审核/发布、清洗流水线运行、SUT/套件/评测发起，以及报告/数据集 Diff/门禁 CI 信息与审计入口。用例只操作真实页面，不 mock 业务接口。缺少环境变量时全部 `test.skip` 并输出中文原因；不会伪造数据让测试通过。
 
 ```powershell

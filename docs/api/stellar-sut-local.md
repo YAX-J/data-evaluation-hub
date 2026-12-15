@@ -156,6 +156,30 @@ mvn -pl hub-eval-engine -am test "-Dtest=AnswerEvidenceServiceTest" "-Dsurefire.
 
 前端启动后，在 `hub-web` 下将 `E2E_BASE_URL` 设为前端地址，运行 `npm run test:e2e -- answer-evidence.spec.ts`。该用例拦截 API，用独立构造题验证双版本退化定位与拒答提交，不会写入真实项目。
 
+## S6 独立开发集难例回流
+
+本机两轮演练的逐题结果与可复核任务标识见 [S6 联调记录](stellar-qa-s6-feedback-20261215.md)。
+
+[Playwright 演练](../../hub-web/e2e/stellar-feedback.spec.ts)会新建独立测试项目，通过真实 Hub 网关、控制面、评测引擎和页面完成回流与复测。仅被测端使用[两条受控问答路径](../../hub-web/e2e/fixtures/stellar-qa.ts)，不消耗模型 Token。正常端引用唯一片段 `[1]`，错号端改成 `[2]`。另有一道拒答题作为对照。题目均为虚构内容，测试不读取星笺留出集。
+
+在同机运行评测引擎和 Playwright，使用支持 S5 的前端、启用分析查询的评测引擎和允许创建项目的本地测试账号。选一个空闲且已列入评测引擎 `hub.inference.private-origins` 的回环端口。例如使用 55902 时，应在保留已有条目的同时为该测试环境配置精确原点 `http://127.0.0.1:55902`。用例自行监听和释放端口，端口已用时会失败。不要为演练放开其他地址。
+
+在 `hub-web` 目录运行。通过本机环境提供 `E2E_USERNAME`、`E2E_PASSWORD`，不要将凭证写入仓库。使用已安装的 Chrome 时可以设置 `E2E_BROWSER_CHANNEL=chrome`。
+
+```powershell
+$env:E2E_BASE_URL = 'http://127.0.0.1:5173'
+$env:E2E_STELLAR_PORT = '55902'
+$env:HUB_E2E_EVIDENCE_DIR = (New-Item -ItemType Directory -Force ../target/stellar-feedback).FullName
+npm run test:e2e -- stellar-feedback.spec.ts
+```
+
+未设置 `E2E_STELLAR_PORT` 时本用例跳过。确认输出为 `1 passed`，并检查 `stellar-feedback-*.json` 中的 `passed` 和 `mode`。文件记录任务、版本、内容摘要、父血缘、分区、两轮逐题分差与实际复测链接标识，不保存请求头和问答正文。每次运行创建新项目，项目内的重复回流检查使用原任务及原样本。
+
+1. 在「基线对比」选择正文引用指标，打开退化行核对越界编号。两版的结构分应保持一致。
+2. 在「难例与回流」只选错号题，目标选择原开发数据集。刷新时检查导入任务及草稿标识。同键重试复用原草稿，另起新键重复回流应返回 409。
+3. 确认草稿仅含原分区的选中样本，父版本、评测任务和错误标签可追溯。通过发布向导执行防泄漏扫描和隐私复核。仅对本用例的虚构资料执行自动确认。发布后核对 `hardcases` 分支。
+4. 为新版本创建新套件，先跑错号端再跑正确端，在该套件内比较两次全量任务。回到原难例行检查「已复评」和两个报告链接。受控分差验证回流链路，不用于衡量真实业务提升。真实星笺复测需单独核对两版构建、语料和真实调用证据。
+
 ## S3 用量计量与回放
 
 [四轮真实模型实测](stellar-qa-s3-live-20261214.md) 验证了两层缓存的区别。`-PerformanceMode` 跳过 Hub 预测缓存，星笺仍可复用进程内的向量。需要复测嵌入和对话的完整用量时，先在空闲的专用测试环境重启星笺 Python 应用，再执行性能复跑。仅切换 Hub 版本不会清空星笺向量缓存。
