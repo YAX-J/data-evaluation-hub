@@ -1,0 +1,67 @@
+{
+  "projectId": "8859b389-26f4-4200-9a15-831d0050866a",
+  "modelFingerprints": {
+    "chat": "1b9a4428bc26a677",
+    "embedding": "39d6cf83bb3009fa"
+  },
+  "additionalReviews": {
+    "strict": {
+      "candidate": ["dev1-extract-02", "dev1-extract-03", "dev1-insufficient-07", "dev1-insufficient-08"]
+    },
+    "open": {
+      "baseline": ["dev1-multi-05", "dev1-semantic-04", "dev1-semantic-09"],
+      "candidate": ["dev1-multi-05", "dev1-semantic-04", "dev1-semantic-09"]
+    }
+  },
+  "models": [
+    {
+      "name": "qwen3:4b-instruct-2507-q4_K_M",
+      "digest": "0edcdef34593eac1aa2be9c7d06c432dcf81945adca5eca2f27662c18f168ba0"
+    },
+    {
+      "name": "qwen3-embedding:0.6b",
+      "digest": "ac6da0dfba84a81fdbfbaf330198c33cd77c4cdfc53e8bc50eb581914a15621d"
+    }
+  ],
+  "baseline": {
+    "sutId": "d3588a19-1217-4d32-882c-8862ab237b55",
+    "sutVersion": "stellar-3eb4015427f9179669c9a5b3178e81b5205ae38d63272f353f6636155f3af9ab",
+    "build": "6fb8c19511777de420b946a0569c93f3d1db9c2f06b4fbb23e39bb7f792da86e"
+  },
+  "candidate": {
+    "sutId": "12eb60b7-e1a8-4a35-951d-379aaad01176",
+    "sutVersion": "stellar-108b1625db2b9cd3c98360d645b91a38bd6d35ba803f670c07f795826607a92e",
+    "build": "5e656cb036972acbb1bde03ba9e7d20d3a784d5eb58f0f2ad606c003edbf727f"
+  },
+  "strict": {
+    "datasetId": "e0fc713a-61f5-4259-b56b-fe8973a73efb",
+    "versionId": "1aee68b8-258c-4584-9c14-7d99cb7b1107",
+    "contentHash": "09f357f049a3e45973da0b9620e71a1368fd6486d27796f9c1826c5c157e9373",
+    "suiteId": "e8b5454f-3f5e-4b06-b6f0-4600157b0a53",
+    "baseline": "02c74fd4-508a-4253-a560-6daff115e52f",
+    "candidate": "98e29b5b-bab8-4d81-a369-3ec0a5731260"
+  },
+  "open": {
+    "datasetId": "8422d3e9-5b1f-44af-9798-7de74d1a89fe",
+    "versionId": "f47f6fba-1353-4cd6-8b72-a147281aa25e",
+    "contentHash": "2c2f23b64355a874064208f9abf75668dc5375ead574143adbd8a35988fb7538",
+    "suiteId": "23cc8a97-c007-4f8b-a956-1aa6be43defc",
+    "baseline": "e6458329-509d-4941-9b26-9dabdf34499e",
+    "candidate": "7e8b0130-fe84-4ba5-9395-4e02add8395b"
+  },
+  "feedback": {
+    "datasetId": "e0fc713a-61f5-4259-b56b-fe8973a73efb",
+    "versionId": "2aac29bf-04f5-47e6-81fa-211f41afca52",
+    "contentHash": "b0a7276ee8f7763cc23f05455fd973263754e9a47614705d3b3ae227399c5607",
+    "suiteId": "40bdb1da-7411-4d1a-913b-143335e62bf5",
+    "baseline": "f4158b8a-a4a1-4d13-85bf-59b98b42a1ea",
+    "candidate": "1cf150e5-8d90-4ce5-a90f-81e373d48407",
+    "ids": [
+      "dev1-boundary-01",
+      "dev1-boundary-02",
+      "dev1-boundary-03",
+      "dev1-extract-03",
+      "dev1-extract-11"
+    ]
+  }
+}

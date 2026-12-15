@@ -204,8 +204,34 @@ mvn -pl hub-eval-engine -am test "-Dtest=StellarUsageReplayTest" "-Dsurefire.fai
 
 回放只将归档中每题的用量发给本机回环 HTTP 测试服务，经过真实适配器、预算计算及断点序列化，在写入数据库前校验。每轮 16 题，输入 28,420、输出 282、合计 28,702。此过程不调用模型、不更新历史账目。
 
+## S7 真实开发回归
+
+[S7 实测报告](stellar-qa-s7-dev-20261215.md) 使用独立的 [dev-v1 题集](../../scripts/stellar-dev/questions.json)。每行依次为问题、文章 ID、该文章的原文片段。多来源题用下一个数字切换文章，拒答题只列限定来源。准备阶段对照星笺公开可见性、文档摘要、标题解析和原句，同时排除与留出题规范化后相同的问题及留出正例文章。留出集只用于隔离检查，不导入开发数据集。
+
+### 重建输入和重导已完成的任务
+
+使用 PowerShell 7.4+、Node 22+ 和星笺自己的 Python 虚拟环境。在 Hub 根目录运行。以下命令沿用本机 2026-12-15 测试环境，其他部署请调整路径和本机 Hub 原点。
+
+```powershell
+$dir = 'target/stellar-dev-v1'
+./scripts/Invoke-StellarDev.ps1 -Action Prepare -Directory $dir
+./scripts/Invoke-StellarDev.ps1 -Action Report -Directory $dir -HubOrigin http://127.0.0.1:5173 -MiddlewareEnv target/recovery-runtime/config/middleware.env.local
+```
+
+`Prepare` 需要星笺测试环境的公开内容服务、投影库及 `target/stellar-sut-runtime/stellar-services.json`。输出 `strict.jsonl`、`open.jsonl` 和 `proof.json`。脚本按 [冻结摘要](../../scripts/stellar-dev/dev-v1.lock.json) 检查公开语料、留出文件原始字节及两份输入。不符时停止，先核对星笺检出、换行和文章更新，变更题集应单独建版。
+
+`Report` 只需上述文件与 Hub 项目访问权。默认使用 [本次运行清单](../../scripts/stellar-dev/run-20261215.json)，可用 `-Manifest` 指向同一开发集的新任务清单。脚本核对数据、套件、实调、模型配置指纹、两端逐题评分、Token、复核和回流链接。输出 `comparison.json`，含全量与复测分组、逐题得分和耗时，不包含答案与评审人员。两步均不调用模型。已归档目录可直接执行第二步。
+
+### 新一轮真实模型评测
+
+1. 在同一项目复用已核对的发布版本和套件。首次使用时分别导入两份 JSONL 至独立 TEXT 数据集，仅使用 EVAL，逐条核对并完成防泄漏扫描、隐私审核和发布。
+2. 两套件都选 `native` 和 `hub.metric.json-schema`。35 题严格组增加 `hub.metric.stellar-citation`，配置 `ignoreWhitespace=true`、`requireSourceVersion=false`，来源版本由准备步骤校验。15 题开放组只使用结构指标。
+3. 用上述 HTTPS REST 登记，只映射 `question ← $.prompt` 和 `topK ← $.topK`，保留 S3 用量映射。先验证基线进程实际构建与模型摘要。每个套件单独创建单 SUT 任务，并发 1、采样率 1、性能模式开启。本次每题预留 6,000 Token 预算。
+4. 在基线严格组复核确有证据的错误，按 S6 操作回流、核对父版本与样本、扫描审批发布。创建同评分规则的复测套件，先跑基线。共用网关时必须确认基线任务结束再切换服务进程，核对候选构建、模型和语料后，在三个原套件上分别跑候选。
+5. 按实际任务更新清单副本，`feedback.ids` 只填本次已复核并回流的题号，`additionalReviews` 可选。运行 `Report`，检查所有退化项和复测明细。追加复核不会覆盖自动指标。
+
 ## 脚本测试
 
-在 Hub 仓库根执行 `node --test scripts/tests/StellarHoldout.test.mjs`，使用合成题集和回环 HTTP 服务验证脚本，不访问实际模型或数据库。真实双版本联调另按上面的命令执行。
+在 Hub 仓库根执行 `node --test scripts/tests/*.test.mjs` 和 `python -B scripts/tests/test_stellar_dev.py`。星笺用例使用合成文档和回环 HTTP 服务，不访问实际模型或数据库。真实双版本联调另按上面的步骤执行。
 
 本地 HTTPS 凭证通道可用 `Start-StellarCredentialBridge.ps1 -Stop` 停止。
