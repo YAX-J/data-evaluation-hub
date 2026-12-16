@@ -138,7 +138,7 @@ D3 接口、固定训练基线、共享撤回与验收记录见 [防泄漏、血
 | 适配器 | 配置与输入 |
 | --- | --- |
 | `openai-compatible` | endpoint 指向完整的 chat/completions 接口。配置 `model`，可选 `maxTokens`、`temperature`、`stream`。使用样本的 `prompt` 或 `messages`，记录 TTFT、TPOT 和供应商报告的 Token |
-| `http-rest` | POST JSON。可选 `requestPath`、`responsePath` 支持确定性 JSONPath 字段和下标。也可用 `requestTemplate` 逐字段映射，例如 `{"query":"$.prompt"}`。引用凭证时可通过 `authorizationMode` 指定 `BEARER`（默认）或 `RAW` |
+| `http-rest` | POST JSON。可选 `requestPath`、`responsePath` 支持确定性 JSONPath 字段和下标。也可用 `requestTemplate` 逐字段映射，例如 `{"query":"$.prompt"}`。检索结果是对象数组时用 `responseIdField` 只保留标识。引用凭证时可通过 `authorizationMode` 指定 `BEARER`（默认）或 `RAW` |
 | `agent-trace` | 同 REST，规范化 `trace`、`tool_calls` 和 `retrieved_contexts` |
 | `grpc` | 一元 RPC，`method` 格式为 `package.Service/Method`。可选 `descriptorSet` 为含依赖且按依赖顺序导出的 Base64 `FileDescriptorSet`。省略时请求与响应均使用 Protobuf Struct。支持 REST 同款 JSONPath |
 
@@ -184,7 +184,7 @@ D3 接口、固定训练基线、共享撤回与验收记录见 [防泄漏、血
 
 ### D8 套件、指标与沙箱
 
-`POST /suites` 固定项目数据版本、评判器版本与参数，只接收通过发布与数据治理检查的 EVAL/GOLD 样本。标准数据先作为已发布数据集导入，`config.benchmark` 支持 `native`、`mmlu`、`ceval`、`gsm8k` 和 `humaneval`。标准模板只向被测对象发送题面，评判侧保留参考答案及测试。
+`POST /suites` 固定项目数据版本、评判器版本与参数，只接收通过发布与数据治理检查的 EVAL/GOLD 样本。标准数据先作为已发布数据集导入，`config.benchmark` 支持 `native`、`mmlu`、`ceval`、`gsm8k`、`humaneval` 和 `retrieval`。检索模板只向被测对象发送题面和请求深度。详见[检索评测、定时回归与业务接入](retrieval-regression.md)。
 
 `POST /evaluations` 接收 `Idempotency-Key`，每个 SUT 使用独立的真实推理子任务。可配置 1～32 路并发、按整百分点取样及每个 SUT 的 Token 预算。样本有推理或评分失败时，成功样本的断点仍会保存，可从任务详情恢复。详情的“样本评分”来自 `GET /evaluations/{id}/scores`，分析库同时记录归一化分数、原始分、有无通过和原因。
 

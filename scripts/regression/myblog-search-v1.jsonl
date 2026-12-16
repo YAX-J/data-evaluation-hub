@@ -1,0 +1,12 @@
+{"id":"post-01","prompt":"Spring Boot","topK":5,"reference":{"24":2,"25":2}}
+{"id":"post-02","prompt":"Lambda","topK":5,"reference":{"23":2}}
+{"id":"post-03","prompt":"Composition API","topK":5,"reference":{"21":2}}
+{"id":"post-04","prompt":"前端开发","topK":5,"reference":{"22":2,"21":1}}
+{"id":"post-05","prompt":"Spring框架","topK":5,"reference":{"20":2,"24":1,"25":1}}
+{"id":"post-06","prompt":"Java编程入门","topK":5,"reference":{"19":2}}
+{"id":"post-07","prompt":"性能优化","topK":5,"reference":{"21":2}}
+{"id":"post-08","prompt":"Stream","topK":5,"reference":{"23":2}}
+{"id":"post-09","prompt":"简化配置","topK":5,"reference":{"24":2}}
+{"id":"post-10","prompt":"SpringBoot实战","topK":5,"reference":{"25":2}}
+{"id":"post-11","prompt":"Vue 3","topK":5,"reference":{"21":2}}
+{"id":"post-12","prompt":"入门指南","topK":5,"reference":{"19":2,"20":2,"22":2}}

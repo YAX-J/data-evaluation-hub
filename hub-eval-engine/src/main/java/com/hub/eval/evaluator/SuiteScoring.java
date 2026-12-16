@@ -10,6 +10,7 @@ import com.hub.eval.evaluator.judge.JudgeEvaluators.MeteredJudge;
 import com.hub.eval.mapper.sut.EvaluationStore;
 import com.hub.eval.service.registry.RuntimePluginCatalog;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.annotation.Profile;
@@ -67,7 +68,18 @@ public class SuiteScoring {
          * @return 规范化的评判样本。
          */
         public DataSample adapt(DataSample sample) {
-            return benchmarks.adapt(sample, benchmark);
+            var adapted = benchmarks.adapt(sample, benchmark);
+            if (benchmark.equals("retrieval")) {
+                int depth = ((Number) adapted.getPayload().get("topK")).intValue();
+                for (var context : evaluators.values()) {
+                    Object cutoff = context.getParameters().getOrDefault("k", 10);
+                    if (!(cutoff instanceof Number limit) || limit.doubleValue() != limit.intValue()
+                            || limit.intValue() < 1 || limit.intValue() > depth) {
+                        throw new IllegalArgumentException("评分截断值必须为正整数且不能超过请求检索深度");
+                    }
+                }
+            }
+            return adapted;
         }
 
         /**
@@ -116,10 +128,15 @@ public class SuiteScoring {
             if (benchmark.equals("native")) {
                 return source;
             }
-            var output = new LinkedHashMap<>(source.getOutput());
-            for (String key : java.util.List.of("text", "value")) {
-                if (output.containsKey(key)) {
-                    output.put(key, benchmarks.answer(output.get(key), benchmark));
+            Map<String, Object> output;
+            if (benchmark.equals("retrieval")) {
+                output = Map.of("value", benchmarks.answer(source.getOutput().get("value"), benchmark));
+            } else {
+                output = new LinkedHashMap<>(source.getOutput());
+                for (String key : List.of("text", "value")) {
+                    if (output.containsKey(key)) {
+                        output.put(key, benchmarks.answer(output.get(key), benchmark));
+                    }
                 }
             }
             return new PredictionResult(source.getSampleId(), source.getSutVersion(), output, source.getLatencyMs(),

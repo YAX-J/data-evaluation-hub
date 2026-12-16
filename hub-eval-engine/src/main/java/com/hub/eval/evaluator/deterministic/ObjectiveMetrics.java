@@ -218,6 +218,12 @@ public class ObjectiveMetrics {
             throw new IllegalArgumentException("无效的排名截断值");
         }
         int k = number.intValue();
+        // 老套件保持指数增益，星笺等直接标注增益的检索集显式选择线性口径。
+        Object gainMode = kind.equals("ndcg") ? parameters.getOrDefault("gain", "exponential") : "exponential";
+        if (!"linear".equals(gainMode) && !"exponential".equals(gainMode)) {
+            throw new IllegalArgumentException("无效的增益模式");
+        }
+        boolean linear = "linear".equals(gainMode);
         Map<Object, Double> relevant = new HashMap<>();
         if (reference instanceof Map<?, ?> graded) {
             graded.forEach((key, grade) -> {
@@ -242,13 +248,13 @@ public class ObjectiveMetrics {
                 if (hits++ == 0) {
                     reciprocal = 1.0 / (index + 1);
                 }
-                dcg += gain(relevant.get(id), index);
+                dcg += gain(relevant.get(id), index, linear);
             }
         }
         var ideal = relevant.values().stream().sorted(java.util.Comparator.reverseOrder()).limit(k).toList();
         double idcg = 0;
         for (int index = 0; index < ideal.size(); index++) {
-            idcg += gain(ideal.get(index), index);
+            idcg += gain(ideal.get(index), index, linear);
         }
         return switch (kind) {
             case "mrr" -> reciprocal;
@@ -262,10 +268,12 @@ public class ObjectiveMetrics {
      *
      * @param grade 分级相关度。
      * @param position 从零开始的排名。
+     * @param linear 是否直接使用相关度作为增益。
      * @return 折损增益。
      */
-    private static double gain(double grade, int position) {
-        return Math.expm1(grade * Math.log(2)) * Math.log(2) / Math.log(position + 2);
+    private static double gain(double grade, int position, boolean linear) {
+        double value = linear ? grade : Math.expm1(grade * Math.log(2));
+        return value * Math.log(2) / Math.log(position + 2);
     }
 
     /**

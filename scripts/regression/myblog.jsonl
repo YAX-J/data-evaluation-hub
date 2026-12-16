@@ -1,0 +1,4 @@
+{"id":"blog-01","prompt":"索引","topK":5,"reference":{"12":2,"9":1}}
+{"id":"blog-02","prompt":"事务隔离","topK":5,"reference":{"15":2}}
+{"id":"blog-03","prompt":"缓存","topK":5,"reference":{"9":1,"22":2}}
+{"id":"blog-04","prompt":"分页","topK":5,"reference":{"33":1}}

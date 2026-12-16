@@ -1,0 +1,54 @@
+{
+  "stellar": {
+    "projectId": "8efce8bf-5b18-4ec9-9695-cf95fb3f1892",
+    "suiteId": "504bfb51-dd24-42b8-b104-7428ce5b3bbb",
+    "datasetVersionId": "a10a43bd-2382-4849-8c7b-2096b70b2569",
+    "contentHash": "3668a4eb254eb19d3e9c2bc722bb747fcd579754a71572d6c810b19496b853c3",
+    "corpus": "056c4d61c60d4b5cb04303a34ce2ab073bb2cd6013814b6291d50328c0551040",
+    "baselineBuild": "stellar-81ec305-sparse-58ef90e84d5fa9b85257eeab1e061de431ec155f892f415348375d13740b6a2a",
+    "candidateBuild": "stellar-81ec305-hybrid-bb1dc79c07b428fc6ab714d6a06f510f50c33d2c8fefe6d1553805248f873b0f",
+    "runs": [
+      {
+        "taskId": "11a86396-fcd6-497f-97f4-2643ba3454f3",
+        "sutId": "23534747-92d4-47e6-a947-8a9bf602d07e",
+        "digest": "37169f258f5ff067cffd6e7f5721701752ea4566bf67afbe38eec73cb534a7f6"
+      },
+      {
+        "taskId": "d1ffd3b2-680b-449b-9533-46ec1b7f04af",
+        "sutId": "d84a25ba-8fff-4bbd-9e9c-8e2c46fcf040",
+        "digest": "cfe54756833b514ff7a37867bbb079a82082c1446b30e217fc37d0673f1d9f82"
+      },
+      {
+        "taskId": "35c8e898-4dad-4891-a6ca-561b905f6028",
+        "sutId": "d84a25ba-8fff-4bbd-9e9c-8e2c46fcf040",
+        "digest": "cfe54756833b514ff7a37867bbb079a82082c1446b30e217fc37d0673f1d9f82"
+      },
+      {
+        "taskId": "08d606b0-92f7-40f3-9d95-1e2eed0efdb3",
+        "sutId": "23534747-92d4-47e6-a947-8a9bf602d07e",
+        "digest": "37169f258f5ff067cffd6e7f5721701752ea4566bf67afbe38eec73cb534a7f6"
+      }
+    ]
+  },
+  "blog": {
+    "projectId": "008894f4-be6e-4bbc-9f86-1bd8ac65a1e3",
+    "suiteId": "40f2df8d-18c0-4000-a13d-71bf40f874ba",
+    "datasetVersionId": "88a9d489-30af-478e-8103-188bef79aa6c",
+    "contentHash": "ed099aed668edd149f7296ae33ca07c0ad6295ac14bfb626b850ed0abc29dc20",
+    "corpus": "07d339a33c9f4f7b523bed8c4d8855ac3b1e879f3dee2afb80f442347fcc426a",
+    "baselineBuild": "65e559f-fb70d53bff16b13d38a641aab2bedee395840b15c409d10cabc9ca5e42acb780",
+    "candidateBuild": "654a7eb-worktree-7f61f9339f21117e21765f2b60234a236576ea221bde5d0ee37a082a44044f21",
+    "runs": [
+      {
+        "taskId": "6a3d4a78-c168-45f1-be1a-cd0e6be139ff",
+        "sutId": "66ddba02-e24c-4317-8dfa-dba6a6fbb51b",
+        "digest": "07b58b2b6465947f552004be61acc4d2b890fb2f8e7e8493010e5ab99dee2569"
+      },
+      {
+        "taskId": "97e37080-8a9d-4356-ac52-97ec53b43519",
+        "sutId": "5d85e87a-b8a0-4f64-ab37-0657aa347e43",
+        "digest": "07b58b2b6465947f552004be61acc4d2b890fb2f8e7e8493010e5ab99dee2569"
+      }
+    ]
+  }
+}

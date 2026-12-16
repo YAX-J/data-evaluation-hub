@@ -3,6 +3,7 @@ package com.hub.eval.evaluator.benchmark;
 import com.hub.core.enums.DataSplit;
 import com.hub.core.model.DataSample;
 import java.math.BigDecimal;
+import java.text.Normalizer;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -15,7 +16,7 @@ import org.springframework.stereotype.Component;
 public class BenchmarkSamples {
 
     /** 标准发布数据支持的模板名称。 */
-    private static final Set<String> FORMATS = Set.of("native", "mmlu", "ceval", "gsm8k", "humaneval");
+    private static final Set<String> FORMATS = Set.of("native", "mmlu", "ceval", "gsm8k", "humaneval", "retrieval");
 
     /** 评测私有字段不能附带到被测对象的请求。 */
     private static final Set<String> PRIVATE_FIELDS = Set.of(
@@ -49,6 +50,14 @@ public class BenchmarkSamples {
         }
         var payload = new LinkedHashMap<>(source.getPayload());
         switch (require(format)) {
+            case "retrieval" -> {
+                required(payload, "prompt");
+                if (!(payload.get("topK") instanceof Number depth) || depth.intValue() < 1
+                        || depth.intValue() > 1000 || depth.doubleValue() != depth.intValue()) {
+                    throw new IllegalArgumentException("检索深度必须为 1 至 1000 的整数");
+                }
+                payload.put("reference", relevance(payload.get("reference")));
+            }
             case "mmlu" -> choices(payload, true);
             case "ceval" -> choices(payload, false);
             case "gsm8k" -> {
@@ -68,14 +77,19 @@ public class BenchmarkSamples {
     }
 
     /**
-     * 为模型构建输入。标准 Benchmark 只发送格式化题面。
+     * 为模型构建输入。检索题仅附带深度，其他标准 Benchmark 只发送格式化题面。
      *
      * @param sample 已归一化的评测样本。
      * @param format 套件模板。
      * @return 可安全发送给被测对象的样本。
      */
     public DataSample input(DataSample sample, String format) {
-        if (!require(format).equals("native")) {
+        String benchmark = require(format);
+        if (benchmark.equals("retrieval")) {
+            return replace(sample, Map.of("prompt", required(sample.getPayload(), "prompt"),
+                    "topK", sample.getPayload().get("topK")));
+        }
+        if (!benchmark.equals("native")) {
             return replace(sample, Map.of("prompt", required(sample.getPayload(), "prompt")));
         }
         var payload = new LinkedHashMap<>(sample.getPayload());
@@ -91,10 +105,18 @@ public class BenchmarkSamples {
      * @return 可比较的标准结果。
      */
     public Object answer(Object value, String format) {
+        String benchmark = require(format);
+        if (benchmark.equals("retrieval")) {
+            if (!(value instanceof List<?> ids)) {
+                throw new IllegalArgumentException("检索输出必须为有序标识数组");
+            }
+            // 按文档首次出现排名，多个片段命中同一文档时只占一个位置。
+            return ids.stream().map(this::documentId).distinct().toList();
+        }
         if (!(value instanceof String text)) {
             return value;
         }
-        return switch (require(format)) {
+        return switch (benchmark) {
             case "mmlu", "ceval" -> {
                 var matcher = java.util.regex.Pattern.compile("(?i)^\\s*(?:answer\\s*[:：]\\s*|答案[:：]\\s*)?([A-D])(?:[.。)）\\s]|$)")
                         .matcher(text);
@@ -103,6 +125,50 @@ public class BenchmarkSamples {
             case "gsm8k" -> number(text);
             default -> value;
         };
+    }
+
+    /**
+     * 检查分级标注，排除没有正例而无法计算召回率的题目。
+     *
+     * @param reference 文档标识到相关度的映射。
+     * @return 规范化且没有别名冲突的标注。
+     */
+    private Map<String, Double> relevance(Object reference) {
+        if (!(reference instanceof Map<?, ?> labels)) {
+            throw new IllegalArgumentException("缺少检索相关性标注");
+        }
+        var grades = new LinkedHashMap<String, Double>();
+        labels.forEach((key, value) -> {
+            if (!(value instanceof Number grade) || !Double.isFinite(grade.doubleValue())
+                    || grade.doubleValue() < 0 || grade.doubleValue() > 32
+                    || grades.putIfAbsent(documentId(key), grade.doubleValue()) != null) {
+                throw new IllegalArgumentException("相关性标注非法或文档重复");
+            }
+        });
+        if (grades.values().stream().noneMatch(grade -> grade > 0)) {
+            throw new IllegalArgumentException("检索题必须有相关文档");
+        }
+        return grades;
+    }
+
+    /**
+     * 将响应中的整数与 JSON 标注中的字符串键统一为同一标识。
+     *
+     * @param value 原始文档标识。
+     * @return 规范化标识。
+     */
+    private String documentId(Object value) {
+        if (value instanceof Integer || value instanceof Long) {
+            return value.toString();
+        }
+        if (value instanceof String text && text.length() <= 256) {
+            // 兼容规范化可能将不换行空格转换成普通空格，必须先规范化再判空和查重。
+            String normalized = Normalizer.normalize(text, Normalizer.Form.NFKC).strip();
+            if (!normalized.isEmpty()) {
+                return normalized;
+            }
+        }
+        throw new IllegalArgumentException("检索文档标识无效");
     }
 
     /**

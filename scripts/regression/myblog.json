@@ -1,0 +1,33 @@
+{
+  "hub": "http://127.0.0.1:8080",
+  "projectId": "PROJECT_ID",
+  "datasetId": "DATASET_ID",
+  "datasetVersionId": "VERSION_ID",
+  "contentHash": "PUBLISHED_SHA256",
+  "name": "myblog 文章搜索",
+  "corpus": "myblog-controlled-v1",
+  "mapping": {
+    "requestTemplate": {
+      "keyword": "$.prompt",
+      "size": "$.topK"
+    },
+    "responsePath": "$.data.list",
+    "responseIdField": "postId"
+  },
+  "baseline": {
+    "endpoint": "http://127.0.0.1:55903/post/search",
+    "build": "controlled-v1"
+  },
+  "candidate": {
+    "endpoint": "http://127.0.0.1:55904/post/search",
+    "build": "controlled-v2"
+  },
+  "k": 5,
+  "intervalMinutes": 1440,
+  "tokenBudget": 100000,
+  "limits": {
+    "hub.metric.recall-at-k": 0.02,
+    "hub.metric.mrr-at-k": 0.02,
+    "hub.metric.ndcg-at-k": 0.02
+  }
+}

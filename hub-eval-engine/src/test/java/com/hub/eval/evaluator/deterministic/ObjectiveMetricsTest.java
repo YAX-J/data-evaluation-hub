@@ -43,6 +43,8 @@ class ObjectiveMetricsTest {
         assertThat(score(metrics.recallAtK(), List.of("a", "a", "b"), expected, Map.of("k", 2)))
                 .isCloseTo(1.0 / 3, within(1e-9));
         assertThat(score(metrics.mrr(), List.of("x", "a"), expected, Map.of("k", 2))).isEqualTo(0.5);
+        assertThatThrownBy(() -> score(metrics.ndcg(), predicted, expected, Map.of("gain", "invalid")))
+                .isInstanceOf(IllegalArgumentException.class);
         assertThat(score(metrics.ndcg(), List.of("b", "a"), Map.of("a", 2, "b", 1), Map.of("k", 2)))
                 .isCloseTo((1 + 3 / (Math.log(3) / Math.log(2))) / (3 + 1 / (Math.log(3) / Math.log(2))), within(1e-9));
     }

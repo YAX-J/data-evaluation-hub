@@ -41,6 +41,7 @@ public class HttpRestSutAdapter extends AbstractSutAdapter {
     Map<String, Object> configProperties() {
         var properties = new LinkedHashMap<>(LimitedJsonPath.MAPPING_SCHEMA);
         properties.put("usageMapping", RestUsageMapping.SCHEMA);
+        properties.put("responseIdField", Map.of("type", "string", "pattern", "^[A-Za-z_][A-Za-z0-9_-]{0,127}$"));
         properties.put("authorizationMode", Map.of(
                 "type", "string", "enum", List.of("BEARER", "RAW"), "default", "BEARER"));
         return Map.copyOf(properties);
@@ -52,6 +53,11 @@ public class HttpRestSutAdapter extends AbstractSutAdapter {
         super.validate(config);
         validateMapping(config);
         RestUsageMapping.validate(config);
+        String field = text(config, "responseIdField");
+        if (field != null && (!field.matches("[A-Za-z_][A-Za-z0-9_-]{0,127}")
+                || !config.containsKey("responsePath") || config.containsKey("usageMapping"))) {
+            throw invalid();
+        }
         authorizationFormat(config);
     }
 
@@ -61,6 +67,14 @@ public class HttpRestSutAdapter extends AbstractSutAdapter {
         long started = System.nanoTime();
         var response = invoke(sample, config, credential, authorizationFormat(config.getParameters()));
         var output = LimitedJsonPath.object(response, text(config.getParameters(), "responsePath"));
+        String field = text(config.getParameters(), "responseIdField");
+        if (field != null) {
+            // 在缓存和分析写入前丢弃搜索结果中的作者、摘要等无关字段。
+            if (!(output.get("value") instanceof List<?> documents)) {
+                throw SutCalls.failure("SUT_INVALID_RESPONSE");
+            }
+            output = Map.of("value", documents.stream().map(item -> extractId(item, field)).toList());
+        }
         var prediction = PredictionResult.builder()
                 .sampleId(sample.getSampleId())
                 .sutVersion(config.getSutVersion())
@@ -71,6 +85,24 @@ public class HttpRestSutAdapter extends AbstractSutAdapter {
             RestUsageMapping.apply(paths, output, prediction);
         }
         return prediction.build();
+    }
+
+    /**
+     * 提取单个文档的标识。缺失时拒绝整次响应，避免跳过坏行导致排名前移。
+     *
+     * @param item 原始结果项。
+     * @param field 单层字段名。
+     * @return 字符串或整数标识。
+     */
+    private Object extractId(Object item, String field) {
+        if (item instanceof Map<?, ?> document) {
+            Object id = document.get(field);
+            if (id instanceof Integer || id instanceof Long
+                    || id instanceof String text && !text.isBlank() && text.length() <= 256) {
+                return id;
+            }
+        }
+        throw SutCalls.failure("SUT_INVALID_RESPONSE");
     }
 
     /**

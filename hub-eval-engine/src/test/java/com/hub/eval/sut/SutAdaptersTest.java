@@ -25,6 +25,7 @@ import com.hub.core.exception.HubException;
 import com.hub.core.exception.SutInvocationException;
 import com.hub.core.model.DataSample;
 import com.hub.core.vo.sut.PredictionResult;
+import com.hub.eval.evaluator.benchmark.BenchmarkSamples;
 import io.grpc.MethodDescriptor;
 import io.grpc.ServerServiceDefinition;
 import io.grpc.netty.shaded.io.grpc.netty.NettyServerBuilder;
@@ -64,7 +65,7 @@ class SutAdaptersTest {
         SERVER.stubFor(post(urlEqualTo("/qa")).willReturn(aResponse().withBody("""
                 {"data":{"answer":"测试答案"}}
                 """)));
-        var benchmark = new com.hub.eval.evaluator.benchmark.BenchmarkSamples();
+        var benchmark = new BenchmarkSamples();
         var sample = sample(Map.of("prompt", "问题", "topK", 5, "reference", Map.of("type", "object"),
                 "gold", Map.of("expectedAnswer", "隐藏答案", "sources", List.of(Map.of(
                         "kind", "post", "id", 20, "version", "v1", "quotes", List.of("隐藏原句"))))));
@@ -77,6 +78,36 @@ class SutAdaptersTest {
         SERVER.verify(1, postRequestedFor(urlEqualTo("/qa")).withRequestBody(equalToJson("""
                 {"question":"问题","topK":5}
                 """, false, false)));
+    }
+
+    /** 按 myblog 搜索契约只发送关键词和页大小，只保留有序文章标识。 */
+    @Test
+    void projectsMyBlogSearchResults() {
+        SERVER.stubFor(post(urlEqualTo("/post/search")).willReturn(aResponse().withBody("""
+                {"code":200,"data":{"list":[{"postId":9,"username":"作者"},{"postId":"12","summary":"内容"}]}}
+                """)));
+        var benchmark = new BenchmarkSamples();
+        var source = sample(Map.of("prompt", "索引", "topK", 5, "reference", Map.of("12", 1), "notes", "私有"));
+        var input = benchmark.input(benchmark.adapt(source, "retrieval"), "retrieval");
+        var rest = new HttpRestSutAdapter(transport(properties(SERVER.getPort())), json);
+        var target = config(SERVER.getPort(), "/post/search", Map.of("responsePath", "$.data.list",
+                "responseIdField", "postId", "requestTemplate", Map.of("keyword", "$.prompt", "size", "$.topK")));
+        rest.validate(target.getParameters());
+        assertThat(rest.predict(input, target).getOutput()).isEqualTo(Map.of("value", List.of(9, "12")));
+        SERVER.verify(1, postRequestedFor(urlEqualTo("/post/search")).withRequestBody(equalToJson("""
+                {"keyword":"索引","size":5}
+                """, false, false)));
+        SERVER.stubFor(post(urlEqualTo("/post/search")).willReturn(aResponse().withBody("""
+                {"data":{"list":[{"title":"缺失标识"}]}}
+                """)));
+        assertThatThrownBy(() -> rest.predict(input, target)).isInstanceOf(SutInvocationException.class);
+        assertThatThrownBy(() -> rest.validate(Map.of("responseIdField", "$..id", "responsePath", "$.data")))
+                .isInstanceOf(HubException.class);
+        assertThatThrownBy(() -> rest.validate(Map.of("responseIdField", "postId")))
+                .isInstanceOf(HubException.class);
+        assertThat(rest.canonicalConfigHash(target)).isNotEqualTo(rest.canonicalConfigHash(config(
+                SERVER.getPort(), "/post/search", Map.of("responsePath", "$.data.list",
+                        "requestTemplate", Map.of("keyword", "$.prompt", "size", "$.topK")))));
     }
 
     /** 受限下标路径相对输出对象，未启用映射的同一响应保留原行为和独立缓存指纹。 */

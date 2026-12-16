@@ -1,0 +1,32 @@
+{
+  "hub": "http://127.0.0.1:8080",
+  "projectId": "PROJECT_ID",
+  "datasetId": "DATASET_ID",
+  "datasetVersionId": "VERSION_ID",
+  "contentHash": "PUBLISHED_SHA256",
+  "name": "检索回归",
+  "corpus": "CORPUS_REVISION",
+  "mapping": {
+    "requestTemplate": {
+      "question": "$.prompt",
+      "topK": "$.topK"
+    },
+    "responsePath": "$.retrievedPosts"
+  },
+  "baseline": {
+    "endpoint": "https://search.example.org/baseline",
+    "build": "BUILD_A"
+  },
+  "candidate": {
+    "endpoint": "https://search.example.org/candidate",
+    "build": "BUILD_B"
+  },
+  "k": 5,
+  "intervalMinutes": 1440,
+  "tokenBudget": 100000,
+  "limits": {
+    "hub.metric.recall-at-k": 0.02,
+    "hub.metric.mrr-at-k": 0.02,
+    "hub.metric.ndcg-at-k": 0.02
+  }
+}
