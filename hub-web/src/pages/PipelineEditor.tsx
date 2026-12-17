@@ -1,3 +1,4 @@
+import { randomUuid } from '../lib/uuid';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, App, Button, Drawer, Form, Input, InputNumber, Modal, Table } from 'antd';
 import { Link, useNavigate, useParams } from 'react-router-dom';
@@ -184,7 +185,7 @@ export default function PipelineEditor() {
   const connect = useCallback(
     (connection: Connection) => {
       setEdges((current) => {
-        const next = addEdge({ ...connection, id: crypto.randomUUID() }, current);
+        const next = addEdge({ ...connection, id: randomUuid() }, current);
         const issue = validateDag(serialize(), next);
         if (issue && !issue.includes('未连接')) {
           void message.warning(issue);
@@ -484,7 +485,7 @@ export default function PipelineEditor() {
                 setNodes((current) => [
                   ...current,
                   {
-                    id: crypto.randomUUID(),
+                    id: randomUuid(),
                     position: { x: current.length * 230, y: 100 },
                     data: { label: values.label.trim(), pluginId: values.pluginId, config },
                   },
@@ -642,7 +643,7 @@ export default function PipelineEditor() {
               values.tokenBudget,
             ]);
             if (runKey.current?.signature !== signature) {
-              runKey.current = { signature, key: crypto.randomUUID() };
+              runKey.current = { signature, key: randomUuid() };
             }
             return api.runPipeline(
               projectId,

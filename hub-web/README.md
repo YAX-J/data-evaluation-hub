@@ -152,7 +152,9 @@ $env:TMP = $hubTestTemp.FullName
 npm run check
 ```
 
-生产产物为 `hub-web/dist/`。需配置 SPA history fallback，`/api` 必须反向代理到控制面，不能回退为 HTML。提供 `nginx.conf` 与前端 `Dockerfile`：
+生产构建使用 `tsconfig.app.json` 检查应用源码和 Vite 配置，Docker 上下文只需 `hub-web/`。开发与 CI 在完整仓库中运行 `npm run check`，其中 `npm run typecheck` 仍会检查脚本、Playwright 用例及其引用的仓库文件。
+
+生产产物为 `hub-web/dist/`。需配置 SPA history fallback，`/api` 必须反向代理到网关，不能回退为 HTML。使用 `nginx.conf` 与前端 `Dockerfile` 构建镜像。
 
 ```powershell
 docker build -t data-evaluation-hub-web .

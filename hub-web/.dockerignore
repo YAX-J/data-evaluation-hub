@@ -5,4 +5,9 @@ dist
 .env.*.local
 coverage
 test-results
+e2e
+scripts
+**/*.test.ts
+**/*.test.tsx
+*.tsbuildinfo
 *.log

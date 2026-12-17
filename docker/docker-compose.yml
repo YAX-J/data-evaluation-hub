@@ -31,6 +31,7 @@ services:
       context: ..
       dockerfile: hub-control-plane/Dockerfile
     image: data-evaluation-hub/hub-control-plane:local
+    mem_limit: ${HUB_CONTROL_PLANE_MEM_LIMIT:-1g}
     environment: &business-environment
       SPRING_PROFILES_ACTIVE: local
       HUB_CONTROL_PLANE_URL: http://hub-control-plane:8081
@@ -42,6 +43,7 @@ services:
       context: ..
       dockerfile: hub-pipeline/Dockerfile
     image: data-evaluation-hub/hub-pipeline:local
+    mem_limit: ${HUB_PIPELINE_MEM_LIMIT:-1g}
     environment: *business-environment
     expose: ["8082"]
   hub-eval-engine:
@@ -49,6 +51,7 @@ services:
       context: ..
       dockerfile: hub-eval-engine/Dockerfile
     image: data-evaluation-hub/hub-eval-engine:local
+    mem_limit: ${HUB_EVAL_ENGINE_MEM_LIMIT:-1g}
     environment: *business-environment
     expose: ["8083"]
   hub-gateway:
@@ -56,6 +59,7 @@ services:
       context: ..
       dockerfile: hub-gateway/Dockerfile
     image: data-evaluation-hub/hub-gateway:local
+    mem_limit: ${HUB_GATEWAY_MEM_LIMIT:-1g}
     environment: *business-environment
     ports: ["127.0.0.1:8080:8080"]
     depends_on:

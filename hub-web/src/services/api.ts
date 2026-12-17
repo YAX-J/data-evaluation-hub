@@ -1,3 +1,4 @@
+import { randomUuid } from '../lib/uuid';
 import { z } from 'zod';
 import * as c from './contracts';
 import { API_BASE, json, projectPath, request, search, segment } from './http';
@@ -93,7 +94,7 @@ export const api = {
     request(
       projectPath(p, `/datasets/${segment(d)}/versions/${segment(v)}/leakage-scans`),
       c.taskRunSchema,
-      { ...json({}), headers: { 'Idempotency-Key': crypto.randomUUID() } },
+      { ...json({}), headers: { 'Idempotency-Key': randomUuid() } },
     ),
   leakageReport: (p: string, d: string, v: string, signal?: AbortSignal) =>
     request(
@@ -130,7 +131,7 @@ export const api = {
   requestSharing: (p: string, d: string, values: z.infer<typeof c.sharingWriteSchema>) =>
     request(projectPath(p, `/datasets/${segment(d)}/sharing-requests`), c.sharingRequestSchema, {
       ...json(c.sharingWriteSchema.parse(values)),
-      headers: { 'Idempotency-Key': crypto.randomUUID() },
+      headers: { 'Idempotency-Key': randomUuid() },
     }),
   decideSharing: (
     p: string,
@@ -154,7 +155,7 @@ export const api = {
   createDatasetReference: (p: string, values: z.infer<typeof c.datasetReferenceWriteSchema>) =>
     request(projectPath(p, '/dataset-references'), c.datasetReferenceSchema, {
       ...json(c.datasetReferenceWriteSchema.parse(values)),
-      headers: { 'Idempotency-Key': crypto.randomUUID() },
+      headers: { 'Idempotency-Key': randomUuid() },
     }),
   readonlyReferences: (p: string, page: number, signal?: AbortSignal) =>
     request(
@@ -192,7 +193,7 @@ export const api = {
     request(projectPath(p, `/datasets/${segment(d)}/versions/${segment(id)}`), c.versionSchema, {
       signal,
     }),
-  importDataset: (p: string, d: string, body: FormData, key: string = crypto.randomUUID()) =>
+  importDataset: (p: string, d: string, body: FormData, key: string = randomUuid()) =>
     request(projectPath(p, `/datasets/${segment(d)}/imports`), c.taskRunSchema, {
       method: 'POST',
       body,
@@ -381,12 +382,12 @@ export const api = {
   createTask: (p: string, values: z.infer<typeof c.createEvalSchema>) =>
     request(projectPath(p, '/evaluations'), c.evalTaskSchema, {
       ...json(c.createEvalSchema.parse(values)),
-      headers: { 'Idempotency-Key': crypto.randomUUID() },
+      headers: { 'Idempotency-Key': randomUuid() },
     }),
   taskAction: (p: string, id: string, action: 'cancel' | 'resume') =>
     request(projectPath(p, `/evaluations/${segment(id)}/${action}`), c.evalTaskSchema, {
       ...json({}),
-      headers: { 'Idempotency-Key': crypto.randomUUID() },
+      headers: { 'Idempotency-Key': randomUuid() },
     }),
   answerQuality: (p: string, id: string, sutId: string, page: number, signal?: AbortSignal) =>
     request(
@@ -409,7 +410,7 @@ export const api = {
       c.evidenceSchema,
       {
         ...json(c.answerReviewSchema.parse(review)),
-        headers: { 'Idempotency-Key': crypto.randomUUID() },
+        headers: { 'Idempotency-Key': randomUuid() },
       },
     ),
   report: (p: string, id: string, signal?: AbortSignal) =>
@@ -455,7 +456,7 @@ export const api = {
             datasetId,
           }),
         ),
-        headers: { 'Idempotency-Key': crypto.randomUUID() },
+        headers: { 'Idempotency-Key': randomUuid() },
       },
       'json',
       JSON.stringify([...new Set(retryOf)].sort()),
@@ -516,7 +517,7 @@ export const api = {
   runGate: (p: string, policyId: string, taskId: string, commitSha: string, sutId?: string) =>
     request(projectPath(p, `/gates/${segment(policyId)}/evaluate`), c.gateResultSchema, {
       ...json({ taskId, sutId, commitSha }),
-      headers: { 'Idempotency-Key': crypto.randomUUID() },
+      headers: { 'Idempotency-Key': randomUuid() },
     }),
   arena: (p: string, signal?: AbortSignal) =>
     request(projectPath(p, '/arena/next'), c.arenaSchema.nullable(), { signal }),

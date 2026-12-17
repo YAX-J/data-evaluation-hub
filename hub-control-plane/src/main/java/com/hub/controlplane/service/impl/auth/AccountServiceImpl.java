@@ -151,7 +151,10 @@ public class AccountServiceImpl implements AccountService {
     @Transactional
     public RegistrationInviteVO issueRegistrationInvite(RegistrationInviteRequest request) {
         var admin = current();
-        if (!admin.isPlatformAdmin() || !properties.isSelfRegistrationEnabled()) {
+        if (!properties.isSelfRegistrationEnabled()) {
+            throw new HubException(ErrorCode.FORBIDDEN, "当前部署未开放自助注册");
+        }
+        if (!admin.isPlatformAdmin()) {
             throw new HubException(ErrorCode.FORBIDDEN, "当前账号不能签发注册邀请");
         }
         var email = request.getEmail().trim().toLowerCase(Locale.ROOT);

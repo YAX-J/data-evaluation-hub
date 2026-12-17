@@ -26,6 +26,16 @@ public enum ErrorCode {
 
     /** 固定数据版本缺少可用的隐私证据。 */
     PRIVACY_EVIDENCE_REQUIRED,
+
+    /** 数据版本尚未完成导入、发布或隐私审核。 */
+    DATASET_VERSION_NOT_READY,
+
+    /** 评测数据为空或含训练分区。 */
+    EVALUATION_SPLIT_INVALID,
+
+    /** 防泄漏扫描缺失、未通过或与当前训练基线、策略不符。 */
+    LEAKAGE_SCAN_REQUIRED,
+
     /** 项目配额不足，禁止继续预占资源。 */
     QUOTA_EXCEEDED,
     /** 登录尝试过于频繁。 */

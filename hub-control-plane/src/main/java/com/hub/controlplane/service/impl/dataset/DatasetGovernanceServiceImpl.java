@@ -510,9 +510,12 @@ public class DatasetGovernanceServiceImpl implements DatasetGovernanceService {
 
         if (!view.getStatus().equals("PUBLISHED")
                 || !view.isImportComplete()
-                || !view.getPrivacyStatus().equals("PASSED")
-                || !view.getLeakageStatus().equals("PASSED")) {
-            throw conflict("只有发布且隐私与防泄漏通过的版本能够共享或绑定");
+                || !view.getPrivacyStatus().equals("PASSED")) {
+            throw new HubException(ErrorCode.DATASET_VERSION_NOT_READY,
+                    "只有完成导入、通过隐私审核并已发布的版本才能共享或绑定");
+        }
+        if (!view.getLeakageStatus().equals("PASSED")) {
+            throw new HubException(ErrorCode.LEAKAGE_SCAN_REQUIRED, "版本尚未通过防泄漏扫描");
         }
         if (view.getPrivacyEvidence() == null) {
             throw new HubException(ErrorCode.PRIVACY_EVIDENCE_REQUIRED, "版本缺少隐私证据，请由项目管理员补录历史隐私确认或发布新版本");

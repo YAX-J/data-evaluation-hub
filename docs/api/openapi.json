@@ -21397,7 +21397,9 @@
                 },
                 "pluginId": {
                   "type": "string",
-                  "minLength": 1
+                  "minLength": 1,
+                  "pattern": "^[A-Za-z0-9_-]{1,128}$",
+                  "description": "本项目算子登记记录 ID（POST /plugins 返回的 id，通常为 UUID），不能填写运行时插件标识。"
                 },
                 "label": {
                   "type": "string"
@@ -24298,7 +24300,9 @@
                 },
                 "pluginId": {
                   "type": "string",
-                  "minLength": 1
+                  "minLength": 1,
+                  "pattern": "^[A-Za-z0-9_-]{1,128}$",
+                  "description": "本项目算子登记记录 ID（POST /plugins 返回的 id，通常为 UUID），不能填写运行时插件标识。"
                 },
                 "label": {
                   "type": "string"

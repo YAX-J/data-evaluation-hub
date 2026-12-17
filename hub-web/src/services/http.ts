@@ -1,3 +1,4 @@
+import { randomUuid } from '../lib/uuid';
 import { z } from 'zod';
 import { errorSchema } from './contracts';
 
@@ -69,7 +70,7 @@ export async function request<T>(
   }
   if (init.method && !['GET', 'HEAD'].includes(init.method)) {
     if (!explicitIdempotencyKey) {
-      headers.set('Idempotency-Key', crypto.randomUUID());
+      headers.set('Idempotency-Key', randomUuid());
     }
     const token = csrfToken();
     if (token) {

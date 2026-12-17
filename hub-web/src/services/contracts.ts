@@ -328,7 +328,11 @@ export const vaultStatusSchema = z.object({ enabled: z.boolean(), available: z.b
 
 export const pipelineNodeSchema = z.object({
   id,
-  pluginId: id,
+  pluginId: id
+    .regex(/^[A-Za-z0-9_-]{1,128}$/)
+    .describe(
+      '本项目算子登记记录 ID（POST /plugins 返回的 id，通常为 UUID），不能填写运行时插件标识。',
+    ),
   label: z.string(),
   position: z.object({ x: z.number(), y: z.number() }),
   config: z.record(z.string(), z.unknown()),

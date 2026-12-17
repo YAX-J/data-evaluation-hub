@@ -22,6 +22,20 @@ const setup = () => {
 };
 
 describe('real API request boundary', () => {
+  it('HTTP 页面没有 randomUUID 时登录仍会发出带幂等键的请求', async () => {
+    setup();
+    const getRandomValues = globalThis.crypto.getRandomValues.bind(globalThis.crypto);
+    vi.stubGlobal('crypto', { getRandomValues });
+    const fetcher = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
+    vi.stubGlobal('fetch', fetcher);
+    await request('/auth/login', z.void(), json({ username: 'tester' }));
+    const [url, options] = fetcher.mock.calls[0];
+    expect(url).toContain('/auth/login');
+    expect(options.method).toBe('POST');
+    expect(new Headers(options.headers).get('Idempotency-Key')).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+    );
+  });
   it('encodes project IDs and search terms without permitting path injection', () => {
     expect(projectPath('a/b', '/datasets')).toBe('/projects/a%2Fb/datasets');
     expect(search({ query: 'A&B', page: 2, empty: undefined })).toBe('?query=A%26B&page=2');

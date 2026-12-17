@@ -274,7 +274,7 @@ export function useProjectQuery<T>(
  */
 export function errorMessage(error: unknown) {
   if (error instanceof ApiError) {
-    const title = resolveErrorTitle(error.status);
+    const title = resolveErrorTitle(error.status, error.code);
     const meta = [
       error.code && error.code !== 'HTTP_ERROR' ? `错误码 ${error.code}` : '',
       error.traceId ? `追踪编号 ${error.traceId}` : '',
@@ -303,7 +303,19 @@ export function errorDetail(error: unknown) {
 }
 
 /** 按状态码选择用户语言，避免把实现细节抛给业务用户。 */
-function resolveErrorTitle(status: number) {
+function resolveErrorTitle(status: number, code: string) {
+  if (status === 409) {
+    switch (code) {
+      case 'EVALUATION_SPLIT_INVALID':
+        return '请选择非空的 EVAL/GOLD 发布版本，不能包含 TRAIN 分区';
+      case 'DATASET_VERSION_NOT_READY':
+        return '请选择已完成导入、通过隐私审核并已发布的数据集版本';
+      case 'LEAKAGE_SCAN_REQUIRED':
+        return '防泄漏扫描未完成、未通过或已过期，请核对训练基线和扫描策略后重新扫描';
+      case 'PRIVACY_EVIDENCE_REQUIRED':
+        return '缺少隐私证据，请联系项目管理员补录隐私确认或发布新版本';
+    }
+  }
   switch (status) {
     case 0:
       return '无法连接控制面服务，请检查网络或后端服务';

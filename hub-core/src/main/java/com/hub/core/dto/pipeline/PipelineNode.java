@@ -23,7 +23,7 @@ public class PipelineNode {
     @Pattern(regexp = "[A-Za-z0-9_-]{1,128}")
     private String id;
 
-    /** 本项目已登记的算子引用。 */
+    /** 本项目算子登记记录 ID（POST /plugins 返回的 id，通常为 UUID），不可填运行时标识如 hub.normalize.text。 */
     @NotBlank
     @Pattern(regexp = "[A-Za-z0-9_-]{1,128}")
     private String pluginId;

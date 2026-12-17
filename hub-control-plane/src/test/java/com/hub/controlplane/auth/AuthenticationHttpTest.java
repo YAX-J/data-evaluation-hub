@@ -310,6 +310,49 @@ class AuthenticationHttpTest {
     }
 
     /**
+     * 注册开关关闭时，管理员得到部署提示；开启时，普通用户得到权限提示。
+     *
+     * @throws Exception MVC 调用失败。
+     */
+    @Test
+    void distinguishesClosedRegistrationFromMissingInvitePermission() throws Exception {
+        var bootstrap = bootstrap();
+        var session = (MockHttpSession) bootstrap.getRequest().getSession(false);
+        session.setAttribute(GovernanceSecurityConfiguration.SUBJECT, "u");
+        var user = new UserAccount("u", "developer", "开发者", "dev@example.test", HASH, true, true, true);
+        when(users.findById("u")).thenReturn(Optional.of(UserAccountConverter.entity(user)));
+
+        mvc.perform(invitation(session, token(bootstrap)))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("FORBIDDEN"))
+                .andExpect(jsonPath("$.message").value("当前部署未开放自助注册"));
+
+        properties.setSelfRegistrationEnabled(true);
+        user.setPlatformAdmin(false);
+        when(users.findById("u")).thenReturn(Optional.of(UserAccountConverter.entity(user)));
+        mvc.perform(invitation(session, token(bootstrap)))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("FORBIDDEN"))
+                .andExpect(jsonPath("$.message").value("当前账号不能签发注册邀请"));
+        verify(invites, never()).issue(any(), any(), any(), any());
+    }
+
+    /**
+     * 构造带有效会话和防伪令牌的邀请请求。
+     *
+     * @param session 已认证会话。
+     * @param csrf 防伪令牌。
+     * @return 邀请请求。
+     */
+    private MockHttpServletRequestBuilder invitation(MockHttpSession session, String csrf) {
+        return post("/api/v1/users/registration-invitations")
+                .session(session)
+                .header("X-XSRF-TOKEN", csrf)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"email\":\"invite@example.test\"}");
+    }
+
+    /**
      * 构造匿名会话及 CSRF。
      *
      * @return MVC 响应。

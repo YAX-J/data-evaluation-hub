@@ -10,6 +10,8 @@
 
 接口统一位于 `/api/v1/projects/{projectId}`，经网关转发至加工服务。
 
+创建和编辑时，`nodes[].pluginId` 填本项目已登记的算子记录 ID（UUID）。先通过 `POST /plugins` 登记算子，取响应的 `id`，或者在 `GET /plugins` 列表中选择已启用的 PIPELINE/OPERATOR 记录并取其 `id`。运行时标识如 `hub.normalize.text` 用于登记插件，填入节点会得到 `422 INVALID_PAYLOAD`，提示中会指出 `nodes[0].pluginId` 等字段路径。
+
 | 方法 | 路径 | 行为 |
 | --- | --- | --- |
 | GET / POST | `/pipelines` | 分页查询 / 创建定义 |

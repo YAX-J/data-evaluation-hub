@@ -4,12 +4,17 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.hub.controlplane.controller.common.ApiExceptionHandler;
 import com.hub.controlplane.converter.dataset.DatasetSampleConverter;
+import com.hub.controlplane.mapper.dataset.LeakageMapper;
 import com.hub.controlplane.service.dataset.DatasetVersionService;
 import com.hub.controlplane.service.dataset.LeakageSimilarity;
 import com.hub.controlplane.service.impl.dataset.LeakageScanServiceImpl;
 import com.hub.core.bo.dataset.DatasetVersionRow;
 import com.hub.core.enums.DataSplit;
+import com.hub.core.enums.ErrorCode;
 import com.hub.core.enums.Modality;
 import com.hub.core.exception.HubException;
 import com.hub.core.vo.dataset.DatasetSampleVO;
@@ -103,16 +108,25 @@ class LeakageSimilarityTest {
     /** 空候选和任何 TRAIN 混入正式套件都必须拒绝。 */
     @Test
     void rejectsTrainingAndEmptyEvaluationBindings() {
-        assertThrows(
-                HubException.class,
-                () -> LeakageScanServiceImpl.requireEvaluationOnly(version(1, 0, 0)));
-        assertThrows(
-                HubException.class,
-                () -> LeakageScanServiceImpl.requireEvaluationOnly(version(1, 1, 0)));
-        assertThrows(
-                HubException.class,
-                () -> LeakageScanServiceImpl.requireEvaluationOnly(version(0, 0, 0)));
+        for (var snapshot : List.of(version(1, 0, 0), version(1, 1, 0), version(0, 0, 0))) {
+            var rejected = assertThrows(HubException.class,
+                    () -> LeakageScanServiceImpl.requireEvaluationOnly(snapshot));
+            assertEquals(ErrorCode.EVALUATION_SPLIT_INVALID, rejected.getErrorCode());
+            assertEquals(409, new ApiExceptionHandler(new ObjectMapper()).domain(rejected).getStatusCode().value());
+        }
         LeakageScanServiceImpl.requireEvaluationOnly(version(0, 1, 1));
+    }
+
+    /** 缺少扫描报告时，控制面返回专用冲突码，纯训练版本仍可跳过评测扫描。 */
+    @Test
+    void requiresScanForEvaluationPublication() {
+        var service = new LeakageScanServiceImpl(null, null, null, mock(LeakageMapper.class),
+                null, null, null, null);
+        service.requirePublishable("project", version(1, 0, 0));
+        var rejected = assertThrows(HubException.class,
+                () -> service.requirePublishable("project", version(0, 0, 1)));
+        assertEquals(ErrorCode.LEAKAGE_SCAN_REQUIRED, rejected.getErrorCode());
+        assertEquals(409, new ApiExceptionHandler(new ObjectMapper()).domain(rejected).getStatusCode().value());
     }
 
     /** 菱形血缘合法，完整链上的环、自环和长链均被正确处理。 */

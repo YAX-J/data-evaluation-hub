@@ -2,6 +2,8 @@
 FROM eclipse-temurin:21-jre
 WORKDIR /app
 COPY target/isolated-build/hub-gateway/hub-gateway-*.jar /app/app.jar
+# 按容器可用内存分配堆，部署时可通过 JAVA_TOOL_OPTIONS 直接指定 -Xms/-Xmx。
+ENV JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=70.0"
 USER 10001:10001
 EXPOSE 8080
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]

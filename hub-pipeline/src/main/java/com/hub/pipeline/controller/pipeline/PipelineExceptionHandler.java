@@ -64,7 +64,7 @@ public class PipelineExceptionHandler {
     }
 
     /**
-     * 请求约束失败只返回固定文案，禁止带出原始配置。
+     * 仅允许输出节点插件字段的固定路径，不返回参数值、动态配置键或校验器原文。
      *
      * @param exception 参数绑定或校验错误。
      * @return 参数错误响应。
@@ -76,9 +76,18 @@ public class PipelineExceptionHandler {
         HandlerMethodValidationException.class
     })
     public ResponseEntity<ApiErrorVO> invalid(Exception exception) {
+        String message = "请求字段不满足接口约束";
+        if (exception instanceof MethodArgumentNotValidException invalid) {
+            for (var error : invalid.getBindingResult().getFieldErrors()) {
+                String field = error.getField();
+                if (field.matches("nodes\\[[0-9]{1,2}\\]\\.pluginId")) {
+                    message = field + " 请填写本项目算子登记记录的 ID（UUID），可从插件登记响应的 id 获取";
+                    break;
+                }
+            }
+        }
+
         return ResponseEntity.unprocessableEntity()
-                .body(
-                        new ApiErrorVO(
-                                "INVALID_PAYLOAD", "请求字段不满足接口约束", UUID.randomUUID().toString()));
+                .body(new ApiErrorVO("INVALID_PAYLOAD", message, UUID.randomUUID().toString()));
     }
 }

@@ -83,7 +83,8 @@ public class EvaluationService {
         boolean eval = splits.getOrDefault("EVAL", 0L) > 0;
         boolean gold = splits.getOrDefault("GOLD", 0L) > 0;
         if ((!eval && !gold) || splits.getOrDefault("TRAIN", 0L) > 0) {
-            throw invalid("套件只接受非空 EVAL/GOLD 发布数据");
+            throw new HubException(ErrorCode.EVALUATION_SPLIT_INVALID,
+                    "套件只接受非空 EVAL/GOLD 发布数据，不能包含 TRAIN 分区");
         }
 
         var config = new LinkedHashMap<>(body.getConfig() == null ? Map.of() : body.getConfig());

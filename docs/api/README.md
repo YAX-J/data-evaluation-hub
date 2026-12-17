@@ -186,6 +186,16 @@ D3 接口、固定训练基线、共享撤回与验收记录见 [防泄漏、血
 
 `POST /suites` 固定项目数据版本、评判器版本与参数，只接收通过发布与数据治理检查的 EVAL/GOLD 样本。标准数据先作为已发布数据集导入，`config.benchmark` 支持 `native`、`mmlu`、`ceval`、`gsm8k`、`humaneval` 和 `retrieval`。检索模板只向被测对象发送题面和请求深度。详见[检索评测、定时回归与业务接入](retrieval-regression.md)。
 
+创建套件与提交评测都会校验版本。控制面返回已知的业务冲突时，评测服务保留错误码并使用本地提示，客户端可按下表处理。
+
+| HTTP 状态 | 错误码 | 处理方式 |
+| --- | --- | --- |
+| 409 | `EVALUATION_SPLIT_INVALID` | 选择只含 EVAL/GOLD 且至少有一条样本的版本，训练样本单独发布 |
+| 409 | `DATASET_VERSION_NOT_READY` | 确认导入完成、隐私审核通过且版本已发布 |
+| 409 | `LEAKAGE_SCAN_REQUIRED` | 核对扫描结果、训练基线与策略，必要时在新草稿上重新扫描并发布 |
+| 409 | `PRIVACY_EVIDENCE_REQUIRED` | 由管理员补录隐私证据或发布新版本 |
+| 503 | `SERVICE_UNAVAILABLE` | 检查控制面服务和连接状态后重试 |
+
 `POST /evaluations` 接收 `Idempotency-Key`，每个 SUT 使用独立的真实推理子任务。可配置 1～32 路并发、按整百分点取样及每个 SUT 的 Token 预算。样本有推理或评分失败时，成功样本的断点仍会保存，可从任务详情恢复。详情的“样本评分”来自 `GET /evaluations/{id}/scores`，分析库同时记录归一化分数、原始分、有无通过和原因。
 
 提交前会校验套件固定的数据版本。隐私证据缺失时返回 HTTP 409 和 `PRIVACY_EVIDENCE_REQUIRED`，项目管理员可按提示补录或安排发布新版本。评测库以两分钟租约跟踪分发，续期发生在每次远程提交前。评测进程重新启动后，后台核对控制面的实际接收记录并补齐已接收任务的关联。若控制面仍缺子任务，父任务显示 `FAILED` 和 `EVALUATION_SUBMISSION_INCOMPLETE`。原提交者可以从评测详情补提缺失任务，也可用相同请求体和幂等键重试。

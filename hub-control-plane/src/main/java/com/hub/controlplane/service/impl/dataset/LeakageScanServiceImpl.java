@@ -250,7 +250,8 @@ public class LeakageScanServiceImpl implements LeakageScanService {
                                 task ->
                                         LeakageConverter.report(
                                                 scans.report(project, version, task)))
-                        .orElseThrow(() -> conflict("评测版本发布前必须完成自动防泄漏扫描"));
+                        .orElseThrow(() -> new HubException(
+                                ErrorCode.LEAKAGE_SCAN_REQUIRED, "评测版本发布前必须完成自动防泄漏扫描"));
 
         if (!report.getStatus().equals("PASSED")
                 || report.getScannedCount() != report.getCandidateCount()
@@ -265,7 +266,8 @@ public class LeakageScanServiceImpl implements LeakageScanService {
                 || TaskConverter.row(taskRows.find(project, report.getTaskId(), false))
                         .filter(row -> row.getView().getStatus() == TaskStatus.SUCCEEDED)
                         .isEmpty()) {
-            throw conflict("扫描未通过、未完成或训练基线和策略已变化，请重新扫描");
+            throw new HubException(ErrorCode.LEAKAGE_SCAN_REQUIRED,
+                    "扫描未通过、未完成或训练基线和策略已变化，请重新扫描");
         }
     }
 
@@ -279,7 +281,8 @@ public class LeakageScanServiceImpl implements LeakageScanService {
 
         if (splits.getOrDefault("TRAIN", 0L) > 0
                 || splits.getOrDefault("EVAL", 0L) + splits.getOrDefault("GOLD", 0L) == 0) {
-            throw conflict("正式评测和门禁只能绑定纯 EVAL/GOLD 版本");
+            throw new HubException(ErrorCode.EVALUATION_SPLIT_INVALID,
+                    "评测数据必须为非空 EVAL/GOLD 分区，不能包含 TRAIN 分区");
         }
     }
 

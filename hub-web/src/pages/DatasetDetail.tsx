@@ -1,3 +1,4 @@
+import { randomUuid } from '../lib/uuid';
 import { useEffect, useRef, useState } from 'react';
 import {
   Alert,
@@ -527,7 +528,7 @@ export default function DatasetDetail() {
             const options = JSON.stringify(values);
             // 响应丢失后重试同一文件和选项复用提交键；更换输入才生成新键。
             if (importKey.current?.file !== file || importKey.current.options !== options) {
-              importKey.current = { file, options, key: crypto.randomUUID() };
+              importKey.current = { file, options, key: randomUuid() };
             }
             return api.importDataset(projectId, datasetId, body, importKey.current.key);
           }}
