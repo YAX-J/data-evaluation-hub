@@ -130,6 +130,8 @@ D5 已实现基础清洗、过滤、分层配额、精确与 MinHash/LSH 近重�
 ## 核心文档与扩展指南
 
 - **综合建设方案**：[docs/数据评测中心综合建设规划方案.md](./docs/%E6%95%B0%E6%8D%AE%E8%AF%84%E6%B5%8B%E4%B8%AD%E5%BF%83%E7%BB%BC%E5%90%88%E5%BB%BA%E8%AE%BE%E8%A7%84%E5%88%92%E6%96%B9%E6%A1%88.md)
+- **开源数据中心与评测中心对比**：[docs/开源数据中心与评测中心对比分析.md](./docs/%E5%BC%80%E6%BA%90%E6%95%B0%E6%8D%AE%E4%B8%AD%E5%BF%83%E4%B8%8E%E8%AF%84%E6%B5%8B%E4%B8%AD%E5%BF%83%E5%AF%B9%E6%AF%94%E5%88%86%E6%9E%90.md)
+- **下一阶段演进与实施路线图**：[docs/下一阶段演进与实施路线图.md](./docs/%E4%B8%8B%E4%B8%80%E9%98%B6%E6%AE%B5%E6%BC%94%E8%BF%9B%E4%B8%8E%E5%AE%9E%E6%96%BD%E8%B7%AF%E7%BA%BF%E5%9B%BE.md)
 - **功能点拆分与开发指南**：[docs/功能点拆分与开发文档.md](./docs/%E5%8A%9F%E8%83%BD%E7%82%B9%E6%8B%86%E5%88%86%E4%B8%8E%E5%BC%80%E5%8F%91%E6%96%87%E6%A1%A3.md)
 - **工程协作规范**：[AGENTS.md](./AGENTS.md)
 - **前端启动与验证**：[hub-web/README.md](./hub-web/README.md) — React 19 控制台，直接请求真实 API
