@@ -1,5 +1,9 @@
 package com.hub.eval.service.sut;
 
+import com.hub.core.enums.SutCapability;
+import com.hub.core.spi.registry.PluginDescriptorProvider;
+import java.util.Set;
+import java.util.List;
 import com.hub.clients.controlplane.ControlPlaneClient;
 import com.hub.core.dto.sut.InferenceRunRequest;
 import com.hub.core.dto.sut.InferenceSubmission;
@@ -173,7 +177,7 @@ public class SutRegistryService {
         }
         var config = config(project, target);
         adapters.validate(target.getAdapterId(), config);
-        rateLimiter.acquire(project);
+        rateLimiter.acquire(project, id);
         return endpoints.probe(config, adapters.require(target.getAdapterId()) instanceof GrpcSutAdapter);
     }
 
@@ -243,7 +247,7 @@ public class SutRegistryService {
      */
     public static SutConfig config(String project, SutRegistrationVO target) {
         return new SutConfig(project, target.getVersion(), target.getEndpoint(), target.getCredentialRef(),
-                target.getConfig());
+                target.getConfig(), target.getId());
     }
 
     /**
@@ -253,5 +257,26 @@ public class SutRegistryService {
      */
     private HubException missing() {
         return new HubException(ErrorCode.NOT_FOUND, "项目被测对象版本不存在");
+    }
+
+    /**
+     * 逐个校验项目目标的适配器能力。
+     *
+     * @param project 项目标识。
+     * @param targets 被测对象。
+     * @param required 所需能力。
+     * @param http 已认证请求。
+     */
+    public void requireCapabilities(String project, List<String> targets, Set<SutCapability> required,
+            HttpServletRequest http) {
+        ProjectAuthorizationFilter.require(http, project, Permission.EVAL_WRITE);
+        for (String id : targets) {
+            var target = registry.find(project, id).orElseThrow(this::missing);
+            if ((required.contains(SutCapability.STREAM) && Boolean.FALSE.equals(target.getConfig().get("stream")))
+                    || !(adapters.require(target.getAdapterId()) instanceof PluginDescriptorProvider provider)
+                    || !provider.descriptor().getSutCapabilities().containsAll(required)) {
+                throw new HubException(ErrorCode.SUT_CAPABILITY_MISMATCH, "被测适配器缺少套件要求的推理能力");
+            }
+        }
     }
 }

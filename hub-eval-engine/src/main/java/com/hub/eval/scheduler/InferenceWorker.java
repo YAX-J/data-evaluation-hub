@@ -1,5 +1,6 @@
 package com.hub.eval.scheduler;
 
+import java.util.ArrayDeque;
 import com.hub.clients.controlplane.ControlPlaneClient;
 import com.hub.core.bo.eval.InferenceSampleOutcome;
 import com.hub.core.dto.sut.SutConfig;
@@ -151,6 +152,7 @@ public class InferenceWorker {
         try {
             if (payload.get("suiteId") instanceof String suiteId) {
                 run.scoring = suites.prepare(lease.getProjectId(), suiteId, (String) payload.get("evalRunId"));
+                configHash = modeHash(configHash, run.scoring.mode());
             }
             if (payload.get("previewPercent") instanceof Number percent) {
                 run.preview = new FastPreview(percent.intValue());
@@ -198,43 +200,57 @@ public class InferenceWorker {
             throws InterruptedException, ExecutionException {
         try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
             var completion = new ExecutorCompletionService<Void>(pool);
-            for (long offset = 0; offset < run.sourceTotal && !run.cancelled; offset += PAGE_SIZE) {
-                if (run.tokens.get() >= run.budget) {
-                    break;
-                }
-                var page = run.read(offset);
-                if (run.preview != null) {
-                    page = page.stream().filter(run.preview::select).toList();
-                }
-                var done = checkpoints.completed(run.lease.getProjectId(), run.lease.getTask().getId(),
-                        page.stream().map(DatasetSampleVO::getId).toList());
-                var todo = page.stream().filter(sample -> !done.contains(sample.getId())).iterator();
-                int active = 0;
-                while ((todo.hasNext() || active > 0) && !run.cancelled) {
-                    while (active < run.concurrency && todo.hasNext() && run.tokens.get() < run.budget) {
-                        var sample = todo.next();
+            var pending = new ArrayDeque<DatasetSampleVO>(PAGE_SIZE);
+            long offset = 0;
+            int active = 0;
+            int completed = 0;
+            try {
+                // 仅保留一页待发样本。空出槽位就跨页补位，不等待前页的慢请求。
+                while (!run.cancelled) {
+                    while (active < run.concurrency && run.tokens.get() < run.budget && !run.cancelled) {
+                        if (pending.isEmpty()) {
+                            if (offset >= run.sourceTotal) {
+                                break;
+                            }
+                            var page = run.read(offset);
+                            offset += page.size();
+                            if (run.preview != null) {
+                                page = page.stream().filter(run.preview::select).toList();
+                            }
+                            var done = checkpoints.completed(run.lease.getProjectId(), run.lease.getTask().getId(),
+                                    page.stream().map(DatasetSampleVO::getId).toList());
+                            page.stream().filter(sample -> !done.contains(sample.getId())).forEach(pending::add);
+                            run.heartbeat();
+                            continue;
+                        }
+                        var sample = pending.removeFirst();
                         completion.submit(() -> {
                             predict(run, adapter, config, hash, sample);
                             return null;
                         });
                         active++;
                     }
-                    if (active == 0) {
+                    if (active == 0 || run.cancelled) {
                         break;
                     }
-
                     var finished = completion.poll(4, TimeUnit.SECONDS);
                     if (finished != null) {
                         finished.get();
                         active--;
+                        completed++;
                     }
-                    run.heartbeat();
+                    if (completed >= PAGE_SIZE || (completed > 0 && finished == null)) {
+                        results.flush(run.lease);
+                        completed = 0;
+                        run.report(TaskStatus.RUNNING, null);
+                    } else {
+                        run.heartbeat();
+                    }
                 }
-                if (run.cancelled) {
+            } finally {
+                if (active > 0) {
                     pool.shutdownNow();
                 }
-                results.flush(run.lease);
-                run.report(TaskStatus.RUNNING, null);
             }
         }
     }
@@ -272,7 +288,10 @@ public class InferenceWorker {
                 results.record(run.lease, config, hash, result);
                 run.tokens.addAndGet(result.getBilledTokens());
             };
-            if (Boolean.TRUE.equals(run.lease.getPayload().get("performanceMode"))) {
+            String prior = run.scoring == null ? null : run.scoring.source((String) run.lease.getPayload().get("targetId"));
+            if (prior != null) {
+                completed.accept(results.replay(run.lease.getProjectId(), prior, input, config.getSutVersion()));
+            } else if (Boolean.TRUE.equals(run.lease.getPayload().get("performanceMode"))) {
                 cache.predictFresh(adapter, config, input, () -> credentials.consume(run.lease), completed);
             } else {
                 cache.execute(adapter, config, hash, input, () -> credentials.consume(run.lease), completed);
@@ -427,5 +446,16 @@ public class InferenceWorker {
             cancelled = state.isCancelRequested();
             return !cancelled;
         }
+    }
+
+    /**
+     * 旧套件沿用原始缓存地址，显式能力模式按有序声明隔离。
+     *
+     * @param hash 配置及凭证版本指纹。
+     * @param mode 冻结的能力列表。
+     * @return 推理缓存配置指纹。
+     */
+    static String modeHash(String hash, String mode) {
+        return "[]".equals(mode) ? hash : SutFingerprint.hash(List.of(hash, mode));
     }
 }

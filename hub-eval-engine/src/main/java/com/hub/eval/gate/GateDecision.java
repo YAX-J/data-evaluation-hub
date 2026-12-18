@@ -38,8 +38,27 @@ public class GateDecision {
             Map<String, GateEvidence> current,
             Map<String, GateEvidence> baseline,
             BaselineMissingBehavior behavior) {
+        return evaluate(project, task, rules, current, baseline, behavior, Map.of());
+    }
+
+    /**
+     * 使用足量配对证据降低相对退化的误报，绝对阈值与硬阻断始终生效。
+     *
+     * @param project 项目。
+     * @param task 候选。
+     * @param rules 规则。
+     * @param current 当前观测。
+     * @param baseline 参考观测。
+     * @param behavior 缺失策略。
+     * @param probabilities 已启用检验的相对规则概率。
+     * @return 总判定及冻结证据。
+     */
+    public GateExecutionResult evaluate(String project, String task, List<GatePolicy> rules,
+            Map<String, GateEvidence> current, Map<String, GateEvidence> baseline,
+            BaselineMissingBehavior behavior, Map<String, Double> probabilities) {
         var results = rules.stream()
                 .map(rule -> evaluateRule(rule, current.get(rule.getRuleId()), baseline, behavior))
+                .map(result -> significance(result, probabilities.get(result.getRuleId())))
                 .toList();
         var status = GateStatus.PASS;
         for (var result : results) {
@@ -146,5 +165,22 @@ public class GateDecision {
             GatePolicy rule, GateStatus status, String reason, BigDecimal current, BigDecimal baseline) {
         return new GateRuleResult(rule.getRuleId(), rule.getMetric(), status, reason,
                 current == null ? null : current.doubleValue(), baseline == null ? null : baseline.doubleValue());
+    }
+
+    /**
+     * 仅对有有效概率的相对退化降级。
+     *
+     * @param result 原判定。
+     * @param probability 配对概率。
+     * @return 审计判定。
+     */
+    private GateRuleResult significance(GateRuleResult result, Double probability) {
+        if (probability == null || !Double.isFinite(probability) || probability < 0 || probability > 1) {
+            return result;
+        }
+        boolean warn = probability >= 0.05 && result.getReason().equals("REGRESSION_LIMIT_EXCEEDED");
+        return new GateRuleResult(result.getRuleId(), result.getMetric(), warn ? GateStatus.WARN : result.getStatus(),
+                warn ? "REGRESSION_NOT_SIGNIFICANT" : result.getReason(), result.getCurrentValue(),
+                result.getBaselineValue(), probability);
     }
 }

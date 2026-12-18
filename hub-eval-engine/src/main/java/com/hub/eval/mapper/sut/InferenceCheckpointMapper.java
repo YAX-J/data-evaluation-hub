@@ -180,4 +180,21 @@ public class InferenceCheckpointMapper {
                 WHERE project_id = :project AND published_revision < revision
                 """, Map.of("project", project), Long.class);
     }
+
+    /**
+     * 只接受对应不可变样本输入的成功预测。
+     *
+     * @param project 项目。
+     * @param task 源子任务。
+     * @param sample 样本。
+     * @param hash 输入摘要。
+     * @return 去掉报表扩展的预测。
+     */
+    public String replay(String project, String task, String sample, String hash) {
+        return jdbc.queryForObject("""
+                SELECT (CAST(result_json->>'prediction_json' AS jsonb) - 'reporting' - 'sampleTags')::text
+                FROM inference_sample_checkpoints WHERE project_id = :project AND task_id = :task
+                AND sample_id = :sample AND result_json->>'sample_hash' = :hash AND succeeded
+                """, Map.of("project", project, "task", task, "sample", sample, "hash", hash), String.class);
+    }
 }

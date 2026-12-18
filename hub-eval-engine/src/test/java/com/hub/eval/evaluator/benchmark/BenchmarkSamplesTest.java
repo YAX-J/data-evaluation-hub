@@ -1,5 +1,8 @@
 package com.hub.eval.evaluator.benchmark;
 
+import com.hub.core.bo.eval.TaskTemplateSnapshot;
+import com.hub.core.enums.AnswerExtractor;
+import java.util.Set;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -50,5 +53,21 @@ class BenchmarkSamplesTest {
      */
     private DataSample sample(DataSplit split, Map<String, Object> payload) {
         return new DataSample("sample", Modality.TEXT, split, List.of("version"), List.of(), payload);
+    }
+
+    /** 非递归替换，私有字段保留给评判器，不进入适配器。 */
+    @Test
+    void rendersOnlyPermittedVariablesAndExtractsAnswer() {
+        var template = TaskTemplateSnapshot.builder().templateId("example").version("1")
+                .prompt("问题 {{q}}").variables(Set.of("q")).privateFields(Set.of("hidden"))
+                .extractor(AnswerExtractor.REGEX).expression("结果 ([0-9]+)").source("fixture")
+                .license("test").checksum("a".repeat(64)).requiredCapabilities(Set.of()).build();
+        var source = sample(DataSplit.EVAL, Map.of("q", "{{hidden}}", "hidden", "secret", "gold", "answer"));
+        var rendered = benchmarks.render(source, template);
+        assertThat(rendered.getPayload()).containsKey("hidden");
+        assertThat(benchmarks.project(rendered, template).getPayload()).isEqualTo(Map.of("prompt", "问题 {{hidden}}"));
+        assertThat(benchmarks.extract(Map.of("text", "结果 42"), template)).isEqualTo("42");
+        assertThatThrownBy(() -> benchmarks.extract(Map.of("text", "x".repeat(32769)), template))
+                .hasMessage("METRIC_INPUT_TOO_LONG");
     }
 }

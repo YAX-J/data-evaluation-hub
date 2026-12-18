@@ -180,6 +180,24 @@ class HubClientTest {
         assertFalse(error.toString().contains("PRIVATE_SECRET"));
     }
 
+    /** 正确拼装套件趋势查询参数并解码时间序列点，同时拒绝非法路径标识。 */
+    @Test
+    void queriesSuiteTrendsWithOptionalFilters() {
+        String path = "/api/v1/projects/p/suites/s1/trends?windowDays=14&performanceOnly=true&sutId=m1&samplingPercent=100";
+        gateway.stubFor(get(urlEqualTo(path)).willReturn(okJson("""
+                [{"taskId":"t1","sutId":"m1","createdAt":"2026-12-18T00:00:00Z","gateStatus":"PASS",
+                  "metric":"exact","value":0.9,"ciLow":0.85,"ciHigh":0.95,"p95":120.5,
+                  "costPerPrediction":0.01,"currency":"CNY"}]
+                """)));
+        var client = builder().session("active", "active-csrf").build();
+        var points = client.trends("p", "s1", "m1", 14, true, 100);
+        assertEquals(1, points.size());
+        assertEquals("t1", points.getFirst().getTaskId());
+        assertEquals("PASS", points.getFirst().getGateStatus());
+        assertEquals(0.9, points.getFirst().getValue());
+        assertThrows(IllegalArgumentException.class, () -> client.trends("p", "../s1", null, 7, false, null));
+    }
+
     /**
      * 构造回环客户端生成器。
      *

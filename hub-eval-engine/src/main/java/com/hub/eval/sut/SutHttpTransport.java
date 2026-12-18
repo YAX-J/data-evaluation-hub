@@ -125,7 +125,7 @@ public class SutHttpTransport {
             }
             var request = new Request.Builder().url(endpoint.toString()).header("Accept", accept)
                     .post(RequestBody.create(json, MediaType.get("application/json")));
-            rateLimiter.ifPresent(limiter -> limiter.acquire(config.getProjectId()));
+            rateLimiter.ifPresent(limiter -> limiter.acquire(config.getProjectId(), config.getTargetId()));
             if (config.getCredentialRef() != null) {
                 secret = credential.get();
                 String value = bearer(secret);

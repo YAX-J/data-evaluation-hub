@@ -1,5 +1,8 @@
 package com.hub.eval.scheduler;
 
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import com.hub.eval.evaluator.SuiteScoring;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
@@ -203,5 +206,95 @@ class InferenceWorkerTest {
         return new TaskLeaseVO(task, "project", "current-lease", Map.of(
                 "targetId", "target", "datasetVersionId", "version", "total", 3, "tokenBudget", 100,
                 "concurrency", 2, "configHash", "a".repeat(64)), attempt);
+    }
+
+    /** 第一页仍有一个慢请求时第二页可调度，重评和取消均不会访问实时适配器。 */
+    @Test
+    void slidesAcrossSlowPageAndReplaysWithoutCallingTarget() throws Exception {
+        var suites = mock(SuiteScoring.class);
+        var control = mock(ControlPlaneClient.class);
+        var registry = mock(SutRegistryMapper.class);
+        var adapters = mock(SutAdapters.class);
+        var adapter = mock(SutAdapter.class);
+        var cache = mock(InferenceCache.class);
+        var checkpoints = mock(InferenceCheckpointMapper.class);
+        var results = mock(InferenceResultStore.class);
+        var credential = mock(InferenceCredentialClient.class);
+        var props = new SutExecutionProperties();
+        var auth = new AuthorizationProperties();
+        auth.setInternalToken("internal-token-for-test");
+
+        var worker = new InferenceWorker(control, auth, props, registry, adapters, cache, checkpoints, results, credential,
+                suites);
+        var target = SutRegistrationVO.builder().id("target").adapterId("test").version("v1")
+                .status(ManagedStatus.ACTIVE).endpoint(URI.create("https://example.invalid")).config(Map.of()).build();
+        when(registry.find("project", "target")).thenReturn(Optional.of(target));
+        when(adapters.require("test")).thenReturn(adapter);
+        when(adapter.canonicalConfigHash(any())).thenReturn("a".repeat(64));
+        when(control.inferenceSamples(anyString(), eq("project"), eq("task"), anyString(), anyLong(), anyInt()))
+                .thenAnswer(call -> {
+                    int offset = call.<Long>getArgument(4).intValue();
+                    int size = call.getArgument(5);
+                    return IntStream.range(offset, offset + size).mapToObj(i -> sample("s" + i, "A")).toList();
+                });
+        when(control.observeTask(anyString(), eq("project"), eq("task"), any()))
+                .thenReturn(TaskRunVO.builder().status(TaskStatus.RUNNING).build());
+        var total = new AtomicInteger();
+        when(checkpoints.summary("project", "task")).thenAnswer(call ->
+                Map.of("observed", total.get(), "succeeded", total.get(), "tokens", 0));
+        var secondPage = new CountDownLatch(1);
+        var active = new AtomicInteger();
+        doAnswer(call -> {
+            DataSample input = call.getArgument(3);
+            assertThat(active.incrementAndGet()).isLessThanOrEqualTo(2);
+            if ("s0".equals(input.getSampleId())) {
+                assertThat(secondPage.await(5, TimeUnit.SECONDS)).isTrue();
+            } else if ("s128".equals(input.getSampleId())) {
+                secondPage.countDown();
+            }
+            active.decrementAndGet();
+            total.incrementAndGet();
+            return null;
+        }).when(cache).execute(any(), any(), anyString(), any(), any(), any());
+        var original = lease(1, 0);
+        var payload = new LinkedHashMap<>(original.getPayload());
+        payload.put("total", 129);
+        worker.execute(new TaskLeaseVO(original.getTask(), "project", "lease", payload, 1));
+        assertThat(total.get()).isEqualTo(129);
+
+        total.set(0);
+        var scoring = mock(SuiteScoring.RunScoring.class);
+        when(suites.prepare("project", "suite", "parent")).thenReturn(scoring);
+        when(scoring.mode()).thenReturn("[GENERATE]");
+        when(scoring.source("target")).thenReturn("source");
+        when(scoring.adapt(any())).thenAnswer(call -> call.getArgument(0));
+        when(scoring.input(any())).thenAnswer(call -> call.getArgument(0));
+        when(results.replay(eq("project"), eq("source"), any(), eq("v1"))).thenAnswer(call -> {
+            DataSample input = call.getArgument(2);
+            total.incrementAndGet();
+            return new InferenceSampleOutcome(input, SutFingerprint.sample(input),
+                    new PredictionResult(input.getSampleId(), "v1", Map.of("text", "a"), null, null, 0L, 0L, List.of()),
+                    null, 0L, true);
+        });
+        payload.put("total", 3);
+        payload.put("suiteId", "suite");
+        payload.put("evalRunId", "parent");
+        org.mockito.Mockito.clearInvocations(cache);
+        worker.execute(new TaskLeaseVO(original.getTask(), "project", "lease", payload, 1));
+        assertThat(total.get()).isEqualTo(3);
+        org.mockito.Mockito.verify(scoring, org.mockito.Mockito.times(3)).score(any(), any());
+        when(control.observeTask(anyString(), eq("project"), eq("task"), any()))
+                .thenReturn(TaskRunVO.builder().status(TaskStatus.RUNNING).cancelRequested(true).build());
+        worker.execute(original);
+        org.mockito.Mockito.verifyNoInteractions(cache, credential);
+    }
+
+    /** 请求能力不同的任务不得复用预测。 */
+    @Test
+    void isolatesCapabilityModes() {
+        String hash = "a".repeat(64);
+        assertThat(InferenceWorker.modeHash(hash, "[]")).isEqualTo(hash);
+        assertThat(InferenceWorker.modeHash(hash, "[GENERATE]"))
+                .isNotEqualTo(InferenceWorker.modeHash(hash, "[STREAM]"));
     }
 }

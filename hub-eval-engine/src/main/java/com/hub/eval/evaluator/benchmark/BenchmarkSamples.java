@@ -1,5 +1,9 @@
 package com.hub.eval.evaluator.benchmark;
 
+import com.google.re2j.Pattern;
+import com.hub.core.bo.eval.TaskTemplateSnapshot;
+import com.hub.core.enums.AnswerExtractor;
+import com.hub.eval.sut.LimitedJsonPath;
 import com.hub.core.enums.DataSplit;
 import com.hub.core.model.DataSample;
 import java.math.BigDecimal;
@@ -238,5 +242,112 @@ public class BenchmarkSamples {
     private DataSample replace(DataSample source, Map<String, Object> payload) {
         return new DataSample(source.getSampleId(), source.getModality(), source.getSplit(),
                 source.getSourceLineage(), source.getTags(), payload);
+    }
+
+    /** 只允许单层命名变量，替换结果不再参与解析。 */
+    private static final Pattern SLOT = Pattern.compile("[{][{]([A-Za-z_][A-Za-z0-9_]{0,63})[}][}]");
+
+    /**
+     * 应用冻结模板，保留供本地评分使用的标注。
+     *
+     * @param sample 原始样本。
+     * @param template 已发布快照。
+     * @return 含提示的评分样本。
+     */
+    public DataSample render(DataSample sample, TaskTemplateSnapshot template) {
+        if (template.getSource().startsWith("builtin/")) {
+            return adapt(sample, template.getTemplateId());
+        }
+        var payload = new LinkedHashMap<>(adapt(sample, "native").getPayload());
+        var prompt = new StringBuilder();
+        String pattern = template.getPrompt();
+        var matcher = SLOT.matcher(pattern);
+        int start = 0;
+        while (matcher.find()) {
+            String key = matcher.group(1);
+            Object value = payload.get(key);
+            if (!template.getVariables().contains(key) || PRIVATE_FIELDS.contains(key)
+                    || template.getPrivateFields().contains(key)
+                    || !(value instanceof String || value instanceof Number || value instanceof Boolean)) {
+                throw new IllegalArgumentException("模板变量不可用");
+            }
+            prompt.append(pattern, start, matcher.start()).append(value);
+            if (prompt.length() > 65536) {
+                throw new IllegalArgumentException("模板输入过长");
+            }
+            start = matcher.end();
+        }
+        prompt.append(pattern, start, pattern.length());
+        if (prompt.isEmpty() || prompt.length() > 65536) {
+            throw new IllegalArgumentException("模板输入长度无效");
+        }
+        payload.put("prompt", prompt.toString());
+        return replace(sample, payload);
+    }
+
+    /**
+     * 自定义模板只向适配器投影最终文本。
+     *
+     * @param sample 评分样本。
+     * @param template 发布快照。
+     * @return 推理输入。
+     */
+    public DataSample project(DataSample sample, TaskTemplateSnapshot template) {
+        if (template.getSource().startsWith("builtin/")) {
+            return input(sample, template.getTemplateId());
+        }
+        return replace(sample, Map.of("prompt", sample.getPayload().get("prompt")));
+    }
+
+    /**
+     * 对模型输出执行受限提取，不执行脚本或表达式。
+     *
+     * @param output 模型输出。
+     * @param template 发布快照。
+     * @return 指标输入。
+     */
+    public Object extract(Map<String, Object> output, TaskTemplateSnapshot template) {
+        var kind = template.getExtractor();
+        Object value = output.getOrDefault("value", output.get("text"));
+        if (kind == AnswerExtractor.JSON_PATH) {
+            try {
+                Object extracted = LimitedJsonPath.read(output, template.getExpression());
+                if (extracted == null) {
+                    throw new IllegalArgumentException("METRIC_EXTRACTION_FAILED");
+                }
+                return extracted;
+            } catch (com.hub.core.exception.SutInvocationException missing) {
+                throw new IllegalArgumentException("METRIC_EXTRACTION_FAILED");
+            }
+        }
+        if (kind == AnswerExtractor.LIST_ID) {
+            return answer(value, "retrieval");
+        }
+        if (kind == AnswerExtractor.PASSTHROUGH) {
+            return value;
+        }
+        String expression = kind == AnswerExtractor.CODE_FENCE
+                ? "(?s)```[^\\n]*\\n(.*?)```" : template.getExpression();
+        if (expression == null || expression.isBlank() || expression.length() > 512) {
+            throw new IllegalArgumentException("METRIC_CONFIG_INVALID");
+        }
+        if (!(value instanceof String text) || text.length() > 32768) {
+            throw new IllegalArgumentException("METRIC_INPUT_TOO_LONG");
+        }
+        Pattern compiled;
+        try {
+            compiled = Pattern.compile(expression);
+        } catch (RuntimeException invalid) {
+            throw new IllegalArgumentException("METRIC_CONFIG_INVALID");
+        }
+        var match = compiled.matcher(text);
+        if (!match.find()) {
+            throw new IllegalArgumentException("METRIC_EXTRACTION_FAILED");
+        }
+        String extracted = match.group(match.groupCount() > 0 ? 1 : 0);
+        if (extracted == null) {
+            throw new IllegalArgumentException("METRIC_EXTRACTION_FAILED");
+        }
+        return extracted;
     }
 }

@@ -26,6 +26,80 @@ type Operation = {
 
 const operations: Operation[] = [
   {
+    path: '/projects/{projectId}/task-templates',
+    summary: '模板版本列表',
+    response: 'TaskTemplate',
+    method: 'get',
+    permission: 'PROJECT_READ',
+    array: true,
+  },
+  {
+    path: '/projects/{projectId}/task-templates',
+    summary: '创建模板版本',
+    response: 'TaskTemplate',
+    method: 'post',
+    permission: 'EVAL_WRITE',
+    body: 'CreateTemplate',
+  },
+  {
+    path: '/projects/{projectId}/task-templates/{id}/{version}',
+    summary: '读取模板版本',
+    response: 'TaskTemplate',
+    method: 'get',
+    permission: 'PROJECT_READ',
+  },
+  {
+    path: '/projects/{projectId}/task-templates/{id}/{version}/publish',
+    summary: '发布模板',
+    response: 'TaskTemplate',
+    method: 'post',
+    permission: 'EVAL_WRITE',
+  },
+  {
+    path: '/projects/{projectId}/suites/template-preview',
+    summary: '预览模板投影',
+    response: 'Projection',
+    method: 'post',
+    permission: 'EVAL_WRITE',
+    body: 'TemplatePreview',
+  },
+  {
+    path: '/projects/{projectId}/evaluations/{taskId}/re-evaluate',
+    summary: '复用预测重评指标',
+    response: 'EvalTask',
+    method: 'post',
+    permission: 'EVAL_WRITE',
+    body: 'ReEvaluate',
+    idempotent: true,
+    successStatus: 202,
+  },
+  {
+    path: '/projects/{projectId}/evaluations/{taskId}/report/slices',
+    summary: '查询标签分片',
+    response: 'SliceMetric',
+    method: 'get',
+    permission: 'PROJECT_READ',
+    array: true,
+  },
+  {
+    path: '/projects/{projectId}/suites/{suiteId}/trends',
+    summary: '查询套件趋势',
+    response: 'TrendPoint',
+    method: 'get',
+    permission: 'PROJECT_READ',
+    array: true,
+    optionalQuery: ['windowDays', 'sutId', 'performanceOnly', 'samplingPercent'],
+  },
+  {
+    path: '/projects/{projectId}/arena/ratings',
+    summary: '封箱配对排名',
+    response: 'ArenaRating',
+    method: 'get',
+    permission: 'EVAL_WRITE',
+    array: true,
+    query: ['evaluationId'],
+  },
+  {
     method: 'post',
     path: '/projects/{projectId}/datasets/{datasetId}/versions/{versionId}/leakage-scans',
     summary: '提交真实异步防泄漏扫描',
@@ -675,11 +749,12 @@ const operations: Operation[] = [
     summary: '分页读取难例及真实错误归因',
     response: 'Badcase',
     paged: true,
-    optionalQuery: ['category'],
+    optionalQuery: ['category', 'threshold'],
   },
   {
     method: 'get',
     path: '/projects/{projectId}/evaluations/{taskId}/badcases/clusters',
+    optionalQuery: ['threshold'],
     summary: '统计 latest 观测的难例错误标签',
     response: 'BadcaseCluster',
     array: true,
@@ -1014,11 +1089,19 @@ for (const operation of operations) {
               type: 'string',
               enum: ['QUEUED', 'PENDING', 'RUNNING', 'PAUSED', 'SUCCEEDED', 'FAILED', 'CANCELLED'],
             }
-          : name === 'samplingPercent'
-            ? { type: 'integer', minimum: 1, maximum: 100, default: 100 }
-            : ['page', 'pageSize'].includes(name)
-              ? { type: 'integer', minimum: 1 }
-              : { type: 'string' },
+          : name === 'windowDays'
+            ? { type: 'integer', minimum: 1, maximum: 365, default: 30 }
+            : name === 'performanceOnly'
+              ? { type: 'boolean', default: false }
+              : name === 'threshold'
+                ? { type: 'number', exclusiveMinimum: 0, maximum: 1, default: 0.6 }
+                : name === 'samplingPercent' && operation.path.endsWith('/trends')
+                  ? { type: 'integer', minimum: 1, maximum: 100 }
+                  : name === 'samplingPercent'
+                    ? { type: 'integer', minimum: 1, maximum: 100, default: 100 }
+                    : ['page', 'pageSize'].includes(name)
+                      ? { type: 'integer', minimum: 1 }
+                      : { type: 'string' },
     });
   }
   if (operation.idempotent) {

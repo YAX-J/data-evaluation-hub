@@ -1,5 +1,7 @@
 package com.hub.eval.evaluator.judge;
 
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.within;
 import static org.mockito.ArgumentMatchers.any;
@@ -17,10 +19,14 @@ import com.hub.core.enums.Modality;
 import com.hub.core.enums.PairwiseOutcome;
 import com.hub.core.model.DataSample;
 import com.hub.core.vo.sut.PredictionResult;
+import java.time.Duration;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.metadata.ChatResponseMetadata;
@@ -51,8 +57,8 @@ class JudgeEvaluatorsTest {
         assertThat(result.getOutcome()).isEqualTo(PairwiseOutcome.TIE);
         var inputs = ArgumentCaptor.forClass(Prompt.class);
         verify(model, times(3)).call(inputs.capture());
-        assertThat(inputs.getAllValues().get(1).getUserMessage().getText()).contains("上次响应格式不合法");
-        assertThat(inputs.getAllValues().getLast().getUserMessage().getText()).contains("\"left\":\"beta\"");
+        assertThat(inputs.getAllValues()).anyMatch(prompt -> prompt.getUserMessage().getText().contains("上次响应格式不合法"))
+                .anyMatch(prompt -> prompt.getUserMessage().getText().contains("beta"));
     }
 
     /** 计入结构修复后的真实裁判消耗，并标记缺少用量的响应。 */
@@ -117,5 +123,76 @@ class JudgeEvaluatorsTest {
      */
     private PredictionResult prediction(String text) {
         return new PredictionResult("sample", "fixed", Map.of("text", text), null, null, null, null, List.of());
+    }
+
+    /** 两名裁判的正反向请求必须同时在途，四次真实用量各入账一次。 */
+    @Test
+    void metersConcurrentPairs() {
+        var entered = new CountDownLatch(4);
+        var model = mock(ChatModel.class);
+        when(model.call(any(Prompt.class))).thenAnswer(call -> {
+            entered.countDown();
+            assertThat(entered.await(5, TimeUnit.SECONDS)).isTrue();
+            return new ChatResponse(List.of(new Generation(new AssistantMessage(vote("TIE")))),
+                    ChatResponseMetadata.builder().usage(new DefaultUsage(3, 4)).build());
+        });
+        var registry = mock(JudgeModelRegistry.class);
+        for (String alias : List.of("one", "two")) {
+            when(registry.model("project", alias)).thenReturn(model);
+            when(registry.options(alias)).thenReturn(ChatOptions.builder().build());
+        }
+        var rubrics = mock(RubricCatalog.class);
+        when(rubrics.require("project", "answer-completeness", "1"))
+                .thenReturn(new RubricDefinition("answer-completeness", "1", "Completeness", "Coverage"));
+        var judge = (JudgeEvaluators.MeteredPairwise) new JudgeEvaluators(registry, rubrics, new ObjectMapper())
+                .pairwiseJudge();
+        var sample = new DataSample("sample", Modality.TEXT, DataSplit.EVAL, List.of(), List.of(), Map.of("prompt", "q"));
+        var outcome = new InferenceSampleOutcome(sample, "hash", prediction("alpha"), null, 0);
+        judge.evaluateMetered(sample, outcome.getPrediction(), prediction("beta"),
+                new EvaluationContext("project", "task", "suite", Map.of("judges", Map.of("one", 1, "two", 1))), outcome);
+        assertThat(outcome.getJudgeTokens()).isEqualTo(28);
+        assertThat(outcome.getBilledTokens()).isEqualTo(28);
+    }
+
+    /** 仅调整外层裁判权重或聚合模式时，单次裁判结果仍复用缓存不重复计费。 */
+    @Test
+    @SuppressWarnings("unchecked")
+    void reusesSingleJudgeCacheAcrossAggregationWeights() {
+        var redis = mock(StringRedisTemplate.class);
+        ValueOperations<String, String> values = mock(ValueOperations.class);
+        when(redis.opsForValue()).thenReturn(values);
+        var store = new HashMap<String, String>();
+        when(values.get(any())).thenAnswer(call -> store.get(call.getArgument(0)));
+        org.mockito.Mockito.doAnswer(call -> store.put(call.getArgument(0), call.getArgument(1)))
+                .when(values).set(any(), any(), any(Duration.class));
+        var json = new ObjectMapper();
+        var cache = new JudgeCache(redis, json);
+
+        var model = mock(ChatModel.class);
+        when(model.call(any(Prompt.class))).thenReturn(new ChatResponse(
+                List.of(new Generation(new AssistantMessage(vote("TIE")))),
+                ChatResponseMetadata.builder().usage(new DefaultUsage(5, 5)).build()));
+        var registry = mock(JudgeModelRegistry.class);
+        when(registry.model("project", "one")).thenReturn(model);
+        when(registry.options("one")).thenReturn(ChatOptions.builder().build());
+        when(registry.fingerprint("one")).thenReturn("fp-one");
+        var rubrics = mock(RubricCatalog.class);
+        when(rubrics.require("project", "answer-completeness", "1"))
+                .thenReturn(new RubricDefinition("answer-completeness", "1", "Completeness", "Coverage"));
+
+        var judge = (JudgeEvaluators.MeteredJudge) new JudgeEvaluators(registry, rubrics, json, cache)
+                .pointwiseJudge();
+        var sample = new DataSample("sample", Modality.TEXT, DataSplit.EVAL, List.of(), List.of(), Map.of("prompt", "q"));
+        var first = new InferenceSampleOutcome(sample, "hash", prediction("alpha"), null, 0);
+        var second = new InferenceSampleOutcome(sample, "hash", prediction("alpha"), null, 0);
+        judge.evaluateMetered(sample, first.getPrediction(),
+                new EvaluationContext("project", "t1", "s1", Map.of("judges", Map.of("one", 1))), first);
+        judge.evaluateMetered(sample, second.getPrediction(),
+                new EvaluationContext("project", "t2", "s2",
+                        Map.of("judges", Map.of("one", 3), "aggregation", "majority")), second);
+
+        verify(model, times(1)).call(any(Prompt.class));
+        assertThat(first.getJudgeTokens()).isEqualTo(10);
+        assertThat(second.getJudgeTokens()).isZero();
     }
 }

@@ -211,7 +211,7 @@ public final class HubCli implements Callable<Integer> {
     }
 
     /** 评测命令分组。 */
-    @Command(name = "eval", mixinStandardHelpOptions = true, subcommands = EvalRun.class)
+    @Command(name = "eval", mixinStandardHelpOptions = true, subcommands = {EvalRun.class, EvalWatch.class, EvalTrends.class})
     static final class Eval implements Callable<Integer> {
 
         /** 分组帮助输出。 */
@@ -530,6 +530,73 @@ public final class HubCli implements Callable<Integer> {
             return value == null ? "—" : value.toString().replace("&", "&amp;").replace("<", "&lt;")
                     .replace(">", "&gt;").replace("\\", "\\\\").replace("|", "\\|")
                     .replaceAll("[\\r\\n\\p{Cntrl}]", " ");
+        }
+    }
+
+    /** 等待既有评测终态。 */
+    @Command(name = "watch", mixinStandardHelpOptions = true)
+    static final class EvalWatch implements Callable<Integer> {
+
+        /** 任务标识。 */
+        @Option(names = "--task", required = true)
+        private String task;
+
+        /** 轮询参数。 */
+        @Mixin
+        private WaitOptions wait;
+
+        /** 当前命令。 */
+        @Spec
+        private CommandSpec spec;
+
+        /** {@inheritDoc} */
+        @Override
+        public Integer call() throws Exception {
+            var cli = root(spec);
+            try (var client = cli.client()) {
+                var result = client.awaitEvaluation(cli.project(), task, wait.timeout(), wait.interval());
+                cli.print(spec, result);
+                return result.getStatus() == TaskStatus.SUCCEEDED ? PASS : ERROR;
+            }
+        }
+    }
+
+    /** 输出套件指标趋势。 */
+    @Command(name = "trends", mixinStandardHelpOptions = true)
+    static final class EvalTrends implements Callable<Integer> {
+
+        /** 套件。 */
+        @Option(names = "--suite", required = true)
+        private String suite;
+
+        /** 可选被测对象。 */
+        @Option(names = "--sut")
+        private String sut;
+
+        /** 窗口天数。 */
+        @Option(names = "--window-days", defaultValue = "30")
+        private int days;
+
+        /** 仅限性能模式。 */
+        @Option(names = "--performance-only")
+        private boolean performance;
+
+        /** 可选采样百分比。 */
+        @Option(names = "--sampling-percent")
+        private Integer sampling;
+
+        /** 当前命令。 */
+        @Spec
+        private CommandSpec spec;
+
+        /** {@inheritDoc} */
+        @Override
+        public Integer call() throws Exception {
+            var cli = root(spec);
+            try (var client = cli.client()) {
+                cli.print(spec, client.trends(cli.project(), suite, sut, days, performance, sampling));
+                return PASS;
+            }
         }
     }
 }

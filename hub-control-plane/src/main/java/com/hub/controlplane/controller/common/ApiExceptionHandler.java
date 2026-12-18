@@ -132,6 +132,7 @@ public class ApiExceptionHandler {
      */
     private int status(ErrorCode code) {
         return switch (code) {
+            case SUT_CAPABILITY_MISMATCH -> 422;
             case UNAUTHENTICATED -> 401;
             case FORBIDDEN -> 403;
             case NOT_FOUND -> 404;

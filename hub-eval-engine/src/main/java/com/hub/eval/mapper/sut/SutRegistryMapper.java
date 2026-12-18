@@ -1,5 +1,6 @@
 package com.hub.eval.mapper.sut;
 
+import java.util.Collection;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.hub.core.dto.sut.SutRegistrationRequest;
@@ -65,6 +66,21 @@ public class SutRegistryMapper {
     public Optional<SutRegistrationVO> find(String project, String id) {
         return jdbc.query("SELECT " + COLUMNS + " FROM eval_targets WHERE project_id = :project AND target_id = :id",
                 Map.of("project", project, "id", id), this::read).stream().findFirst();
+    }
+
+    /**
+     * 批量读取项目内的目标快照，空页不访问数据库。
+     *
+     * @param project 项目。
+     * @param ids 登记 ID。
+     * @return 当前项目内存在的目标。
+     */
+    public List<SutRegistrationVO> findAll(String project, Collection<String> ids) {
+        if (ids.isEmpty()) {
+            return List.of();
+        }
+        return jdbc.query("SELECT " + COLUMNS + " FROM eval_targets WHERE project_id = :project AND target_id IN (:ids)",
+                Map.of("project", project, "ids", ids), this::read);
     }
 
     /**

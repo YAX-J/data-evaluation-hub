@@ -1,5 +1,7 @@
 package com.hub.eval.sut;
 
+import com.hub.core.enums.SutCapability;
+import java.util.Set;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.common.io.ByteStreams;
@@ -332,5 +334,11 @@ public class OpenAiCompatibleSutAdapter extends AbstractSutAdapter {
                 outputTokens = usage.getCompletionTokens().longValue();
             }
         }
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    Set<SutCapability> capabilities() {
+        return Set.of(SutCapability.GENERATE, SutCapability.STREAM);
     }
 }

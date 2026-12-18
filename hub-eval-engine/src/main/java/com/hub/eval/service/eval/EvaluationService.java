@@ -1,5 +1,11 @@
 package com.hub.eval.service.eval;
 
+import com.hub.core.enums.SutCapability;
+import com.hub.core.enums.DataSplit;
+import com.hub.core.enums.Modality;
+import com.hub.core.dto.eval.TemplatePreviewRequest;
+import com.hub.core.model.DataSample;
+import com.hub.core.bo.eval.TaskTemplateSnapshot;
 import com.hub.clients.controlplane.ControlPlaneClient;
 import com.hub.core.bo.eval.EvalMetricBinding;
 import com.hub.core.bo.eval.EvalRunSnapshot;
@@ -93,6 +99,17 @@ public class EvaluationService {
         } catch (IllegalArgumentException exception) {
             throw invalid("不支持的 Benchmark 模板");
         }
+        String templateId = body.getTaskTemplateId();
+        String version = body.getTaskTemplateVersion();
+        if ((templateId == null) != (version == null)) {
+            throw invalid("模板与版本必须同时指定");
+        }
+        var frozen = template(project, templateId == null ? (String) config.get("benchmark") : templateId,
+                version == null ? "1.0.0" : version, http);
+        config.put("benchmark", frozen.getSource().startsWith("builtin/") ? frozen.getTemplateId() : "native");
+        config.put("taskTemplate", store.templateFields(frozen));
+        config.remove("requiredCapabilities");
+        var required = new HashSet<>(frozen.getRequiredCapabilities());
         if (store.encode(config).length() > 65536 || new HashSet<>(body.getEvaluatorIds()).size() != body.getEvaluatorIds().size()) {
             throw invalid("套件配置过大或评判器重复");
         }
@@ -111,11 +128,21 @@ public class EvaluationService {
                         && registered.getVersion().equals(plugin.getVersion())).findFirst()
                         .orElseThrow(() -> invalid("登记的评判器版本未部署"));
             }
+            required.addAll(descriptor.getSutCapabilities());
             var parameters = metricParameters(config, reference, descriptor.getPluginId());
             metrics.add(new EvalMetricBinding(reference, descriptor.getPluginId(), descriptor.getVersion(), parameters));
         }
         if (metrics.stream().map(EvalMetricBinding::getId).distinct().count() != metrics.size()) {
             throw invalid("同一个运行时指标在套件中只能登记一次");
+        }
+        if (!required.isEmpty()) {
+            if (body.getSutIds() != null && !body.getSutIds().isEmpty()) {
+                suts.requireCapabilities(project, body.getSutIds(), required, http);
+            } else if (catalog.list().stream().noneMatch(plugin -> plugin.getKind() == PluginKind.ADAPTER
+                    && plugin.getSutCapabilities().containsAll(required))) {
+                throw new HubException(ErrorCode.SUT_CAPABILITY_MISMATCH, "没有可满足全部推理能力的适配器");
+            }
+            config.put("requiredCapabilities", required.stream().map(Enum::name).sorted().toList());
         }
         body.setConfig(config);
         return store.createSuite(project, body, eval && gold ? "EVAL_GOLD" : eval ? "EVAL" : "GOLD", metrics);
@@ -161,6 +188,22 @@ public class EvaluationService {
      */
     public EvalRunVO submit(String project, String key, EvalRunRequest body, HttpServletRequest http) {
         ProjectAuthorizationFilter.require(http, project, Permission.EVAL_WRITE);
+        if (body.getSourceEvaluationId() != null) {
+            throw invalid("请通过重评接口指定预测来源");
+        }
+        return submitVerified(project, key, body, http);
+    }
+
+    /**
+     * 统一校验普通任务与服务端构造的重评请求。
+     *
+     * @param project 项目。
+     * @param key 幂等键。
+     * @param body 任务配置。
+     * @param http 请求。
+     * @return 评测状态。
+     */
+    private EvalRunVO submitVerified(String project, String key, EvalRunRequest body, HttpServletRequest http) {
         if (key.isBlank() || key.length() > 128 || body.getSamplingRate() == null
                 || new HashSet<>(body.getSutIds()).size() != body.getSutIds().size()) {
             throw invalid("评测幂等键、取样或被测版本不合法");
@@ -176,6 +219,10 @@ public class EvaluationService {
             }
         }
         var suite = verifiedSuite(project, body.getSuiteId(), http);
+        if (suite.getConfig().get("requiredCapabilities") instanceof List<?> names && !names.isEmpty()) {
+            var required = names.stream().map(name -> SutCapability.valueOf(name.toString())).collect(Collectors.toSet());
+            suts.requireCapabilities(project, body.getSutIds(), required, http);
+        }
         var run = store.reserve(project, (String) http.getAttribute("hub.subject"), key,
                 body, SutFingerprint.hash(bodyMap(body)));
         return dispatch(project, run, suite, percent, http);
@@ -589,6 +636,9 @@ public class EvaluationService {
      */
     private Map<String, Object> bodyMap(EvalRunRequest body) {
         var fields = new LinkedHashMap<String, Object>();
+        if (body.getSourceEvaluationId() != null) {
+            fields.put("sourceEvaluationId", body.getSourceEvaluationId());
+        }
         if (body.getCommitSha() != null) {
             fields.put("commitSha", body.getCommitSha());
         }
@@ -609,5 +659,90 @@ public class EvaluationService {
      */
     private HubException invalid(String message) {
         return new HubException(ErrorCode.INVALID_ARGUMENT, message);
+    }
+
+    /**
+     * 校验控制面返回的已发布模板身份。
+     *
+     * @param project 项目。
+     * @param id 模板标识。
+     * @param version 模板版本。
+     * @param http 请求。
+     * @return 完整快照。
+     */
+    private TaskTemplateSnapshot template(String project, String id, String version, HttpServletRequest http) {
+        var frozen = control.taskTemplate(authorization.getInternalToken(), http.getHeader("Cookie"), project, id, version);
+        if (frozen == null || !id.equals(frozen.getTemplateId()) || !version.equals(frozen.getVersion())) {
+            throw invalid("模板版本不可用");
+        }
+        return frozen;
+    }
+
+    /**
+     * 只返回用户提供的样本实际发送给适配器的字段。
+     *
+     * @param project 项目。
+     * @param body 预览参数。
+     * @param http 请求。
+     * @return 投影。
+     */
+    public Map<String, Object> preview(String project, TemplatePreviewRequest body, HttpServletRequest http) {
+        ProjectAuthorizationFilter.require(http, project, Permission.EVAL_WRITE);
+        var frozen = template(project, body.getTaskTemplateId(), body.getTaskTemplateVersion(), http);
+        try {
+            var sample = new DataSample("preview", Modality.TEXT, DataSplit.EVAL, List.of("preview"), List.of(),
+                    body.getPayload());
+            return benchmarks.project(benchmarks.render(sample, frozen), frozen).getPayload();
+        } catch (IllegalArgumentException failure) {
+            throw invalid("预览样本不符合模板要求");
+        }
+    }
+
+    /**
+     * 重新评分，复制原任务选样参数，冻结来源且禁用性能模式。
+     *
+     * @param project 项目。
+     * @param id 来源父任务。
+     * @param key 幂等键。
+     * @param suiteId 目标套件。
+     * @param http 请求。
+     * @return 新任务。
+     */
+    public EvalRunVO reEvaluate(String project, String id, String key, String suiteId, HttpServletRequest http) {
+        ProjectAuthorizationFilter.require(http, project, Permission.EVAL_WRITE);
+        var view = readRun(project, id, http);
+        var source = store.run(project, id);
+        var original = source.getRequest();
+        var oldSuite = store.suite(project, original.getSuiteId());
+        var next = verifiedSuite(project, suiteId, http);
+        if (!oldSuite.getDatasetId().equals(next.getDatasetId())
+                || !oldSuite.getDatasetVersionId().equals(next.getDatasetVersionId())
+                || !oldSuite.getConfig().getOrDefault("benchmark", "native")
+                    .equals(next.getConfig().getOrDefault("benchmark", "native"))) {
+            throw invalid("重评必须使用相同数据版本和推理输入");
+        }
+        var oldTemplate = store.template(oldSuite.getConfig());
+        var newTemplate = store.template(next.getConfig());
+        if (!Objects.equals(oldTemplate, newTemplate)
+                && ((oldTemplate != null && !oldTemplate.getSource().startsWith("builtin/"))
+                || (newTemplate != null && !newTemplate.getSource().startsWith("builtin/")))) {
+            throw invalid("重评不能变更推理模板");
+        }
+        if (view.getStatus() != TaskStatus.SUCCEEDED || view.getTotalSamples() <= 0
+                || !source.getChildren().keySet().equals(Set.copyOf(original.getSutIds()))
+                || source.getChildren().values().stream().mapToLong(child -> store.predictions(project, child)).sum()
+                    != view.getTotalSamples()) {
+            throw invalid("来源任务未完成或预测快照缺失");
+        }
+        var body = new EvalRunRequest();
+        body.setSourceEvaluationId(id);
+        body.setName("重评 " + id);
+        body.setSuiteId(suiteId);
+        body.setSamplingRate(original.getSamplingRate());
+        body.setConcurrency(original.getConcurrency());
+        body.setSutIds(original.getSutIds());
+        body.setTokenBudget(original.getTokenBudget());
+        body.setCommitSha(original.getCommitSha());
+        return submitVerified(project, key, body, http);
     }
 }

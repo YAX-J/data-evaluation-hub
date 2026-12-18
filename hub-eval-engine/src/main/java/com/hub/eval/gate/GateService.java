@@ -1,5 +1,6 @@
 package com.hub.eval.gate;
 
+import com.hub.core.enums.BaselineMode;
 import com.hub.clients.controlplane.ControlPlaneClient;
 import com.hub.core.bo.eval.EvalMetricBinding;
 import com.hub.core.bo.eval.EvalRunSnapshot;
@@ -122,6 +123,12 @@ public class GateService {
                 .collect(Collectors.toSet());
         for (var rule : request.getRules()) {
             boolean engineering = GateAnalytics.ENGINEERING.contains(rule.getMetric());
+            if ((engineering && (rule.getSliceTag() != null || rule.isRequireStatisticalSignificance()))
+                    || (rule.getSliceTag() != null && rule.getSliceTag().isBlank())
+                    || (rule.isRequireStatisticalSignificance() && rule.getMaxRegression() == null
+                    && rule.getMaxRegressionRatio() == null)) {
+                throw invalid("分片限定评分指标，显著性校验还需设置相对退化规则");
+            }
             if ((!engineering && !suiteMetrics.contains(rule.getMetric())) || (engineering && rule.isHardBlocker())) {
                 throw invalid("规则指标须属于固定套件，逐样本红线须使用评分指标");
             }
@@ -133,6 +140,10 @@ public class GateService {
                     && (rule.getMaxRegression() != null || rule.getMaxRegressionRatio() != null)) {
                 throw invalid("等于阈值的评分规则需为回归判定声明指标方向");
             }
+        }
+        if (request.getBaselineMode() == BaselineMode.LAST_PASSED_RELEASE
+                && (request.getBaselineTaskId() != null || request.getBaselineSutId() != null)) {
+            throw invalid("动态基线不能指定固定任务");
         }
         if (request.getBaselineTaskId() != null) {
             var baseline = scopedRun(project, request.getSuiteId(), request.getBaselineTaskId());
@@ -255,7 +266,9 @@ public class GateService {
         }
         long expected = expected(actual);
         var values = repository.find(project, child, sut, expected, policy.getRules());
-        var baseline = baseline(project, policy, run, child, repository);
+        policy = resolved(project, policy, run);
+        var probabilities = new LinkedHashMap<String, Double>();
+        var baseline = baseline(project, policy, run, child, repository, probabilities);
         var rules = new ArrayList<GatePolicy>();
         var current = new LinkedHashMap<String, GateEvidence>();
         Map<String, GateEvidence> reference = baseline == null ? null : new LinkedHashMap<>();
@@ -284,7 +297,8 @@ public class GateService {
             addRegression(rules, current, reference, prefix, rule.getMetric(), higher,
                     RegressionUnit.RATIO, rule.getMaxRegressionRatio(), value, benchmark);
         }
-        var result = decision.evaluate(project, run.getId(), rules, current, reference, policy.getBaselineMissingBehavior());
+        var result = decision.evaluate(project, run.getId(), rules, current, reference,
+                policy.getBaselineMissingBehavior(), probabilities);
         var reasons = result.getRuleResults().stream().map(this::reason).toList();
         var audit = new GateAuditVO(UUID.randomUUID().toString(), id, run.getId(), sut, policy.getBaselineTaskId(),
                 result.getStatus(), null, reasons, result.getRuleResults(), badcases.stream().limit(10).toList(),
@@ -349,10 +363,12 @@ public class GateService {
      * @param candidate 候选评测。
      * @param child 当前候选子任务。
      * @param repository 分析查询库。
+     * @param probabilities 记录已检验规则的概率。
      * @return 可比较基线，缺失时为空。
      */
     private Map<Integer, GateEvidence> baseline(
-            String project, GateConfigurationVO policy, EvalRunSnapshot candidate, String child, GateAnalytics repository) {
+            String project, GateConfigurationVO policy, EvalRunSnapshot candidate, String child, GateAnalytics repository,
+            Map<String, Double> probabilities) {
         if (policy.getBaselineTaskId() == null || policy.getRules().stream()
                 .noneMatch(rule -> rule.getMaxRegression() != null || rule.getMaxRegressionRatio() != null)) {
             return null;
@@ -368,8 +384,21 @@ public class GateService {
             return null;
         }
         var state = state(project, task);
-        return state != null && state.getStatus() == TaskStatus.SUCCEEDED
-                ? repository.find(project, task, sut, expected(state), policy.getRules()) : null;
+        if (state == null || state.getStatus() != TaskStatus.SUCCEEDED) {
+            return null;
+        }
+        var evidence = repository.find(project, task, sut, expected(state), policy.getRules());
+        for (int index = 0; index < policy.getRules().size(); index++) {
+            var rule = policy.getRules().get(index);
+            if (rule.isRequireStatisticalSignificance()) {
+                var probability = repository.probability(project, child, task, rule);
+                if (probability != null) {
+                    probabilities.put("rule-" + (index + 1) + "-delta", probability);
+                    probabilities.put("rule-" + (index + 1) + "-ratio", probability);
+                }
+            }
+        }
+        return evidence;
     }
 
     /**
@@ -525,5 +554,26 @@ public class GateService {
      */
     private static HubException conflict(String message) {
         return new HubException(ErrorCode.CONFLICT, message);
+    }
+
+    /**
+     * 在审计快照中冻结实际基线，保留策略定义供下次解析。
+     *
+     * @param project 项目。
+     * @param policy 原策略。
+     * @param run 候选。
+     * @return 本次执行快照。
+     */
+    GateConfigurationVO resolved(String project, GateConfigurationVO policy, EvalRunSnapshot run) {
+        if (policy.getBaselineMode() != BaselineMode.LAST_PASSED_RELEASE) {
+            return policy;
+        }
+        boolean performance = policy.getRules().stream().anyMatch(rule -> GateAnalytics.ENGINEERING.contains(rule.getMetric()));
+        var last = gates.lastPassed(project, policy.getSuiteId(), run.getCreatedAt(), performance);
+        var snapshot = new GateConfigurationVO(policy.getId(), policy.getName(), policy.getSuiteId(),
+                last.map(Map.Entry::getKey).orElse(null), last.map(Map.Entry::getValue).orElse(null),
+                policy.getBaselineMissingBehavior(), policy.getRules(), policy.isEnabled(), policy.getUpdatedAt());
+        snapshot.setBaselineMode(policy.getBaselineMode());
+        return snapshot;
     }
 }

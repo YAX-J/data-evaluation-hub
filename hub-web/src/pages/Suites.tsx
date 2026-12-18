@@ -1,5 +1,6 @@
+import { useMutation } from '@tanstack/react-query';
 import { useState } from 'react';
-import { Alert, Form, Input, Tag } from 'antd';
+import { Alert, Button, Form, Input, Select, Tag } from 'antd';
 import { Link } from 'react-router-dom';
 import { api } from '../services/api';
 import { useProjectQuery, useWorkspace } from '../context';
@@ -24,6 +25,20 @@ export default function Suites() {
     api.suites(p, list.page, list.query, signal, list.pageSize),
   );
   const [open, setOpen] = useState(false);
+  const templates = useProjectQuery(['task-templates'], (p, signal) => api.templates(p, signal), {
+    enabled: open,
+  });
+  const [payload, setPayload] = useState('{"prompt":"示例问题","reference":"仅供评分"}');
+  const preview = useMutation({
+    mutationFn: (key: string) => {
+      const [taskTemplateId, taskTemplateVersion] = key.split('@');
+      return api.previewTemplate(projectId, {
+        taskTemplateId,
+        taskTemplateVersion,
+        payload: parseObject(payload),
+      });
+    },
+  });
   return (
     <>
       <ListPage
@@ -100,15 +115,26 @@ export default function Suites() {
           datasetVersionId: string;
           evaluatorIds: string[];
           config: string;
+          template?: string;
+          sutIds?: string[];
         },
         Suite
       >
         open={open}
-        onClose={() => setOpen(false)}
+        onClose={() => {
+          setOpen(false);
+          preview.reset();
+        }}
         title="创建评测套件"
-        mutation={(values) =>
-          api.createSuite(projectId, { ...values, config: parseObject(values.config) })
-        }
+        mutation={({ template, ...values }) => {
+          const [taskTemplateId, taskTemplateVersion] = template?.split('@') ?? [];
+          return api.createSuite(projectId, {
+            ...values,
+            taskTemplateId,
+            taskTemplateVersion,
+            config: parseObject(values.config),
+          });
+        }}
       >
         {(form) => (
           <>
@@ -140,6 +166,65 @@ export default function Suites() {
             </Form.Item>
             <Form.Item name="evaluatorIds" label="评判器" rules={[{ required: true }]}>
               <ResourceSelect kind="plugins" pluginKind="EVALUATOR" mode="multiple" />
+            </Form.Item>
+            <Form.Item
+              name="template"
+              label="任务模板"
+              extra="留空沿用配置中的 benchmark，默认为 native。"
+            >
+              <Select
+                allowClear
+                loading={templates.isLoading}
+                onChange={() => preview.reset()}
+                placeholder="选择已发布版本"
+                options={templates.data
+                  ?.filter((item) => item.published)
+                  .map(({ snapshot, builtin }) => ({
+                    value: snapshot.templateId + '@' + snapshot.version,
+                    label:
+                      (builtin ? '内置 · ' : '项目 · ') +
+                      snapshot.templateId +
+                      ' / ' +
+                      snapshot.version,
+                  }))}
+              />
+            </Form.Item>
+            {templates.isError && <Alert type="warning" message="模板列表读取失败" />}
+            <Form.Item noStyle shouldUpdate={(prev, next) => prev.template !== next.template}>
+              {() =>
+                form.getFieldValue('template') ? (
+                  <Form.Item
+                    label="单条样本 JSON"
+                    extra="只预览实际推理输入。标注和私有字段保留在评分侧。"
+                  >
+                    <Input.TextArea
+                      rows={3}
+                      value={payload}
+                      onChange={(event) => {
+                        setPayload(event.target.value);
+                        preview.reset();
+                      }}
+                    />
+                    <Button
+                      loading={preview.isPending}
+                      onClick={() => preview.mutate(form.getFieldValue('template'))}
+                    >
+                      预览推理输入
+                    </Button>
+                    {preview.isError && (
+                      <Alert type="error" message="无法渲染，请检查样本 JSON 与模板变量。" />
+                    )}
+                    {preview.data && (
+                      <pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+                        {JSON.stringify(preview.data, null, 2)}
+                      </pre>
+                    )}
+                  </Form.Item>
+                ) : null
+              }
+            </Form.Item>
+            <Form.Item name="sutIds" label="预检被测对象能力（可选）">
+              <ResourceSelect kind="suts" mode="multiple" />
             </Form.Item>
             <JsonField label="评判器参数与裁判配置" />
             <Alert

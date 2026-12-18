@@ -1,3 +1,4 @@
+import { SuiteTrends } from '../components/EvaluationInsights';
 import { Alert, Descriptions, Tag } from 'antd';
 import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
@@ -82,6 +83,7 @@ export default function SuiteDetail() {
               message="套件一经创建不可修改"
               description="需要调整数据或评判器时请新建套件；已有评测任务继续引用创建时的套件快照。"
             />
+            <SuiteTrends suiteId={suite.id} />
             <section className="panel">
               <div className="section-heading">
                 <h2>评判器</h2>

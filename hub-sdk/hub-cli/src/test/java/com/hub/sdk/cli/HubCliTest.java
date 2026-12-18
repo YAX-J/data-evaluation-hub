@@ -3,6 +3,7 @@ package com.hub.sdk.cli;
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.containing;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
+import static com.github.tomakehurst.wiremock.client.WireMock.get;
 import static com.github.tomakehurst.wiremock.client.WireMock.okJson;
 import static com.github.tomakehurst.wiremock.client.WireMock.post;
 import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
@@ -97,6 +98,28 @@ class HubCliTest {
         assertTrue(stderr.toString().contains("SERVICE_UNAVAILABLE"));
         assertFalse(stderr.toString().contains("private response content"));
         assertEquals(2, run("gate", "check", "--task", "eval", "--commit-sha", "a".repeat(40)));
+    }
+
+    /** eval watch 按终态返回 0 或 2，eval trends 透传筛选参数并输出结果。 */
+    @Test
+    void runsEvalWatchAndTrendsSubcommands() {
+        gateway.stubFor(get(urlEqualTo("/api/v1/projects/p/evaluations/ok-task"))
+                .willReturn(okJson("{\"id\":\"ok-task\",\"status\":\"SUCCEEDED\",\"progress\":100}")));
+        gateway.stubFor(get(urlEqualTo("/api/v1/projects/p/evaluations/bad-task"))
+                .willReturn(okJson("{\"id\":\"bad-task\",\"status\":\"FAILED\",\"progress\":50}")));
+        gateway.stubFor(get(urlEqualTo("/api/v1/projects/p/suites/suite/trends?windowDays=30&performanceOnly=true&samplingPercent=100"))
+                .willReturn(okJson("""
+                        [{"taskId":"ok-task","sutId":"sut","createdAt":"2026-12-18T00:00:00Z",
+                          "gateStatus":"PASS","metric":"exact","value":0.95}]
+                        """)));
+        assertEquals(0, run("--project", "p", "eval", "watch", "--task", "ok-task",
+                "--wait-seconds", "5", "--poll-millis", "10"));
+        assertTrue(stdout.toString().contains("ok-task"));
+        assertEquals(2, run("--project", "p", "eval", "watch", "--task", "bad-task",
+                "--wait-seconds", "5", "--poll-millis", "10"));
+        assertEquals(0, run("--project", "p", "eval", "trends", "--suite", "suite",
+                "--window-days", "30", "--performance-only", "--sampling-percent", "100"));
+        assertTrue(stdout.toString().contains("0.95"));
     }
 
     /**

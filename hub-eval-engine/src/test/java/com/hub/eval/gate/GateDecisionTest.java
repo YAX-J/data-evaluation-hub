@@ -1,5 +1,7 @@
 package com.hub.eval.gate;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.hub.core.vo.gate.GateRuleResult;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import com.hub.core.bo.gate.GateEvidence;
@@ -132,5 +134,33 @@ class GateDecisionTest {
      */
     private GateEvidence evidence(String value, long violations) {
         return new GateEvidence(value == null ? null : new BigDecimal(value), violations, List.of());
+    }
+
+    /**
+     * 显著性边界恰好等于 0.05 时保留告警与概率。
+     *
+     * @param probability 配对概率。
+     * @param status 期望判定。
+     */
+    @ParameterizedTest
+    @CsvSource({"0.049,FAIL", "0.05,WARN", "1,WARN"})
+    void toleratesNoiseOnlyForRegression(double probability, GateStatus status) {
+        var rule = new RelativeRegressionPolicy("rule", "metric", RegressionUnit.ABSOLUTE, 0.01, true);
+        var result = decision.evaluate("project", "task", List.of(rule), Map.of("rule", evidence("0.5", 0)),
+                Map.of("rule", evidence("0.8", 0)), BaselineMissingBehavior.BLOCK, Map.of("rule", probability));
+        assertEquals(status, result.getStatus());
+        assertEquals(probability, result.getRuleResults().getFirst().getPValue());
+    }
+
+    /** 审计快照使用统一的 pValue 字段，旧结果缺少字段时仍可读取。 */
+    @org.junit.jupiter.api.Test
+    void roundTripsProbability() throws Exception {
+        var json = new ObjectMapper();
+        var value = new GateRuleResult("id", "score", GateStatus.WARN, "noise", 0.3, 0.4, 0.5);
+        var encoded = json.valueToTree(value);
+        assertEquals(0.5, encoded.path("pValue").asDouble());
+        assertEquals(value, json.treeToValue(encoded, GateRuleResult.class));
+        var old = new GateRuleResult("id", "score", GateStatus.PASS, "ok", 0.3, 0.4);
+        assertEquals(old, json.readValue(json.writeValueAsBytes(old), GateRuleResult.class));
     }
 }

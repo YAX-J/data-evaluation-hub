@@ -63,6 +63,11 @@ class ReportQueriesClickHouseIT extends ClickHouseLocalTest {
         var metrics = reports.metrics("project", List.of("next")).getFirst();
         assertEquals(2, metrics.path("size").asInt());
         assertEquals(0.5, metrics.path("value").asDouble(), 1e-9);
+        assertEquals(2, metrics.path("observations").size());
+        var slice = reports.slices("project", List.of("next")).getFirst();
+        assertEquals("math", slice.path("tag").asText());
+        assertEquals(2, slice.path("size").asInt());
+        assertEquals(0.5, slice.path("value").asDouble(), 1e-9);
         var exported = new ByteArrayOutputStream();
         reports.exportDetails("project", List.of("next"), exported);
         var lines = exported.toString(StandardCharsets.UTF_8).lines().toList();
@@ -104,6 +109,10 @@ class ReportQueriesClickHouseIT extends ClickHouseLocalTest {
         assertEquals("REFUSAL", reports.clusters(params).getFirst().path("category").asText());
         assertEquals("paired", reports.badcases(params, false).getFirst().path("sample_id").asText());
         assertEquals(1, reports.badcases(params, true).size());
+        run(Files.readString(repository.resolve(
+                "hub-eval-engine/src/main/resources/analytics/migration/V3__eval_report_answer.sql")), Map.of());
+        when(client.hasStoredReportAnswer()).thenReturn(true);
+        assertEquals("REFUSAL", reports.clusters(params).getFirst().path("category").asText());
 
         params.putAll(Map.of("metrics", "score", "order", "score", "currency", "USD", "expected", "2"));
         var ranks = reports.leaderboard(params);
@@ -151,6 +160,19 @@ class ReportQueriesClickHouseIT extends ClickHouseLocalTest {
         assertEquals(null, unavailable.getValue());
         assertEquals(2, unavailable.getViolations());
         assertEquals(Map.of(), analytics.find("other-project", "gate-task", "target", 2, rules));
+        run("""
+                INSERT INTO eval_sample_results
+                    (project_id, eval_task_id, target_id, config_hash, sample_id, sample_hash, split,
+                     raw_scores, passed, event_month, revision, prediction_json)
+                SELECT 'gate-project', 'reference', 'target', repeat('a', 64), sample, repeat('b', 64),
+                    'EVAL', map('quality', raw), map('quality', 1), '2026-12-01', 1, tags
+                FROM values('sample String, raw Float64, tags String',
+                    ('unsafe', 92, '{"sampleTags":["risk"]}'), ('good', 98, '{}'))
+                """, Map.of());
+        assertEquals(1.0, analytics.probability("gate-project", "gate-task", "reference", rules.getFirst()));
+        rules.getFirst().setSliceTag("risk");
+        var slice = analytics.find("gate-project", "reference", "target", 2, rules);
+        assertEquals(92, slice.get(0).getValue().doubleValue(), 1e-9);
     }
 
     /**
@@ -167,7 +189,7 @@ class ReportQueriesClickHouseIT extends ClickHouseLocalTest {
      */
     private String row(String project, String task, String target, String sample, double score, int latency, int revision) {
         String prediction = """
-                {"output":{"text":"%s","citations":["direct-evidence"]},"tpotMs":3,"reporting":{"billedInputTokens":10,
+                {"sampleTags":["math","math"],"output":{"text":"%s","citations":["direct-evidence"]},"tpotMs":3,"reporting":{"billedInputTokens":10,
                 "billedOutputTokens":5,"cacheHit":0,"cost":0.02,"currency":"USD"}}
                 """.formatted(score < 0.6 ? "无法回答" : "有效回答").strip();
         return "('%s','%s','%s','%s','%s','%s','EVAL','%s',{'score':%s},%d,7,'2026-12-01','2026-12-08 00:00:00',%d)"

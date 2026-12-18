@@ -1,5 +1,6 @@
 package com.hub.eval.sut;
 
+import com.hub.core.enums.SutCapability;
 import com.hub.core.contract.registry.PluginDescriptor;
 import com.hub.core.dto.sut.SutConfig;
 import com.hub.core.enums.ErrorCode;
@@ -36,7 +37,7 @@ abstract class AbstractSutAdapter implements SutAdapter, PluginDescriptorProvide
     public PluginDescriptor descriptor() {
         return new PluginDescriptor(type(), "1.0.0", type(), "内置被测对象适配器",
                 PluginKind.ADAPTER, PluginCapability.ADAPTER,
-                Map.of("type", "object", "additionalProperties", false, "properties", configProperties()));
+                Map.of("type", "object", "additionalProperties", false, "properties", configProperties()), capabilities());
     }
 
     /**
@@ -122,5 +123,14 @@ abstract class AbstractSutAdapter implements SutAdapter, PluginDescriptorProvide
      */
     static HubException invalid() {
         return new HubException(ErrorCode.INVALID_ARGUMENT, "被测对象适配器配置不合法");
+    }
+
+    /**
+     * 声明通用响应映射能力。
+     *
+     * @return 支持的能力。
+     */
+    Set<SutCapability> capabilities() {
+        return Set.of(SutCapability.GENERATE, SutCapability.STRUCTURED);
     }
 }

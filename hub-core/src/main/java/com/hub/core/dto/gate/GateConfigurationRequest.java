@@ -1,5 +1,6 @@
 package com.hub.core.dto.gate;
 
+import com.hub.core.enums.BaselineMode;
 import com.hub.core.enums.BaselineMissingBehavior;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
@@ -43,4 +44,8 @@ public class GateConfigurationRequest {
 
     /** 策略是否接受新的执行。 */
     private boolean enabled = true;
+
+    /** 基线选择方式，兼容旧策略。 */
+    @NotNull
+    private BaselineMode baselineMode = BaselineMode.STATIC_TASK;
 }

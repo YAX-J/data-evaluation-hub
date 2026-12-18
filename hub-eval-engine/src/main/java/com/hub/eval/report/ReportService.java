@@ -1,5 +1,7 @@
 package com.hub.eval.report;
 
+import com.hub.core.vo.report.TrendPointVO;
+import com.hub.core.vo.report.SliceMetricVO;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -137,17 +139,9 @@ public class ReportService {
         for (var row : queries().metrics(project, taskIds)) {
             String metric = row.path("metric").asText();
             double value = row.path("value").asDouble();
-            Double low = null;
-            Double high = null;
-            long count = row.path("size").asLong();
-            var deviation = finite(row, "deviation");
-            if (count > 1 && deviation != null) {
-                double margin = 1.96 * deviation / Math.sqrt(count);
-                low = Math.max(0, value - margin);
-                high = Math.min(1, value + margin);
-            }
+            var interval = StatisticalTests.interval(row, task + metric + row.path("target_id").asText());
             scoreMetrics.computeIfAbsent(metric, ignored -> new ArrayList<>())
-                    .add(metricValue(row, names, value, low, high));
+                    .add(metricValue(row, names, value, interval[0], interval[1]));
         }
         scoreMetrics.forEach((key, values) -> metrics.add(new ReportMetricVO(key, key, "", true, values)));
         long observations = engineering.stream().mapToLong(row -> row.path("cached_observations").asLong()).sum();
@@ -237,9 +231,14 @@ public class ReportService {
                 row.path("sample_id").asText(), brief(row.path("baseline_prediction").asText()),
                 brief(row.path("candidate_prediction").asText()), row.path("baseline_score").asDouble(),
                 row.path("candidate_score").asDouble(), row.path("delta").asDouble())).toList();
-        return new RegressionDiffVO(up, same, down, counts.path("baseline_only").asLong(),
+        var diff = new RegressionDiffVO(up, same, down, counts.path("baseline_only").asLong(),
                 counts.path("candidate_only").asLong(), counts.path("unscored").asLong(), page, size,
                 up + same + down, selected, baseTarget, newTarget, items);
+        var test = StatisticalTests.paired(counts, baseId + newId + selected);
+        diff.setTestMethod(test.getTestMethod());
+        diff.setPValue(test.getPValue());
+        diff.setStatisticallySignificant(test.getPValue() == null ? null : test.getPValue() < 0.05);
+        return diff;
     }
 
     /**
@@ -297,9 +296,10 @@ public class ReportService {
         var rows = queries().leaderboard(params);
         long total = rows.isEmpty() && page == 1 ? 0
                 : rows.isEmpty() ? queries().leaderboardCount(params) : rows.getFirst().path("total").asLong();
+        var displays = targets(project, rows.stream().map(row -> row.path("target_id").asText()).distinct().toList());
         var items = rows.stream().map(row -> {
             String id = row.path("target_id").asText();
-            var display = suts.find(project, id).orElse(null);
+            var display = displays.get(id);
             return new LeaderboardEntryVO(row.path("rank").asInt(), id, display == null ? id : display.getName(),
                     display == null ? "" : display.getVersion(), suite.getName(), row.path("score").asDouble(),
                     decimal(row, "total_cost"), row.path("currency").asText(), finite(row, "efficiency"),
@@ -324,15 +324,32 @@ public class ReportService {
      */
     public PageVO<BadcaseVO> badcases(
             String project, String task, String category, int page, int size, HttpServletRequest http) {
+        return badcases(project, task, category, page, size, BADCASE_THRESHOLD, http);
+    }
+
+    /**
+     * 按请求阈值分页读取难例。
+     *
+     * @param project 项目。
+     * @param task 评测。
+     * @param category 分类。
+     * @param page 页码。
+     * @param size 每页条数。
+     * @param threshold 低分阈值。
+     * @param http 会话。
+     * @return 难例页。
+     */
+    public PageVO<BadcaseVO> badcases(String project, String task, String category, int page, int size,
+            double threshold, HttpServletRequest http) {
         ProjectAuthorizationFilter.require(http, project, Permission.PROJECT_READ);
         var run = evaluations.run(project, task);
+        var scoped = badcaseParams(project, run, page, size, threshold);
         if (run.getChildren().isEmpty()) {
             return new PageVO<>(List.of(), 0, page, size);
         }
         if (!category.isBlank() && !LABELS.containsKey(category)) {
             throw invalid("未知难例分类");
         }
-        var scoped = badcaseParams(project, run, page, size);
         scoped.put("category", category);
         long total = queries().clusters(scoped).stream()
                 .filter(row -> category.isBlank() || category.equals(row.path("category").asText()))
@@ -410,12 +427,26 @@ public class ReportService {
      * @return 各错误标签及样本数。
      */
     public List<BadcaseClusterVO> clusters(String project, String task, HttpServletRequest http) {
+        return clusters(project, task, BADCASE_THRESHOLD, http);
+    }
+
+    /**
+     * 使用与分页一致的阈值聚合。
+     *
+     * @param project 项目。
+     * @param task 评测。
+     * @param threshold 低分阈值。
+     * @param http 会话。
+     * @return 分类统计。
+     */
+    public List<BadcaseClusterVO> clusters(String project, String task, double threshold, HttpServletRequest http) {
         ProjectAuthorizationFilter.require(http, project, Permission.PROJECT_READ);
         var run = evaluations.run(project, task);
+        var scope = badcaseParams(project, run, 1, 1, threshold);
         if (run.getChildren().isEmpty()) {
             return List.of();
         }
-        return queries().clusters(badcaseParams(project, run, 1, 1)).stream().map(row -> {
+        return queries().clusters(scope).stream().map(row -> {
             String category = row.path("category").asText();
             return new BadcaseClusterVO(category, LABELS.getOrDefault(category, "低分样本"), row.path("total").asLong());
         }).toList();
@@ -442,7 +473,8 @@ public class ReportService {
             throw invalid("评测尚无可回流样本");
         }
         var samples = request.getSampleIds().stream().distinct().sorted().toList();
-        var params = badcaseParams(project, run, 1, 1);
+        var params = badcaseParams(project, run, 1, 1,
+                request.getThreshold() == null ? BADCASE_THRESHOLD : request.getThreshold());
         try {
             params.put("samples", Base64.getEncoder().encodeToString(json.writeValueAsBytes(samples)));
         } catch (JsonProcessingException exception) {
@@ -490,7 +522,7 @@ public class ReportService {
      */
     private Map<String, SutRegistrationVO> targets(String project, List<String> ids) {
         var result = new LinkedHashMap<String, SutRegistrationVO>();
-        ids.forEach(id -> suts.find(project, id).ifPresent(display -> result.put(id, display)));
+        suts.findAll(project, ids).forEach(display -> result.put(display.getId(), display));
         return result;
     }
 
@@ -559,11 +591,16 @@ public class ReportService {
      * @param run 任务。
      * @param page 页码。
      * @param size 页大小。
+     * @param threshold 低分阈值。
      * @return 绑定值。
      */
-    private Map<String, String> badcaseParams(String project, EvalRunSnapshot run, int page, int size) {
+    private Map<String, String> badcaseParams(String project, EvalRunSnapshot run, int page, int size,
+            double threshold) {
+        if (!(threshold > 0 && threshold <= 1)) {
+            throw invalid("难例阈值须在 (0, 1] 内");
+        }
         var params = params(project, List.copyOf(run.getChildren().values()), page, size);
-        params.put("threshold", Double.toString(BADCASE_THRESHOLD));
+        params.put("threshold", Double.toString(threshold));
         return params;
     }
 
@@ -687,5 +724,76 @@ public class ReportService {
      */
     private HubException invalid(String message) {
         return new HubException(ErrorCode.INVALID_ARGUMENT, message);
+    }
+
+    /**
+     * 按标签和目标独立汇总，不读取样本正文。
+     *
+     * @param project 项目。
+     * @param task 评测。
+     * @param http 会话。
+     * @return 分片结果。
+     */
+    public List<SliceMetricVO> slices(String project, String task, HttpServletRequest http) {
+        ProjectAuthorizationFilter.require(http, project, Permission.PROJECT_READ);
+        var children = evaluations.run(project, task).getChildren();
+        if (children.isEmpty()) {
+            return List.of();
+        }
+        return queries().slices(project, List.copyOf(children.values())).stream().map(row -> {
+            String tag = row.path("tag").asText();
+            String metric = row.path("metric").asText();
+            String target = row.path("target_id").asText();
+            var ci = StatisticalTests.interval(row, task + target + tag + metric);
+            return new SliceMetricVO(target, tag, metric, row.path("size").asLong(),
+                    row.path("value").asDouble(), ci[0], ci[1]);
+        }).toList();
+    }
+
+    /**
+     * 查询套件历次完成评测。
+     *
+     * @param projectId 项目。
+     * @param suiteId 套件。
+     * @param sutId 可选目标。
+     * @param windowDays 时间窗口。
+     * @param performanceOnly 仅性能模式。
+     * @param samplingPercent 可选采样比例。
+     * @param request 认证请求。
+     * @return 时间升序趋势点。
+     */
+    public List<TrendPointVO> trends(String projectId, String suiteId, String sutId, int windowDays,
+            boolean performanceOnly, Integer samplingPercent, HttpServletRequest request) {
+        ProjectAuthorizationFilter.require(request, projectId, Permission.PROJECT_READ);
+        evaluations.suite(projectId, suiteId);
+        var history = scopes.trends(projectId, suiteId, sutId, windowDays, performanceOnly,
+                samplingPercent == null ? 0 : samplingPercent);
+        var result = new ArrayList<TrendPointVO>();
+        for (int start = 0; start < history.size(); start += 64) {
+            var batch = history.subList(start, Math.min(history.size(), start + 64));
+            var tasks = batch.stream().map(scope -> scope.getChild()).toList();
+            var metrics = queries().metrics(projectId, tasks).stream()
+                    .collect(Collectors.groupingBy(row -> row.path("eval_task_id").asText()));
+            var usage = queries().engineering(projectId, tasks).stream()
+                    .collect(Collectors.toMap(row -> row.path("eval_task_id").asText(), Function.identity()));
+            for (var item : batch) {
+                var row = usage.get(item.getChild());
+                if (row == null || !item.getSutId().equals(row.path("target_id").asText())) {
+                    continue;
+                }
+                long count = row.path("predictions").asLong();
+                var cost = decimal(row, "total_cost");
+                Double average = cost == null || count == 0 ? null
+                        : cost.divide(BigDecimal.valueOf(count), MathContext.DECIMAL64).doubleValue();
+                for (var metric : metrics.getOrDefault(item.getChild(), List.of())) {
+                    String key = metric.path("metric").asText();
+                    var ci = StatisticalTests.interval(metric, item.getTaskId() + key + item.getSutId());
+                    result.add(new TrendPointVO(item.getTaskId(), item.getSutId(), item.getCreatedAt(),
+                            item.getGateStatus(), key, finite(metric, "value"), ci[0], ci[1],
+                            finite(row, "p95"), average, row.path("currency").asText(null)));
+                }
+            }
+        }
+        return result;
     }
 }

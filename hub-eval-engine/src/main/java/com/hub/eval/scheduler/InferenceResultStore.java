@@ -1,5 +1,8 @@
 package com.hub.eval.scheduler;
 
+import com.hub.core.model.DataSample;
+import com.hub.core.vo.sut.PredictionResult;
+import com.hub.eval.sut.SutFingerprint;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -94,6 +97,7 @@ public class InferenceResultStore {
             String predictionJson = "";
             if (prediction != null) {
                 ObjectNode wire = json.valueToTree(prediction);
+                wire.set("sampleTags", json.valueToTree(sample.getTags()));
                 String prior = lease.getAttempt() > 1
                         ? checkpoints.priorPrediction(lease.getProjectId(), view.getId(), sample.getSampleId()) : null;
                 pricing.write(wire, prior == null ? json.missingNode() : json.readTree(prior.isBlank() ? "null" : prior),
@@ -129,6 +133,31 @@ public class InferenceResultStore {
                 checkpoints.published(project, task, (String) row.get("sample_id"), (int) row.get("revision"));
             }
             pending = checkpoints.pending(project, task);
+        }
+    }
+
+    /**
+     * 恢复源任务输出，清空工程观测和推理用量，不写入实时推理缓存。
+     *
+     * @param project 项目。
+     * @param source 源子任务。
+     * @param input 本次投影。
+     * @param version 目标版本。
+     * @return 未计新裁判费用的预测。
+     */
+    InferenceSampleOutcome replay(String project, String source, DataSample input, String version) {
+        String hash = SutFingerprint.sample(input);
+        try {
+            var value = json.readValue(checkpoints.replay(project, source, input.getSampleId(), hash),
+                    PredictionResult.class);
+            if (!version.equals(value.getSutVersion()) || !input.getSampleId().equals(value.getSampleId())) {
+                throw new IllegalArgumentException();
+            }
+            var prediction = new PredictionResult(input.getSampleId(), version, value.getOutput(), null, null,
+                    0L, 0L, value.getTrace(), null, true);
+            return new InferenceSampleOutcome(input, hash, prediction, null, 0L, true);
+        } catch (JsonProcessingException | RuntimeException invalid) {
+            return new InferenceSampleOutcome(input, hash, null, "PREDICTION_SNAPSHOT_UNAVAILABLE", 0L, true);
         }
     }
 }

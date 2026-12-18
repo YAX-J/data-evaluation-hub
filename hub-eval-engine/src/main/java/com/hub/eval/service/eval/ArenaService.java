@@ -1,5 +1,7 @@
 package com.hub.eval.service.eval;
 
+import com.hub.core.vo.eval.ArenaRatingVO;
+import com.hub.core.bo.eval.InferenceSampleOutcome;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -117,20 +119,22 @@ public class ArenaService {
             String prompt = anonymize((String) candidate.get("sample_prompt"), identifiers);
             String firstText = anonymize(leftText, identifiers);
             String secondText = anonymize(rightText, identifiers);
+            var billing = new InferenceSampleOutcome(null, null, null, null, 0);
             String judgment = input.isAutoJudge()
-                    ? judge(project, run.getRequest().getSuiteId(), run.getId(), sampleId, prompt, firstText, secondText) : null;
+                    ? judge(project, run.getRequest().getSuiteId(), run.getId(), sampleId, prompt, firstText, secondText, billing) : null;
             var values = new MapSqlParameterSource("project", project).addValue("pair", UUID.randomUUID())
                     .addValue("seed", UUID.randomUUID()).addValue("task", run.getId()).addValue("sample", sampleId)
                     .addValue("first", first).addValue("second", second).addValue("prompt", prompt)
                     .addValue("left", firstText).addValue("right", secondText).addValue("dimensions", evaluations.encode(dimensions))
                     .addValue("required", input.getVotesRequired()).addValue("expires", OffsetDateTime.now().plusMinutes(input.getTtlMinutes()))
-                    .addValue("judge", judgment);
+                    .addValue("judge", judgment).addValue("tokens", billing.getJudgeTokens())
+                    .addValue("unmetered", billing.getUnmeteredJudgments());
             created += jdbc.update("""
                     INSERT INTO evaluation_arena_pairs (project_id, pair_id, swap_seed, eval_task_id, sample_id,
                         first_target, second_target, prompt, first_answer, second_answer, dimensions,
-                        votes_required, expires_at, judge_outcome)
+                        votes_required, expires_at, judge_outcome, judge_tokens, unmetered_judgments)
                     VALUES (:project, :pair, :seed, :task, :sample, :first, :second, :prompt, :left, :right,
-                        CAST(:dimensions AS jsonb), :required, :expires, :judge)
+                        CAST(:dimensions AS jsonb), :required, :expires, :judge, :tokens, :unmetered)
                     ON CONFLICT (project_id, eval_task_id, first_target, second_target, sample_id) DO NOTHING
                     """, values);
             if (created >= input.getCount()) {
@@ -344,16 +348,21 @@ public class ArenaService {
      * @param prompt 匿名题面。
      * @param first 匿名第一候选。
      * @param second 匿名第二候选。
+     * @param billing 双向用量。
      * @return 固定候选坐标下的裁判结果。
      */
-    private String judge(String project, String suite, String task, String sample, String prompt, String first, String second) {
+    private String judge(String project, String suite, String task, String sample, String prompt, String first,
+            String second, InferenceSampleOutcome billing) {
         for (var binding : evaluations.bindings(project, suite)) {
             if (plugins.evaluator(binding.getId(), binding.getVersion()) instanceof PairwiseEvaluator evaluator) {
                 var input = new DataSample(sample, Modality.TEXT, DataSplit.EVAL, List.of(), List.of(), Map.of("prompt", prompt));
                 var left = new PredictionResult(sample, "anonymous", Map.of("text", first), null, null, null, null, List.of());
                 var right = new PredictionResult(sample, "anonymous", Map.of("text", second), null, null, null, null, List.of());
-                return evaluator.evaluate(input, left, right,
-                        new EvaluationContext(project, task, suite, binding.getParameters())).getOutcome().name();
+                var context = new EvaluationContext(project, task, suite, binding.getParameters());
+                var result = evaluator instanceof JudgeEvaluators.MeteredPairwise metered
+                        ? metered.evaluateMetered(input, left, right, context, billing)
+                        : evaluator.evaluate(input, left, right, context);
+                return result.getOutcome().name();
             }
         }
         throw new HubException(ErrorCode.INVALID_ARGUMENT, "套件没有绑定成对裁判");
@@ -513,5 +522,26 @@ public class ArenaService {
      */
     private HubException missing() {
         return new HubException(ErrorCode.NOT_FOUND, "未找到可访问的评测对象");
+    }
+
+    /**
+     * 仅授权评测管理者查看已封箱的配对排名。
+     *
+     * @param projectId 项目。
+     * @param evaluationId 评测。
+     * @param request 当前会话。
+     * @return 实力排名。
+     */
+    public List<ArenaRatingVO> ratings(String projectId, String evaluationId, HttpServletRequest request) {
+        ProjectAuthorizationFilter.require(request, projectId, Permission.EVAL_WRITE);
+        evaluations.run(projectId, evaluationId);
+        var votes = jdbc.queryForList("""
+                SELECT p.first_target, p.second_target, v.preference
+                FROM evaluation_arena_pairs p JOIN evaluation_arena_votes v USING (project_id, pair_id)
+                WHERE p.project_id = :project AND p.eval_task_id = :task AND p.state = 'CLOSED'
+                  AND v.preference IN ('FIRST', 'SECOND', 'TIE')
+                ORDER BY p.pair_id, v.voter_id
+                """, Map.of("project", projectId, "task", evaluationId));
+        return BradleyTerry.rank(votes, evaluationId);
     }
 }

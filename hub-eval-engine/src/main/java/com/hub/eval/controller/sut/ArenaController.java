@@ -1,5 +1,6 @@
 package com.hub.eval.controller.sut;
 
+import com.hub.core.vo.eval.ArenaRatingVO;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.hub.core.dto.eval.ArenaCreateRequest;
@@ -140,5 +141,19 @@ public class ArenaController {
     public Map<String, Object> calibration(
             @PathVariable String projectId, @RequestParam String evaluationId, HttpServletRequest request) {
         return service.calibrate(projectId, evaluationId, request);
+    }
+
+    /**
+     * 仅授权评测管理者查看已封箱的配对排名。
+     *
+     * @param projectId 项目。
+     * @param evaluationId 评测。
+     * @param request 当前会话。
+     * @return 实力排名。
+     */
+    @GetMapping("/ratings")
+    public List<ArenaRatingVO> ratings(@PathVariable String projectId, @RequestParam String evaluationId,
+            HttpServletRequest request) {
+        return service.ratings(projectId, evaluationId, request);
     }
 }

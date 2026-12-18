@@ -1,5 +1,7 @@
 package com.hub.eval.service.eval;
 
+import com.hub.core.enums.SutCapability;
+import java.util.Set;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
@@ -235,5 +237,74 @@ class EvaluationServiceTest {
      */
     private TaskRunVO task(String id, TaskStatus status) {
         return TaskRunVO.builder().id(id).status(status).build();
+    }
+
+    /** 能力不足时在预占前失败，重评接口拒绝越权项目及外部伪造来源。 */
+    @Test
+    void refusesIncompatibleModesBeforeReservation() {
+        mockSuite();
+        var suite = store.suite("p", "suite");
+        when(suite.getConfig()).thenReturn(Map.of("requiredCapabilities", List.of("LOGPROB")));
+        var http = request(Permission.EVAL_WRITE);
+        var body = input();
+        var rejected = new HubException(ErrorCode.SUT_CAPABILITY_MISMATCH, "能力不足");
+        doThrow(rejected).when(suts).requireCapabilities("p", body.getSutIds(), Set.of(SutCapability.LOGPROB), http);
+        assertThat(assertThrows(HubException.class, () -> service.submit("p", "key", body, http))).isSameAs(rejected);
+        body.setSourceEvaluationId("external");
+        assertThrows(HubException.class, () -> service.submit("p", "key", body, http));
+        assertThrows(HubException.class, () -> service.reEvaluate("other", "source", "key", "suite", http));
+        verify(store, never()).reserve(any(), any(), any(), any(), any());
+        verify(store, never()).run("other", "source");
+    }
+
+    /** 重评要求相同数据版本、相同自定义模板及完整预测，通过后禁用性能模式并绑定来源任务。 */
+    @Test
+    void validatesAndDispatchesReEvaluationSafely() {
+        var http = request(Permission.EVAL_WRITE);
+        var originalReq = input();
+        originalReq.setPerformanceMode(true);
+        var sourceRun = snapshot("src", originalReq, Map.of("a", "ca", "b", "cb"), null);
+        when(store.run("p", "src")).thenReturn(sourceRun);
+        when(control.inferenceStates(any(), eq("session"), eq("p"), any())).thenReturn(List.of(
+                TaskRunVO.builder().id("ca").status(TaskStatus.SUCCEEDED).progress(100)
+                        .checkpoint(Map.of("total", 3, "completed", 3)).build(),
+                TaskRunVO.builder().id("cb").status(TaskStatus.SUCCEEDED).progress(100)
+                        .checkpoint(Map.of("total", 3, "completed", 3)).build()));
+
+        var now = OffsetDateTime.now();
+        var oldSuite = EvalSuiteVO.builder().id("suite").name("suite").datasetId("dataset").datasetVersionId("v1")
+                .evaluatorIds(List.of("m1")).config(Map.of("benchmark", "native")).createdAt(now).build();
+        var wrongDatasetSuite = EvalSuiteVO.builder().id("other-suite").name("other").datasetId("dataset")
+                .datasetVersionId("v2").evaluatorIds(List.of("m1")).config(Map.of("benchmark", "native"))
+                .createdAt(now).build();
+        var newSuite = EvalSuiteVO.builder().id("next-suite").name("next").datasetId("dataset").datasetVersionId("v1")
+                .evaluatorIds(List.of("m1")).config(Map.of("benchmark", "native")).createdAt(now).build();
+        when(store.suite("p", "suite")).thenReturn(oldSuite);
+        when(store.suite("p", "other-suite")).thenReturn(wrongDatasetSuite);
+        when(store.suite("p", "next-suite")).thenReturn(newSuite);
+
+        assertThrows(HubException.class, () -> service.reEvaluate("p", "src", "k1", "other-suite", http));
+
+        when(store.predictions("p", "ca")).thenReturn(3L);
+        when(store.predictions("p", "cb")).thenReturn(2L);
+        assertThrows(HubException.class, () -> service.reEvaluate("p", "src", "k2", "next-suite", http));
+
+        when(store.predictions("p", "cb")).thenReturn(3L);
+        var reservedReq = input();
+        reservedReq.setSuiteId("next-suite");
+        reservedReq.setSourceEvaluationId("src");
+        var reservedRun = snapshot("re-eval", reservedReq, Map.of("a", "ra", "b", "rb"), null);
+        when(store.reserve(eq("p"), any(), eq("k3"), argThat(req ->
+                "src".equals(req.getSourceEvaluationId()) && !req.isPerformanceMode()
+                        && "next-suite".equals(req.getSuiteId())), anyString()))
+                .thenReturn(reservedRun);
+        when(store.run("p", "re-eval")).thenReturn(reservedRun);
+        when(control.inferenceStates(any(), eq("session"), eq("p"),
+                argThat(scope -> scope.getTaskIds().contains("ra")))).thenReturn(List.of(
+                task("ra", TaskStatus.QUEUED), task("rb", TaskStatus.QUEUED)));
+
+        var created = service.reEvaluate("p", "src", "k3", "next-suite", http);
+        assertThat(created.getId()).isEqualTo("re-eval");
+        assertThat(created.isPerformanceMode()).isFalse();
     }
 }

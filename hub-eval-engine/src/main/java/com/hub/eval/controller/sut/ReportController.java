@@ -1,5 +1,7 @@
 package com.hub.eval.controller.sut;
 
+import com.hub.core.vo.report.TrendPointVO;
+import com.hub.core.vo.report.SliceMetricVO;
 import com.hub.core.dto.report.FeedbackSelectionRequest;
 import com.hub.core.enums.ErrorCode;
 import com.hub.core.exception.HubException;
@@ -135,6 +137,7 @@ public class ReportController {
      * @param projectId 项目。
      * @param taskId 聚合任务。
      * @param category 可选错误标签。
+     * @param threshold 低分阈值。
      * @param page 页码。
      * @param pageSize 页大小。
      * @param request 用户请求。
@@ -142,9 +145,10 @@ public class ReportController {
      */
     @GetMapping("/evaluations/{taskId}/badcases")
     public PageVO<BadcaseVO> badcases(@PathVariable String projectId, @PathVariable String taskId,
+            @RequestParam(defaultValue = "0.6") double threshold,
             @RequestParam(defaultValue = "") String category, @RequestParam(defaultValue = "1") @Min(1) int page,
             @RequestParam(defaultValue = "10") @Min(1) @Max(50) int pageSize, HttpServletRequest request) {
-        return service.badcases(projectId, taskId, category, page, pageSize, request);
+        return service.badcases(projectId, taskId, category, page, pageSize, threshold, request);
     }
 
     /**
@@ -153,12 +157,14 @@ public class ReportController {
      * @param projectId 项目。
      * @param taskId 评测任务。
      * @param request 用户请求。
+     * @param threshold 低分阈值。
      * @return 归因标签和行数。
      */
     @GetMapping("/evaluations/{taskId}/badcases/clusters")
     public List<BadcaseClusterVO> clusters(
-            @PathVariable String projectId, @PathVariable String taskId, HttpServletRequest request) {
-        return service.clusters(projectId, taskId, request);
+            @PathVariable String projectId, @PathVariable String taskId,
+            @RequestParam(defaultValue = "0.6") double threshold, HttpServletRequest request) {
+        return service.clusters(projectId, taskId, threshold, request);
     }
 
     /**
@@ -199,5 +205,40 @@ public class ReportController {
             @RequestParam(defaultValue = "1") @Min(1) int page,
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int pageSize, HttpServletRequest request) {
         return service.leaderboard(projectId, suiteId, order, samplingPercent, query, page, pageSize, request);
+    }
+
+    /**
+     * 查询标签分片。
+     *
+     * @param projectId 项目。
+     * @param taskId 评测。
+     * @param request 会话。
+     * @return 分片统计。
+     */
+    @GetMapping("/evaluations/{taskId}/report/slices")
+    public List<SliceMetricVO> slices(@PathVariable String projectId, @PathVariable String taskId,
+            HttpServletRequest request) {
+        return service.slices(projectId, taskId, request);
+    }
+
+    /**
+     * 查询套件历次完成评测。
+     *
+     * @param projectId 项目。
+     * @param suiteId 套件。
+     * @param sutId 可选目标。
+     * @param windowDays 时间窗口。
+     * @param performanceOnly 仅性能模式。
+     * @param samplingPercent 可选采样比例。
+     * @param request 认证请求。
+     * @return 时间升序趋势点。
+     */
+    @GetMapping("/suites/{suiteId}/trends")
+    public List<TrendPointVO> trends(@PathVariable String projectId, @PathVariable String suiteId,
+            @RequestParam(defaultValue = "") @Size(max = 128) String sutId,
+            @RequestParam(defaultValue = "30") @Min(1) @Max(365) int windowDays,
+            @RequestParam(defaultValue = "false") boolean performanceOnly,
+            @RequestParam(required = false) @Min(1) @Max(100) Integer samplingPercent, HttpServletRequest request) {
+        return service.trends(projectId, suiteId, sutId, windowDays, performanceOnly, samplingPercent, request);
     }
 }

@@ -1,5 +1,7 @@
 package com.hub.eval.evaluator.judge;
 
+import com.hub.eval.sut.SutFingerprint;
+import java.util.List;
 import com.hub.core.dto.sut.SutConfig;
 import com.hub.core.enums.ErrorCode;
 import com.hub.core.exception.HubException;
@@ -69,6 +71,23 @@ public class JudgeModelRegistry {
             options.model(entry.getModel());
         }
         return options.build();
+    }
+
+    /**
+     * 绑定受信端点、模型和推理参数。外部 Bean 没有稳定模型版本时跳过缓存。
+     *
+     * @param alias 已校验别名。
+     * @return 模型指纹或空值。
+     */
+    String fingerprint(String alias) {
+        var entry = configuration.getModels().get(alias);
+        if (entry == null || entry.getEndpoint() == null || entry.getModel() == null) {
+            return null;
+        }
+        var options = options(alias);
+        return SutFingerprint.hash(List.of(entry.getEndpoint(), entry.getModel(),
+                options.getTemperature(), options.getMaxTokens(),
+                SutFingerprint.hash(entry.getApiKey() == null ? "" : entry.getApiKey())));
     }
 
     /** 裁判模型部署设置。 */

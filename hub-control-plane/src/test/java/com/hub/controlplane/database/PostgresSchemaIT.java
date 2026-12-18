@@ -28,7 +28,7 @@ import org.junit.jupiter.api.Test;
 class PostgresSchemaIT {
 
     /** 控制面当前迁移总数，新建与从 V1 升级共用同一预期。 */
-    private static final int CONTROL_MIGRATIONS = 16;
+    private static final int CONTROL_MIGRATIONS = 17;
 
     /** 只在本次测试中创建的随机 Schema，清理时不触碰业务表。 */
     private static final Map<String, String> SCHEMAS = new LinkedHashMap<>();
@@ -96,7 +96,7 @@ class PostgresSchemaIT {
             int expectedMigrations = switch (entry.getKey()) {
                 case "control" -> CONTROL_MIGRATIONS;
                 case "pipeline" -> 3;
-                case "eval" -> 8;
+                case "eval" -> 12;
                 default -> throw new IllegalArgumentException("未知服务迁移目录");
             };
             assertEquals(expectedMigrations, flyway.migrate().migrationsExecuted);

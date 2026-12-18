@@ -1,5 +1,6 @@
 package com.hub.eval.mapper.sut;
 
+import com.hub.core.bo.eval.TaskTemplateSnapshot;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -72,8 +73,9 @@ public class EvaluationStore {
         String id = UUID.randomUUID().toString();
         jdbc.update("""
                 INSERT INTO eval_suites (suite_id, project_id, name, dataset_id, dataset_version_id, split,
-                    evaluator_snapshot, config)
-                VALUES (:id, :project, :name, :dataset, :version, :split, CAST(:metrics AS jsonb), CAST(:config AS jsonb))
+                    evaluator_snapshot, config, task_template_snapshot)
+                VALUES (:id, :project, :name, :dataset, :version, :split, CAST(:metrics AS jsonb),
+                    CAST(:config AS jsonb) - 'taskTemplate', CAST(:config AS jsonb)->'taskTemplate')
                 """, Map.of("id", id, "project", project, "name", request.getName(), "dataset", request.getDatasetId(),
                 "version", request.getDatasetVersionId(), "split", split, "metrics", encode(metrics),
                 "config", encode(request.getConfig())));
@@ -472,11 +474,16 @@ public class EvaluationStore {
      * @throws SQLException 读取数据库失败。
      */
     private EvalSuiteVO suiteRow(ResultSet row, int index) throws SQLException {
+        var config = decode(row.getString("config"), new TypeReference<Map<String, Object>>() {});
+        if (row.getString("task_template_snapshot") != null) {
+            config.put("taskTemplate", decode(row.getString("task_template_snapshot"),
+                    new TypeReference<Map<String, Object>>() {}));
+        }
         List<EvalMetricBinding> bindings = decode(row.getString("evaluator_snapshot"), new TypeReference<>() {});
         return EvalSuiteVO.builder().id(row.getString("suite_id")).name(row.getString("name"))
                 .datasetId(row.getString("dataset_id")).datasetVersionId(row.getString("dataset_version_id"))
                 .evaluatorIds(bindings.stream().map(EvalMetricBinding::getReference).toList())
-                .config(decode(row.getString("config"), new TypeReference<>() {}))
+                .config(config)
                 .createdAt(row.getObject("created_at", OffsetDateTime.class)).build();
     }
 
@@ -525,5 +532,60 @@ public class EvaluationStore {
         } catch (JsonProcessingException exception) {
             throw new HubException(ErrorCode.SERVICE_UNAVAILABLE, "无法读取评测快照");
         }
+    }
+
+    /**
+     * 将已发布模板转换为可持久化的 JSON 对象。
+     *
+     * @param snapshot 发布快照。
+     * @return 字段映射。
+     */
+    public Map<String, Object> templateFields(TaskTemplateSnapshot snapshot) {
+        return json.convertValue(snapshot, new TypeReference<>() {});
+    }
+
+    /**
+     * 恢复套件冻结的模板。
+     *
+     * @param config 套件配置。
+     * @return 模板，旧套件为空。
+     */
+    public TaskTemplateSnapshot template(Map<String, Object> config) {
+        return json.convertValue(config.get("taskTemplate"), TaskTemplateSnapshot.class);
+    }
+
+    /**
+     * 按父任务恢复重评来源，源任务丢失时禁止转入普通推理。
+     *
+     * @param project 项目。
+     * @param task 当前父任务。
+     * @return 来源子任务，非重评为空。
+     */
+    public Map<String, String> sourceTasks(String project, String task) {
+        String source = run(project, task).getRequest().getSourceEvaluationId();
+        if (source == null) {
+            return Map.of();
+        }
+        var children = run(project, source).getChildren();
+        if (children.isEmpty()) {
+            throw new HubException(ErrorCode.CONFLICT, "重评来源缺失");
+        }
+        return children;
+    }
+
+    /**
+     * 统计同项目子任务可读取的成功快照，供提交前核对。
+     *
+     * @param project 项目。
+     * @param child 原始子任务。
+     * @return 预测条数。
+     */
+    public long predictions(String project, String child) {
+        return jdbc.queryForObject("""
+                SELECT count(*) FROM inference_sample_checkpoints
+                WHERE project_id = :project AND task_id = :child AND succeeded
+                  AND result_json->>'prediction_json' <> ''
+                  AND jsonb_typeof(CAST(result_json->>'prediction_json' AS jsonb)->'output') = 'object'
+                """, Map.of("project", project, "child", child), Long.class);
     }
 }

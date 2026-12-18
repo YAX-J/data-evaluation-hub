@@ -44,6 +44,7 @@ public class SutExceptionHandler {
     public ResponseEntity<ApiErrorVO> domain(HubException exception) {
         int status =
                 switch (exception.getErrorCode()) {
+                    case SUT_CAPABILITY_MISMATCH -> 422;
                     case UNAUTHENTICATED -> 401;
                     case FORBIDDEN -> 403;
                     case NOT_FOUND -> 404;

@@ -1,12 +1,14 @@
 package com.hub.core.vo.report;
 
+import lombok.Getter;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import java.util.List;
-import lombok.AllArgsConstructor;
+import lombok.RequiredArgsConstructor;
 import lombok.Data;
 
 /** 同套件、同口径回归统计及当前明细页。 */
 @Data
-@AllArgsConstructor
+@RequiredArgsConstructor
 public class RegressionDiffVO {
 
     /** 变好样本数。 */
@@ -47,4 +49,14 @@ public class RegressionDiffVO {
 
     /** 当前页样本。 */
     private final List<RegressionSampleVO> items;
+
+    /** 同一指纹配对样本的双侧检验概率。 */
+    @Getter(onMethod_ = @JsonProperty("pValue"))
+    private Double pValue;
+
+    /** 以 0.05 为显著性水平，样本不足时为空。 */
+    private Boolean statisticallySignificant;
+
+    /** 实际检验方法。 */
+    private String testMethod;
 }

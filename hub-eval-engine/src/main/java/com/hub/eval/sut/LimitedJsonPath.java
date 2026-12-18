@@ -6,7 +6,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 /** 接受有界、确定的 JSONPath 字段与下标访问，禁止正则过滤及递归遍历。 */
-final class LimitedJsonPath {
+public final class LimitedJsonPath {
 
     /** REST、Agent 与 gRPC 共用的映射配置。 */
     static final Map<String, Object> MAPPING_SCHEMA = Map.of(
@@ -87,7 +87,8 @@ final class LimitedJsonPath {
      * @param path 受限 JSONPath。
      * @return 定位值。
      */
-    private static Object read(Map<String, Object> input, String path) {
+    public static Object read(Map<String, Object> input, String path) {
+        validate(path);
         try {
             return JsonPath.read(input, path);
         } catch (PathNotFoundException exception) {

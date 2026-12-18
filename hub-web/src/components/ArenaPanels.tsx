@@ -49,6 +49,11 @@ export function ArenaQueuePanel({ evaluationId }: { evaluationId: string }) {
       pollWhile: (items) => !!items?.some((item) => item.state !== 'CLOSED'),
     },
   );
+  const ratings = useProjectQuery(
+    ['arena-ratings', evaluationId, queue.data?.filter((row) => row.state === 'CLOSED').length],
+    (p, signal) => api.ratings(p, evaluationId, signal),
+    { enabled: canManage },
+  );
   const calibration = useProjectQuery(
     ['arena-calibration', evaluationId],
     (p, signal) => api.arenaCalibration(p, evaluationId, signal),
@@ -199,6 +204,29 @@ export function ArenaQueuePanel({ evaluationId }: { evaluationId: string }) {
               <div className="section-heading">
                 <h3>待仲裁</h3>
               </div>
+              {!!ratings.data?.length && (
+                <>
+                  <h3>已封箱排名 · Bradley–Terry</h3>
+                  <Table
+                    dataSource={ratings.data}
+                    rowKey="sutId"
+                    size="small"
+                    pagination={false}
+                    columns={[
+                      { title: '被测版本', dataIndex: 'sutId' },
+                      { title: '得分', dataIndex: 'rating', render: (v) => v.toFixed(3) },
+                      {
+                        title: 'Bootstrap 95% 置信区间',
+                        render: (_, r) =>
+                          r.ciLow == null || r.ciHigh == null
+                            ? '—'
+                            : r.ciLow.toFixed(3) + ' – ' + r.ciHigh.toFixed(3),
+                      },
+                      { title: '票数', dataIndex: 'votes' },
+                    ]}
+                  />
+                </>
+              )}
               <Table<ArenaQueueItem>
                 rowKey="id"
                 dataSource={pending}

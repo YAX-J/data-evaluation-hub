@@ -1,15 +1,16 @@
 package com.hub.core.vo.gate;
 
+import com.hub.core.enums.BaselineMode;
 import com.hub.core.dto.gate.GateRuleConfig;
 import com.hub.core.enums.BaselineMissingBehavior;
 import java.time.OffsetDateTime;
 import java.util.List;
-import lombok.AllArgsConstructor;
+import lombok.RequiredArgsConstructor;
 import lombok.Data;
 
 /** 策略分页及详情使用的当前配置。 */
 @Data
-@AllArgsConstructor
+@RequiredArgsConstructor
 public class GateConfigurationVO {
 
     /** 策略标识。 */
@@ -30,4 +31,7 @@ public class GateConfigurationVO {
     private final boolean enabled;
     /** 策略最后修改时间。 */
     private final OffsetDateTime updatedAt;
+
+    /** 基线选择方式，兼容旧策略。 */
+    private BaselineMode baselineMode = BaselineMode.STATIC_TASK;
 }

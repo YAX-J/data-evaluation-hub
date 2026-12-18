@@ -1,5 +1,7 @@
 package com.hub.eval.mapper.report;
 
+import com.hub.core.bo.eval.TrendScope;
+import java.time.OffsetDateTime;
 import com.hub.core.enums.ErrorCode;
 import com.hub.core.exception.HubException;
 import com.hub.core.vo.report.FeedbackRetestVO;
@@ -114,5 +116,37 @@ public class ReportScopeStore {
         Map<String, String> result = new LinkedHashMap<>();
         rows.forEach(row -> result.put((String) row.get("sample_id"), (String) row.get("version_id")));
         return result;
+    }
+
+    /**
+     * 返回已成功评测及其最近门禁结果，严格限定项目和套件。
+     *
+     * @param project 项目。
+     * @param suite 套件。
+     * @param sut 可选目标。
+     * @param days 时间窗口。
+     * @param performance 仅性能模式。
+     * @param sampling 采样百分比，零表示不限。
+     * @return 时间升序的授权范围。
+     */
+    public List<TrendScope> trends(String project, String suite, String sut, int days, boolean performance, int sampling) {
+        String targetFilter = sut == null ? "" : sut;
+        return jdbc.query("""
+                SELECT task_id, created_at, target_id, inference_task_id, gate FROM (
+                    SELECT t.task_id, t.created_at, c.target_id, c.inference_task_id,
+                      (SELECT g.status FROM gate_executions g WHERE g.project_id = t.project_id AND g.task_id = t.task_id
+                       AND g.candidate_sut_id = c.target_id ORDER BY g.evaluated_at DESC, g.execution_id DESC LIMIT 1) AS gate
+                    FROM eval_tasks t JOIN evaluation_inference_runs c
+                      ON t.project_id = c.project_id AND t.task_id = c.eval_task_id
+                    WHERE t.project_id = :project AND t.suite_id = :suite AND t.status = 'SUCCEEDED'
+                      AND t.created_at >= now() - :days * interval '1 day' AND (:sut = '' OR c.target_id = :sut)
+                      AND (NOT :performance OR t.config_snapshot->>'performanceMode' = 'true')
+                      AND (:sampling = 0 OR CAST(t.config_snapshot->>'samplingRate' AS numeric) * 100 = :sampling)
+                    ORDER BY t.created_at DESC, t.task_id DESC, c.target_id DESC LIMIT 500
+                ) recent ORDER BY created_at, task_id, target_id
+                """, Map.of("project", project, "suite", suite, "sut", targetFilter, "days", days,
+                "performance", performance, "sampling", sampling), (row, index) -> new TrendScope(
+                row.getString("task_id"), row.getString("target_id"), row.getObject("created_at", OffsetDateTime.class),
+                row.getString("gate"), row.getString("inference_task_id")));
     }
 }

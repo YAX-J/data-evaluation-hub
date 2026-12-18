@@ -1,5 +1,8 @@
 package com.hub.eval.evaluator.deterministic;
 
+import com.networknt.schema.JsonSchema;
+import java.util.LinkedHashMap;
+import java.util.function.Supplier;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.re2j.Pattern;
@@ -36,6 +39,38 @@ public class ObjectiveMetrics {
     /** 指标 JSON 解码器。 */
     private static final ObjectMapper JSON = new ObjectMapper();
 
+    /** 按访问顺序淘汰编译产物，限制每类键数。 */
+    private static final Map<String, Pattern> PATTERNS = new LinkedHashMap<>(64, 0.75f, true);
+
+    /** 仅缓存通过离线安全校验的 Schema。 */
+    private static final Map<String, JsonSchema> VALIDATORS = new LinkedHashMap<>(64, 0.75f, true);
+
+    /**
+     * 并发复用编译结果，昂贵编译在锁外执行。
+     *
+     * @param <T> 编译类型。
+     * @param cache 缓存。
+     * @param key 有界规范内容。
+     * @param factory 编译操作。
+     * @return 编译产物。
+     */
+    private static <T> T cached(Map<String, T> cache, String key, Supplier<T> factory) {
+        synchronized (cache) {
+            T previous = cache.get(key);
+            if (previous != null) {
+                return previous;
+            }
+        }
+        T compiled = factory.get();
+        synchronized (cache) {
+            if (!cache.containsKey(key) && cache.size() >= 512) {
+                cache.remove(cache.keySet().iterator().next());
+            }
+            cache.put(key, compiled);
+        }
+        return compiled;
+    }
+
     /** 固定 JSON Schema 版本。 */
     private static final JsonSchemaFactory SCHEMAS = JsonSchemaFactory.getInstance(SpecVersion.VersionFlag.V202012);
 
@@ -48,26 +83,34 @@ public class ObjectiveMetrics {
     /** @return 多重集合 Token F1。 */
     @Bean
     public PointwiseEvaluator tokenF1() {
-        return new Metric("token-f1", (value, reference, parameters) -> overlap(tokens(value), tokens(reference)));
+        return new Metric("token-f1", (value, reference, parameters) -> overlap(tokens(value, parameters), tokens(reference, parameters)));
     }
 
     /** @return 句级 BLEU。 */
     @Bean
     public PointwiseEvaluator bleu() {
-        return new Metric("bleu", (value, reference, parameters) -> bleu(tokens(value), tokens(reference)));
+        return new Metric("bleu", (value, reference, parameters) -> bleu(tokens(value, parameters), tokens(reference, parameters)));
     }
 
     /** @return ROUGE-L。 */
     @Bean
     public PointwiseEvaluator rouge() {
-        return new Metric("rouge-l", (value, reference, parameters) -> rouge(tokens(value), tokens(reference)));
+        return new Metric("rouge-l", (value, reference, parameters) -> rouge(tokens(value, parameters), tokens(reference, parameters)));
     }
 
     /** @return 正则规则。 */
     @Bean
     public PointwiseEvaluator regex() {
-        return new Metric("regex", (value, reference, parameters) ->
-                Pattern.compile(text(parameters.get("pattern"), 1024)).matcher(text(value, 32768)).matches() ? 1 : 0);
+        return new Metric("regex", (value, reference, parameters) -> {
+            Pattern pattern;
+            try {
+                String expression = text(parameters.get("pattern"), 1024);
+                pattern = cached(PATTERNS, expression, () -> Pattern.compile(expression));
+            } catch (RuntimeException invalid) {
+                throw new IllegalArgumentException("METRIC_CONFIG_INVALID");
+            }
+            return pattern.matcher(text(value, 32768)).matches() ? 1 : 0;
+        });
     }
 
     /** @return JSON Schema 合法性。 */
@@ -144,16 +187,28 @@ public class ObjectiveMetrics {
     private static double schema(Object value, Object reference, Map<String, Object> parameters) {
         Object specification = parameters.getOrDefault("schema", reference);
         if (!(specification instanceof Map<?, ?>)) {
-            throw new IllegalArgumentException("缺少结构化 Schema");
+            throw new IllegalArgumentException("METRIC_SCHEMA_INVALID");
         }
         JsonNode root = JSON.valueToTree(specification);
-        checkSchema(root, 0);
+        JsonSchema validator;
+        try {
+            String key = root.toString();
+            if (key.length() > 65536) {
+                throw new IllegalArgumentException("METRIC_SCHEMA_INVALID");
+            }
+            validator = cached(VALIDATORS, key, () -> {
+                checkSchema(root, 0);
+                return SCHEMAS.getSchema(root);
+            });
+        } catch (RuntimeException invalid) {
+            throw new IllegalArgumentException("METRIC_SCHEMA_INVALID");
+        }
         try {
             JsonNode output = value instanceof String content
                     ? JSON.reader().with(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
                             .readTree(text(content, 32768))
                     : JSON.valueToTree(value);
-            return output != null && !output.isMissingNode() && SCHEMAS.getSchema(root).validate(output).isEmpty() ? 1 : 0;
+            return output != null && !output.isMissingNode() && validator.validate(output).isEmpty() ? 1 : 0;
         } catch (com.fasterxml.jackson.core.JsonProcessingException exception) {
             return 0;
         }
@@ -363,14 +418,20 @@ public class ObjectiveMetrics {
      * 规范化和分词，限制输入与二次复杂度上界。
      *
      * @param input 输入文本。
+     * @param parameters 指标参数。
      * @return Token。
      */
-    private static List<String> tokens(Object input) {
+    private static List<String> tokens(Object input, Map<String, Object> parameters) {
+        Object limit = parameters.getOrDefault("maxTokens", 2048);
+        if (!(limit instanceof Number count) || count.intValue() < 1 || count.intValue() > 8192
+                || count.intValue() != count.doubleValue()) {
+            throw new IllegalArgumentException("METRIC_CONFIG_INVALID");
+        }
         var matcher = TOKEN.matcher(text(input, 32768).toLowerCase(Locale.ROOT));
         var result = new ArrayList<String>();
         while (matcher.find()) {
-            if (result.size() == 2048) {
-                throw new IllegalArgumentException("Token 数超过上界");
+            if (result.size() == count.intValue()) {
+                throw new IllegalArgumentException("METRIC_INPUT_TOO_LONG");
             }
             result.add(matcher.group());
         }
@@ -413,8 +474,11 @@ public class ObjectiveMetrics {
      * @return 字符串。
      */
     private static String text(Object value, int max) {
-        if (!(normalized(value) instanceof String string) || string.length() > max) {
+        if (!(normalized(value) instanceof String string)) {
             throw new IllegalArgumentException("评测值必须是有界文本");
+        }
+        if (string.length() > max) {
+            throw new IllegalArgumentException("METRIC_INPUT_TOO_LONG");
         }
         return string;
     }

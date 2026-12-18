@@ -1,5 +1,6 @@
 package com.hub.sdk.client;
 
+import com.hub.core.vo.report.TrendPointVO;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.hub.core.dto.dataset.DatasetImportRequest;
 import com.hub.core.dto.eval.EvalRunRequest;
@@ -656,5 +657,24 @@ public final class HubClient implements AutoCloseable {
             copy.csrf = csrf;
             return copy;
         }
+    }
+
+    /**
+     * 查询指定套件的历史趋势。
+     *
+     * @param projectId 项目。
+     * @param suiteId 套件。
+     * @param sutId 可选目标。
+     * @param days 窗口天数。
+     * @param performanceOnly 仅性能模式。
+     * @param sampling 可选采样百分比。
+     * @return 趋势点。
+     */
+    public List<TrendPointVO> trends(String projectId, String suiteId, String sutId,
+            int days, boolean performanceOnly, Integer sampling) {
+        String path = project(projectId) + "/suites/" + id(suiteId) + "/trends?windowDays=" + days
+                + "&performanceOnly=" + performanceOnly + (sutId == null ? "" : "&sutId=" + id(sutId))
+                + (sampling == null ? "" : "&samplingPercent=" + sampling);
+        return get(path, new TypeReference<>() {}, deadline(budget));
     }
 }

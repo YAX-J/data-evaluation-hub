@@ -355,6 +355,65 @@ export const api = {
     }),
   suite: (p: string, id: string, signal?: AbortSignal) =>
     request(projectPath(p, `/suites/${segment(id)}`), c.suiteSchema, { signal }),
+  templates: (p: string, signal?: AbortSignal) =>
+    request(projectPath(p, '/task-templates'), z.array(c.taskTemplateSchema), { signal }),
+  template: (p: string, id: string, version: string) =>
+    request(
+      projectPath(p, `/task-templates/${segment(id)}/${segment(version)}`),
+      c.taskTemplateSchema,
+    ),
+  createTemplate: (p: string, body: z.infer<typeof c.templateSnapshotSchema>) =>
+    request(
+      projectPath(p, '/task-templates'),
+      c.taskTemplateSchema,
+      json(c.templateSnapshotSchema.parse(body)),
+    ),
+  publishTemplate: (p: string, id: string, version: string) =>
+    request(
+      projectPath(p, `/task-templates/${segment(id)}/${segment(version)}/publish`),
+      c.taskTemplateSchema,
+      json({}),
+    ),
+  previewTemplate: (p: string, body: z.infer<typeof c.previewSchema>) =>
+    request(
+      projectPath(p, '/suites/template-preview'),
+      z.record(z.string(), z.unknown()),
+      json(c.previewSchema.parse(body)),
+    ),
+  reEvaluate: (p: string, id: string, suiteId: string, key: string) =>
+    request(projectPath(p, `/evaluations/${segment(id)}/re-evaluate`), c.evalTaskSchema, {
+      ...json({ suiteId }),
+      headers: { 'Idempotency-Key': key },
+    }),
+  trends: (
+    p: string,
+    id: string,
+    windowDays: number,
+    signal?: AbortSignal,
+    sutId?: string,
+    performanceOnly?: boolean,
+    samplingPercent?: number,
+  ) =>
+    request(
+      projectPath(
+        p,
+        `/suites/${segment(id)}/trends${search({ windowDays, sutId, performanceOnly: performanceOnly?.toString(), samplingPercent })}`,
+      ),
+      z.array(c.trendPointSchema),
+      { signal },
+    ),
+  slices: (p: string, id: string, signal?: AbortSignal) =>
+    request(
+      projectPath(p, `/evaluations/${segment(id)}/report/slices`),
+      z.array(c.sliceMetricSchema),
+      { signal },
+    ),
+  ratings: (p: string, evaluationId: string, signal?: AbortSignal) =>
+    request(
+      projectPath(p, `/arena/ratings${search({ evaluationId })}`),
+      z.array(c.arenaRatingSchema),
+      { signal },
+    ),
   createSuite: (p: string, values: z.infer<typeof c.createSuiteSchema>) =>
     request(projectPath(p, '/suites'), c.suiteSchema, json(c.createSuiteSchema.parse(values))),
   tasks: (
@@ -424,17 +483,24 @@ export const api = {
       {},
       'blob',
     ),
-  badcaseClusters: (p: string, id: string, signal?: AbortSignal) =>
+  badcaseClusters: (p: string, id: string, signal?: AbortSignal, threshold?: number) =>
     request(
-      projectPath(p, `/evaluations/${segment(id)}/badcases/clusters`),
+      projectPath(p, `/evaluations/${segment(id)}/badcases/clusters${search({ threshold })}`),
       z.array(c.badcaseClusterSchema),
       { signal },
     ),
-  badcases: (p: string, id: string, page: number, category?: string, signal?: AbortSignal) =>
+  badcases: (
+    p: string,
+    id: string,
+    page: number,
+    category?: string,
+    signal?: AbortSignal,
+    threshold?: number,
+  ) =>
     request(
       projectPath(
         p,
-        `/evaluations/${segment(id)}/badcases${search({ page, pageSize: 10, category })}`,
+        `/evaluations/${segment(id)}/badcases${search({ page, pageSize: 10, category, threshold })}`,
       ),
       c.page(c.badcaseSchema),
       { signal },
@@ -445,6 +511,7 @@ export const api = {
     sampleIds: string[],
     datasetId: string,
     retryOf: string[] = [],
+    threshold?: number,
   ) =>
     request(
       projectPath(p, `/evaluations/${segment(id)}/feedback`),
@@ -452,6 +519,7 @@ export const api = {
       {
         ...json(
           c.feedbackWriteSchema.parse({
+            threshold,
             sampleIds: [...new Set(sampleIds)].sort(),
             datasetId,
           }),

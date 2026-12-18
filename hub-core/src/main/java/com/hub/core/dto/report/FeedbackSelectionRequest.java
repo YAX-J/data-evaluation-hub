@@ -19,4 +19,7 @@ public class FeedbackSelectionRequest {
     @NotEmpty
     @Size(max = 40)
     private List<@NotBlank @Size(max = 128) String> sampleIds;
+
+    /** 与选择难例时一致的低分阈值，缺省使用系统默认值。 */
+    private Double threshold;
 }

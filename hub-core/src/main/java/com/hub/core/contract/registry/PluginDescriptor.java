@@ -1,5 +1,10 @@
 package com.hub.core.contract.registry;
 
+import java.util.Collections;
+import java.util.TreeSet;
+import com.hub.core.enums.SutCapability;
+import com.fasterxml.jackson.annotation.JsonInclude;
+import java.util.Set;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.annotation.JsonPropertyOrder;
@@ -63,6 +68,27 @@ public final class PluginDescriptor {
      * @param capability 执行能力。
      * @param configSchema 配置契约。
      */
+    public PluginDescriptor(String pluginId, String version, String name, String description, PluginKind kind,
+            PluginCapability capability, Map<String, Object> configSchema) {
+        this(pluginId, version, name, description, kind, capability, configSchema, Set.of());
+    }
+
+    /** 适配器提供或指标要求的推理能力。 */
+    @JsonInclude(JsonInclude.Include.NON_EMPTY)
+    private final Set<SutCapability> sutCapabilities;
+
+    /**
+     * 建立不可变元信息。
+     *
+     * @param pluginId 稳定标识。
+     * @param version 实现版本。
+     * @param name 名称。
+     * @param description 说明。
+     * @param kind 类型。
+     * @param capability 执行能力。
+     * @param configSchema 配置契约。
+     * @param sutCapabilities 推理能力集合，旧版本可缺省。
+     */
     @JsonCreator
     @Builder
     public PluginDescriptor(
@@ -72,7 +98,10 @@ public final class PluginDescriptor {
             @JsonProperty("description") String description,
             @JsonProperty("kind") PluginKind kind,
             @JsonProperty("capability") PluginCapability capability,
-            @JsonProperty("configSchema") Map<String, Object> configSchema) {
+            @JsonProperty("configSchema") Map<String, Object> configSchema,
+            @JsonProperty("sutCapabilities") Set<SutCapability> sutCapabilities) {
+        this.sutCapabilities = sutCapabilities == null ? Set.of()
+                : Collections.unmodifiableSet(new TreeSet<>(sutCapabilities));
         if (pluginId == null
                 || !pluginId.matches("[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
                 || version == null

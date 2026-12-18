@@ -1,5 +1,6 @@
 package com.hub.core.dto.eval;
 
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.Size;
@@ -33,4 +34,16 @@ public class EvalSuiteRequest {
 
     /** Benchmark 及每个指标的独立配置。 */
     private Map<String, Object> config = Map.of();
+
+    /** 受控模板名，与版本同时填写。 */
+    @Pattern(regexp = "[A-Za-z0-9_-]{1,64}")
+    private String taskTemplateId;
+
+    /** 完整版本。 */
+    @Pattern(regexp = "[A-Za-z0-9_.+-]{1,64}")
+    private String taskTemplateVersion;
+
+    /** 选填预检目标，未指定目标的通用套件在提交时校验。 */
+    @Size(max = 8)
+    private List<@NotBlank @Size(max = 128) String> sutIds = List.of();
 }

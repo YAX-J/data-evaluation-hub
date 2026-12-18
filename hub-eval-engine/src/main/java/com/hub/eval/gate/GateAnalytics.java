@@ -1,5 +1,6 @@
 package com.hub.eval.gate;
 
+import com.hub.eval.report.StatisticalTests;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -36,23 +37,25 @@ public class GateAnalytics {
     /** 红线逐样本检查包含缺失评分、评判失败和配置阈值。 */
     private static final String RAW = """
             WITH latest AS (
-                SELECT sample_id, raw_scores, passed
+                SELECT sample_id, raw_scores, passed, JSONExtract(prediction_json, 'sampleTags', 'Array(String)') AS tags
                 FROM eval_sample_results FINAL
                 WHERE project_id = {project:String} AND eval_task_id = {task:String} AND target_id = {target:String}
             ), per_rule AS (
                 SELECT sample_id, rule.rule_index AS rule_index, raw_scores[rule.metric] AS raw_value,
+                    (rule.tag = '' OR has(tags, rule.tag)) AS selected,
                     mapContains(raw_scores, rule.metric) AS measured,
                     (NOT measured OR passed[rule.metric] != 1 OR NOT multiIf(
                         rule.operator = 'GTE', raw_value >= rule.threshold,
                         rule.operator = 'LTE', raw_value <= rule.threshold,
                         raw_value = rule.threshold)) AS violated
                 FROM latest ARRAY JOIN JSONExtract(base64Decode({rules:String}),
-                    'Array(Tuple(rule_index UInt32, metric String, operator String, threshold Float64))') AS rule
+                    'Array(Tuple(rule_index UInt32, metric String, operator String, threshold Float64, tag String))') AS rule
             )
-            SELECT rule_index, count() AS observed, countIf(measured) AS measured_count,
-                sumKahanIf(raw_value, measured) / nullIf(measured_count, 0) AS value,
-                countIf(violated) AS violations,
-                groupArraySortedIf(5)(sample_id, violated) AS sample_ids
+            SELECT rule_index, count() AS observed, countIf(selected) AS selected_count,
+                countIf(selected AND measured) AS measured_count,
+                sumKahanIf(raw_value, selected AND measured) / nullIf(measured_count, 0) AS value,
+                countIf(selected AND violated) AS violations,
+                groupArraySortedIf(5)(sample_id, selected AND violated) AS sample_ids
             FROM per_rule GROUP BY rule_index FORMAT JSONEachRow
             """;
 
@@ -86,7 +89,7 @@ public class GateAnalytics {
             var rule = rules.get(index);
             if (!ENGINEERING.contains(rule.getMetric())) {
                 raw.add(Map.of("rule_index", index, "metric", rule.getMetric(), "operator", rule.getOperator().name(),
-                        "threshold", rule.getThreshold()));
+                        "threshold", rule.getThreshold(), "tag", rule.getSliceTag() == null ? "" : rule.getSliceTag()));
             }
         }
         if (!raw.isEmpty()) {
@@ -161,12 +164,50 @@ public class GateAnalytics {
                 row.path("sample_ids").forEach(id -> sampleIds.add(id.asText()));
                 long invalid = row.path("violations").asLong() + Math.abs(expected - count);
                 result.put(row.path("rule_index").asInt(), new GateEvidence(
-                        expected > 0 && measured == expected && count == expected && value.isNumber()
+                        measured > 0 && measured == row.path("selected_count").asLong(expected)
+                                && count == expected && value.isNumber()
                                 ? value.decimalValue() : null,
                         invalid, List.copyOf(sampleIds)));
             }
         } catch (JsonProcessingException | IllegalStateException exception) {
             throw new HubException(ErrorCode.SERVICE_UNAVAILABLE, "门禁分析结果暂不可用");
+        }
+    }
+
+    /**
+     * 使用与门禁相同的原始分和标签，按题目和输入指纹配对。
+     *
+     * @param project 项目。
+     * @param current 候选子任务。
+     * @param baseline 基线子任务。
+     * @param rule 评分规则。
+     * @return 双侧概率，证据不完整时为空。
+     */
+    public Double probability(String project, String current, String baseline, GateRuleConfig rule) {
+        String result = clickHouse.execute("""
+                WITH paired AS (
+                    SELECT sample_id, sample_hash, count() AS n,
+                        anyIf(raw_scores[{metric:String}], eval_task_id = {candidate:String}) AS x,
+                        anyIf(raw_scores[{metric:String}], eval_task_id = {baseline:String}) AS y
+                    FROM eval_sample_results FINAL
+                    WHERE project_id = {project:String} AND eval_task_id IN ({candidate:String}, {baseline:String})
+                      AND mapContains(raw_scores, {metric:String})
+                      AND ({tag:String} = '' OR has(JSONExtract(prediction_json, 'sampleTags', 'Array(String)'), {tag:String}))
+                    GROUP BY sample_id, sample_hash
+                )
+                SELECT countIf(n != 2) AS missing, count() AS paired_count,
+                    countIf(x - y > 0) AS improved, countIf(x - y < 0) AS regressed,
+                    avg(x - y) AS diff_mean, stddevSampStable(x - y) AS diff_deviation,
+                    if(count() <= 5000, arraySort(groupArray(5000)(x - y)), []) AS differences,
+                    countIf(x NOT IN (0,1) OR y NOT IN (0,1)) AS continuous FROM paired FORMAT JSONEachRow
+                """, Map.of("project", project, "candidate", current, "baseline", baseline,
+                "metric", rule.getMetric(), "tag", rule.getSliceTag() == null ? "" : rule.getSliceTag()));
+        try {
+            var row = json.readTree(result);
+            return row.path("missing").asLong(1) == 0
+                    ? StatisticalTests.paired(row, current + baseline + rule.getMetric()).getPValue() : null;
+        } catch (JsonProcessingException invalid) {
+            throw new HubException(ErrorCode.SERVICE_UNAVAILABLE, "无法读取配对观测");
         }
     }
 }

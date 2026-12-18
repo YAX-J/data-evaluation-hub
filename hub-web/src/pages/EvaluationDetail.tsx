@@ -1,3 +1,5 @@
+import { SuiteTrends, SliceTable } from '../components/EvaluationInsights';
+import { randomUuid } from '../lib/uuid';
 import { useEffect, useMemo, useState } from 'react';
 import {
   Alert,
@@ -14,7 +16,7 @@ import {
   Tabs,
   Tag,
 } from 'antd';
-import { Link, useParams, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Download, Pause, Play, RefreshCw } from 'lucide-react';
 import type { EChartsOption } from 'echarts';
@@ -254,7 +256,7 @@ function ReportView({ taskId }: { taskId: string }) {
                   { title: '被测对象', dataIndex: 'sutName' },
                   { title: '得分', render: (_, row) => `${formatNumber(row.value)} ${row.unit}` },
                   {
-                    title: '置信区间',
+                    title: '95% 置信区间',
                     render: (_, row) =>
                       row.ciLow === null || row.ciHigh === null
                         ? '未提供'
@@ -303,12 +305,13 @@ function Badcases({ taskId }: { taskId: string }) {
   const [selected, setSelected] = useState<React.Key[]>([]);
   const [open, setOpen] = useState(false);
   const [category, setCategory] = useState<string>();
-  const clusters = useProjectQuery(['badcase-clusters', taskId], (p, signal) =>
-    api.badcaseClusters(p, taskId, signal),
+  const [threshold, setThreshold] = useState(0.6);
+  const clusters = useProjectQuery(['badcase-clusters', taskId, threshold], (p, signal) =>
+    api.badcaseClusters(p, taskId, signal, threshold),
   );
   const query = useProjectQuery(
-    ['badcases', taskId, page, category],
-    (p, signal) => api.badcases(p, taskId, page, category, signal),
+    ['badcases', taskId, page, category, threshold],
+    (p, signal) => api.badcases(p, taskId, page, category, signal, threshold),
     {
       poll: true,
       pollWhile: (data) =>
@@ -324,6 +327,23 @@ function Badcases({ taskId }: { taskId: string }) {
       <div className="section-heading">
         <div>
           <h2>难例明细</h2>
+          <label>
+            低分阈值{' '}
+            <InputNumber
+              min={0.001}
+              max={1}
+              step={0.05}
+              value={threshold}
+              onChange={(value) => {
+                if (value && value <= 1 && value > 0) {
+                  setThreshold(value);
+                  setPage(1);
+                  setCategory(undefined);
+                  setSelected([]);
+                }
+              }}
+            />
+          </label>
           <p>
             导入失败或取消后可重新勾选回流。审核发布后，用新版本创建套件，在同一套件上全量复评基线和候选。
           </p>
@@ -445,6 +465,7 @@ function Badcases({ taskId }: { taskId: string }) {
             samples,
             values.datasetId,
             rows.flatMap((row) => (row.feedback ? [row.feedback.importTaskId] : [])),
+            threshold,
           )
         }
         onSuccess={(version) => {
@@ -519,6 +540,16 @@ function Comparison({ taskId, sutIds }: { taskId: string; sutIds: string[] }) {
                 </div>
               </div>
               <p className="muted">
+                {data.testMethod && (
+                  <Tag color={data.statisticallySignificant ? 'blue' : 'default'}>
+                    {data.testMethod}{' '}
+                    {data.pValue == null
+                      ? '配对样本不足'
+                      : 'p = ' +
+                        data.pValue.toPrecision(4) +
+                        (data.statisticallySignificant ? ' · 显著' : ' · 不显著')}
+                  </Tag>
+                )}
                 指标 {data.metric}。基线独有 {data.baselineOnly} 条，候选独有 {data.candidateOnly}{' '}
                 条，缺少评分 {data.unscored} 条。
               </p>
@@ -667,6 +698,8 @@ export default function EvaluationDetail() {
   }, [linkedProject.data, setProjectId, setSelected, switchRequired]);
   const { message } = App.useApp();
   const client = useQueryClient();
+  const navigate = useNavigate();
+  const [replayKey, setReplayKey] = useState('');
   const [arenaOpen, setArenaOpen] = useState(false);
   const query = useProjectQuery(
     ['evaluation', taskId],
@@ -755,6 +788,14 @@ export default function EvaluationDetail() {
                         {task.status === 'PAUSED' ? '从断点续评' : '补提缺失任务'}
                       </PermissionButton>
                     )}
+                    {task.status === 'SUCCEEDED' && (
+                      <PermissionButton
+                        permission="EVAL_WRITE"
+                        onClick={() => setReplayKey(randomUuid())}
+                      >
+                        基于当前预测重评指标
+                      </PermissionButton>
+                    )}
                     {task.status === 'SUCCEEDED' && task.sutIds.length >= 2 && (
                       <PermissionButton permission="EVAL_WRITE" onClick={() => setArenaOpen(true)}>
                         {arenaLabels.createBatch}
@@ -835,6 +876,25 @@ export default function EvaluationDetail() {
                   />
                 )}
               </section>
+              <CreateModal<{ suiteId: string }, { id: string }>
+                open={!!replayKey}
+                onClose={() => setReplayKey('')}
+                title="基于当前预测重评指标"
+                mutation={({ suiteId }) => api.reEvaluate(projectId, taskId, suiteId, replayKey)}
+                onSuccess={(result) => {
+                  setReplayKey('');
+                  navigate('/evaluations/' + encodeURIComponent(result.id));
+                }}
+              >
+                <Form.Item
+                  name="suiteId"
+                  label="目标套件"
+                  rules={[{ required: true }]}
+                  extra="选择相同数据版本和推理模板。沿用原采样范围与预算，只计新裁判用量。"
+                >
+                  <ResourceSelect kind="suites" />
+                </Form.Item>
+              </CreateModal>
               <CreateModal<{ sutIds: string[]; count: number }, { created: number }>
                 open={arenaOpen}
                 onClose={() => setArenaOpen(false)}
@@ -889,7 +949,13 @@ export default function EvaluationDetail() {
                       {
                         key: 'report',
                         label: '评测报告',
-                        children: <ReportView taskId={taskId} />,
+                        children: (
+                          <>
+                            <ReportView taskId={taskId} />
+                            <SliceTable taskId={taskId} />
+                            <SuiteTrends suiteId={task.suiteId} />
+                          </>
+                        ),
                       },
                       {
                         key: 'quality',

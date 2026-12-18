@@ -68,6 +68,9 @@ public final class ClickHouseClient implements AutoCloseable {
     /** 是否已部署报告物化观测列。 */
     private boolean reportObservationStored;
 
+    /** 已部署可选的难例物化列。 */
+    private boolean reportAnswerStored;
+
     /**
      * 幂等创建初始明细表并识别管理员部署的报告列。
      *
@@ -79,6 +82,10 @@ public final class ClickHouseClient implements AutoCloseable {
         try (var input = resource.getInputStream()) {
             execute(new String(input.readAllBytes(), StandardCharsets.UTF_8));
         }
+        reportAnswerStored = "1".equals(execute("""
+                SELECT count() FROM system.columns
+                WHERE database = currentDatabase() AND table = 'eval_sample_results' AND name = 'report_answer'
+                """).strip());
         reportObservationStored = "1".equals(execute("""
                 SELECT count() FROM system.columns
                 WHERE database = currentDatabase() AND table = 'eval_sample_results'
@@ -184,5 +191,10 @@ public final class ClickHouseClient implements AutoCloseable {
     @Override
     public void close() {
         client.close();
+    }
+
+    /** @return 是否支持物化的难例正文。 */
+    public boolean hasStoredReportAnswer() {
+        return reportAnswerStored;
     }
 }

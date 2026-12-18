@@ -33,6 +33,9 @@ public enum ErrorCode {
     /** 评测数据为空或含训练分区。 */
     EVALUATION_SPLIT_INVALID,
 
+    /** 被测对象不支持所需推理模式。 */
+    SUT_CAPABILITY_MISMATCH,
+
     /** 防泄漏扫描缺失、未通过或与当前训练基线、策略不符。 */
     LEAKAGE_SCAN_REQUIRED,
 

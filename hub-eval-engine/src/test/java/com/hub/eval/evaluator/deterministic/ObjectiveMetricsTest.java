@@ -76,4 +76,19 @@ class ObjectiveMetricsTest {
         return evaluator.evaluate(sample, prediction, new EvaluationContext("project", "run", "suite", parameters))
                 .getScore();
     }
+
+    /** 旧默认值、显式上调及最大许可边界。 */
+    @Test
+    void rejectsUnboundedTokenOverrides() {
+        String longText = "例".repeat(2049);
+        assertThatThrownBy(() -> score(metrics.tokenF1(), longText, longText, Map.of()))
+                .hasMessage("METRIC_INPUT_TOO_LONG");
+        assertThat(score(metrics.tokenF1(), longText, longText, Map.of("maxTokens", 8192))).isEqualTo(1);
+        for (var value : List.of(0, 8193, 1.5)) {
+            assertThatThrownBy(() -> score(metrics.tokenF1(), "a", "b", Map.of("maxTokens", value)))
+                    .hasMessage("METRIC_CONFIG_INVALID");
+        }
+        assertThatThrownBy(() -> score(metrics.regex(), "secret", "a", Map.of("pattern", "[")))
+                .hasMessage("METRIC_CONFIG_INVALID");
+    }
 }

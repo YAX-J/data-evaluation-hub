@@ -1,5 +1,6 @@
 package com.hub.core.dto.eval;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Max;
@@ -51,4 +52,8 @@ public class EvalRunRequest {
 
     /** 性能验收时只采集本次真实调用，禁止读写预测缓存。 */
     private boolean performanceMode;
+
+    /** 仅重评接口在验证源任务后写入。 */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private String sourceEvaluationId;
 }

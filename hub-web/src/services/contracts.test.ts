@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
   arenaCalibrationSchema,
+  taskTemplateSchema,
+  createSuiteSchema,
+  trendPointSchema,
+  sliceMetricSchema,
+  arenaRatingSchema,
   arenaOutcomeSchema,
   arenaQueueItemSchema,
   arenaResultSchema,
@@ -262,4 +267,72 @@ it('requires actual selection and coverage on ranking entries even when fees are
   for (const change of [{ samplingPercent: 101 }, { sampleCount: 0 }, { sampleFingerprint: '' }]) {
     expect(leaderboardSchema.safeParse({ ...entry, ...change }).success).toBe(false);
   }
+});
+
+describe('评测优化契约', () => {
+  it('允许沿用旧套件，并保留模板版本及预检目标', () => {
+    const old = {
+      name: '套件',
+      datasetId: 'd',
+      datasetVersionId: 'v',
+      evaluatorIds: ['m'],
+      config: { benchmark: 'mmlu' },
+    };
+    expect(createSuiteSchema.parse(old)).toEqual(old);
+    const next = { ...old, taskTemplateId: 'template', taskTemplateVersion: '1', sutIds: ['sut'] };
+    expect(createSuiteSchema.parse(next)).toEqual(next);
+    const template = {
+      builtin: false,
+      published: true,
+      snapshot: {
+        templateId: 'template',
+        version: '1',
+        prompt: '{{q}}',
+        variables: ['q'],
+        privateFields: ['gold'],
+        extractor: 'REGEX',
+        expression: '([AB])',
+        license: 'internal',
+        source: 'manual',
+        checksum: 'a'.repeat(64),
+        requiredCapabilities: ['GENERATE'],
+      },
+    };
+    expect(taskTemplateSchema.parse(template)).toEqual(template);
+    expect(
+      taskTemplateSchema.safeParse({
+        ...template,
+        snapshot: { ...template.snapshot, extractor: 'SCRIPT' },
+      }).success,
+    ).toBe(false);
+  });
+  it('缺少区间时不填零，保留阻断点和切片阈值选项', () => {
+    const sample = { sutId: 'target', metric: 'accuracy', ciLow: null, ciHigh: null };
+    expect(
+      sliceMetricSchema.parse({ ...sample, tag: 'math', sampleCount: 1, mean: 0.5 }).ciLow,
+    ).toBeNull();
+    expect(arenaRatingSchema.parse({ ...sample, votes: 1, rating: 0.6 }).ciHigh).toBeNull();
+    expect(
+      trendPointSchema.parse({
+        ...sample,
+        createdAt: '2026-12-01T00:00:00Z',
+        taskId: 'eval',
+        value: 0.5,
+        p95: null,
+        costPerPrediction: 0,
+        gateStatus: 'FAIL',
+      }).gateStatus,
+    ).toBe('FAIL');
+    const rule = {
+      metric: 'accuracy',
+      operator: 'GTE',
+      threshold: 0.5,
+      maxRegression: 0.01,
+      maxRegressionRatio: null,
+      hardBlocker: false,
+      sliceTag: 'math',
+      requireStatisticalSignificance: true,
+    };
+    expect(gateRuleSchema.parse(rule)).toEqual(rule);
+  });
 });

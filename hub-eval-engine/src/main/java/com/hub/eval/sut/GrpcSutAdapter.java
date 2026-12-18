@@ -115,7 +115,7 @@ public class GrpcSutAdapter extends AbstractSutAdapter {
             }
 
             var headers = new Metadata();
-            rateLimiter.ifPresent(limiter -> limiter.acquire(config.getProjectId()));
+            rateLimiter.ifPresent(limiter -> limiter.acquire(config.getProjectId(), config.getTargetId()));
             if (config.getCredentialRef() != null) {
                 secret = credential.get();
                 headers.put(AUTHORIZATION, "Bearer " + SutHttpTransport.bearer(secret));

@@ -1,5 +1,7 @@
 package com.hub.core.vo.gate;
 
+import lombok.Getter;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.hub.core.enums.GateStatus;
@@ -46,6 +48,29 @@ public final class GateRuleResult {
      * @param baselineValue 基线版本的原始指标值，不可用时为空。
      * @throws com.hub.core.exception.HubException 字段不满足构造约束时抛出。
      */
+    public GateRuleResult(String ruleId, String metric, GateStatus status, String reason, Double currentValue,
+            Double baselineValue) {
+        this(ruleId, metric, status, reason, currentValue, baselineValue, null);
+    }
+
+    /** 配对检验双侧概率。 */
+    @JsonProperty("pValue")
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    @Getter(onMethod_ = @JsonProperty("pValue"))
+    private final Double pValue;
+
+    /**
+     * 构建单条门禁规则的判定数据，检查字段约束并保护不可变性。
+     *
+     * @param ruleId 门禁规则标识。
+     * @param metric 指标键，用于关联评分、报告和门禁规则。
+     * @param status 业务引擎提供的门禁或单条规则状态。
+     * @param reason 判定原因或评分解释。
+     * @param currentValue 当前版本的原始指标值，不可用时为空。
+     * @param baselineValue 基线版本的原始指标值，不可用时为空。
+     * @throws com.hub.core.exception.HubException 字段不满足构造约束时抛出。
+     * @param pValue 配对检验概率。
+     */
     @Builder
     @JsonCreator
     public GateRuleResult(
@@ -54,7 +79,9 @@ public final class GateRuleResult {
             @JsonProperty("status") GateStatus status,
             @JsonProperty("reason") String reason,
             @JsonProperty("currentValue") Double currentValue,
-            @JsonProperty("baselineValue") Double baselineValue) {
+            @JsonProperty("baselineValue") Double baselineValue,
+            @JsonProperty("pValue") Double pValue) {
+        this.pValue = ContractChecks.optionalNumber(pValue, "pValue");
         this.ruleId = ContractChecks.text(ruleId, "ruleId");
         this.metric = ContractChecks.text(metric, "metric");
         this.status = ContractChecks.required(status, "status");

@@ -55,10 +55,10 @@ public class ReportQueries {
             WITH observations AS (
                 SELECT eval_task_id, target_id, sample_id, ifNull(error_code, '') AS failure,
                     if(empty(scores), NULL, arrayMin(mapValues(scores))) AS low_score,
-                    lowerUTF8(JSONExtractString(prediction_json, 'output', 'text')) AS answer,
+                    __answer__ AS answer,
                     lowerUTF8(arrayStringConcat(mapValues(reasons), ' ')) AS explanation,
                     mapContains(scores, 'hub.metric.json-schema') AND scores['hub.metric.json-schema'] < 1 AS malformed,
-                    arrayExists(value -> value = 'EVALUATOR_FAILED', mapValues(reasons)) AS evaluation_failed,
+                    arrayExists(value -> value = 'EVALUATOR_FAILED' OR startsWith(value, 'METRIC_'), mapValues(reasons)) AS evaluation_failed,
                 """ + DISPLAY + """
                     AS prediction
                 """ + SCOPE + """
@@ -109,9 +109,10 @@ public class ReportQueries {
     private static final String RANKS = """
             WITH observations AS (
                 SELECT target_id, eval_task_id, dataset_version_id, sample_id, scores, observed_at,
-                    JSONExtract(prediction_json, 'reporting', 'cacheHit', 'Nullable(UInt8)') AS cache_hit,
-                    JSONExtract(prediction_json, 'reporting', 'cost', 'Nullable(Decimal(38, 18))') AS cost,
-                    JSONExtractString(prediction_json, 'reporting', 'currency') AS billed_currency
+                    tupleElement(tupleElement(__observation__, 2), 'reporting') AS billing,
+                    tupleElement(billing, 'cacheHit') AS cache_hit,
+                    tupleElement(billing, 'cost') AS cost,
+                    tupleElement(billing, 'currency') AS billed_currency
                 """ + SCOPE + """
             ), runs AS (
                 SELECT eval_task_id, target_id, max(observed_at) AS evaluated_at,
@@ -150,10 +151,10 @@ public class ReportQueries {
         String observation = clickHouse.hasStoredReportObservation() ? "report_observation" : LEGACY_OBSERVATION;
         return rows("""
                 WITH observations AS (
-                    SELECT target_id, latency_ms, ttft_ms,
+                    SELECT eval_task_id, target_id, latency_ms, ttft_ms,
                 """ + observation + " AS observation\n" + SCOPE + """
                 ), usage AS (
-                    SELECT target_id, latency_ms, ttft_ms,
+                    SELECT eval_task_id, target_id, latency_ms, ttft_ms,
                         tupleElement(observation, 1) AS success,
                         tupleElement(tupleElement(observation, 2), 'tpotMs') AS sample_tpot,
                         tupleElement(tupleElement(observation, 2), 'reporting') AS billing,
@@ -163,7 +164,7 @@ public class ReportQueries {
                         tupleElement(billing, 'cost') AS cost,
                         tupleElement(billing, 'currency') AS billed_currency
                     FROM observations
-                ) SELECT target_id, avgOrNull(ttft_ms) AS ttft, avgOrNull(sample_tpot) AS tpot,
+                ) SELECT eval_task_id, target_id, avgOrNull(ttft_ms) AS ttft, avgOrNull(sample_tpot) AS tpot,
                     if(count(latency_ms) > 0, quantilesTDigest(0.95, 0.99)(latency_ms)[1], NULL) AS p95,
                     if(count(latency_ms) > 0, quantilesTDigest(0.95, 0.99)(latency_ms)[2], NULL) AS p99,
                     if(count() = count(billed_in), sumOrNull(billed_in), NULL) AS input_tokens,
@@ -175,7 +176,7 @@ public class ReportQueries {
                         sumOrNull(cost), NULL) AS total_cost,
                     anyIf(billed_currency, isNotNull(cost)) AS currency,
                     countIf(success) AS predictions
-                FROM usage GROUP BY target_id ORDER BY target_id
+                FROM usage GROUP BY eval_task_id, target_id ORDER BY target_id
                 """, scope(project, tasks));
     }
 
@@ -191,7 +192,8 @@ public class ReportQueries {
                 WITH latest AS (SELECT eval_task_id, target_id, mapKeys(scores) AS score_keys, mapValues(scores) AS score_values
                 """ + SCOPE + """
                 ) SELECT eval_task_id, target_id, metric, avg(score) AS value, count() AS size,
-                    stddevSampStable(score) AS deviation
+                    stddevSampStable(score) AS deviation,
+                    if(count() <= 5000, arraySort(groupArray(5000)(score)), []) AS observations
                 FROM latest ARRAY JOIN score_keys AS metric, score_values AS score
                 GROUP BY eval_task_id, target_id, metric
                 ORDER BY metric, target_id, eval_task_id
@@ -240,7 +242,12 @@ public class ReportQueries {
                     countIf(delta < -0.000000001) AS regressed,
                     countIf(has_baseline AND NOT has_candidate) AS baseline_only,
                     countIf(has_candidate AND NOT has_baseline) AS candidate_only,
-                    countIf(has_baseline AND has_candidate AND isNull(delta)) AS unscored
+                    countIf(has_baseline AND has_candidate AND isNull(delta)) AS unscored,
+                    countIf(isNotNull(delta)) AS paired_count,
+                    avgIf(delta, isNotNull(delta)) AS diff_mean,
+                    stddevSampStableIf(delta, isNotNull(delta)) AS diff_deviation,
+                    countIf(isNotNull(delta) AND (baseline_score NOT IN (0,1) OR candidate_score NOT IN (0,1))) AS continuous,
+                    if(countIf(isNotNull(delta)) <= 5000, arraySort(groupArray(5000)(delta)), []) AS differences
                 FROM pairs
                 """, params).getFirst();
     }
@@ -337,6 +344,18 @@ public class ReportQueries {
      * @return 真实结果行。
      */
     private List<JsonNode> rows(String sql, Map<String, String> params) {
+        if (sql.contains("__observation__")) {
+            sql = sql.replace("__observation__", clickHouse.hasStoredReportObservation()
+                    ? "report_observation" : LEGACY_OBSERVATION);
+        }
+        if (sql.contains("__answer__")) {
+            String answer = "lowerUTF8(JSONExtractString(prediction_json, 'output', 'text'))";
+            if (clickHouse.hasStoredReportObservation()) {
+                answer = clickHouse.hasStoredReportAnswer() ? "report_answer"
+                        : "if(report_observation.present = 1, " + answer + ", '')";
+            }
+            sql = sql.replace("__answer__", answer);
+        }
         try {
             return clickHouse.execute(sql + "\nFORMAT JSONEachRow", params).lines()
                     .filter(line -> !line.isBlank())
@@ -359,5 +378,26 @@ public class ReportQueries {
         } catch (JsonProcessingException exception) {
             throw new HubException(ErrorCode.SERVICE_UNAVAILABLE, "评测分析结果不可读");
         }
+    }
+
+    /**
+     * 每个标签按目标和指标独立聚合；同一行内重复标签只计一次。
+     *
+     * @param project 已授权项目。
+     * @param tasks 推理任务。
+     * @return 分片统计。
+     */
+    public List<JsonNode> slices(String project, List<String> tasks) {
+        return rows("""
+                WITH tagged AS (
+                    SELECT target_id, scores, arrayJoin(arrayDistinct(
+                        JSONExtract(prediction_json, 'sampleTags', 'Array(String)'))) AS tag
+                """ + SCOPE + """
+                ) SELECT target_id, tag, metric, avg(score) AS value, count() AS size,
+                    stddevSampStable(score) AS deviation,
+                    if(count() <= 5000, arraySort(groupArray(5000)(score)), []) AS observations
+                FROM tagged ARRAY JOIN mapKeys(scores) AS metric, mapValues(scores) AS score
+                GROUP BY target_id, tag, metric ORDER BY target_id, tag, metric
+                """, scope(project, tasks));
     }
 }

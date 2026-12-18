@@ -1,5 +1,6 @@
 package com.hub.clients.controlplane;
 
+import com.hub.core.bo.eval.TaskTemplateSnapshot;
 import com.hub.core.dto.auth.AuthorizationRequest;
 import com.hub.core.dto.pipeline.PipelineAppendRequest;
 import com.hub.core.dto.pipeline.PipelineCompleteRequest;
@@ -528,4 +529,19 @@ public interface ControlPlaneClient {
             @PathVariable String projectId,
             @PathVariable String taskId,
             @RequestParam String runId);
+
+    /**
+     * 校验评测服务身份和真实用户权限后读取已发布模板。
+     *
+     * @param token 内部凭证。
+     * @param cookie 会话。
+     * @param projectId 项目。
+     * @param id 模板。
+     * @param version 版本。
+     * @return 固定快照。
+     */
+    @GetMapping("/internal/v1/projects/{projectId}/task-templates/{id}/{version}")
+    TaskTemplateSnapshot taskTemplate(@RequestHeader("X-Hub-Service-Token") String token,
+            @RequestHeader("Cookie") String cookie, @PathVariable String projectId, @PathVariable String id,
+            @PathVariable String version);
 }

@@ -1,5 +1,8 @@
 package com.hub.eval.controller.sut;
 
+import com.hub.core.dto.eval.TemplatePreviewRequest;
+import com.hub.core.dto.eval.ReEvaluateRequest;
+import java.util.Map;
 import com.hub.core.dto.eval.EvalRunRequest;
 import com.hub.core.dto.eval.EvalSuiteRequest;
 import com.hub.core.dto.eval.RubricDefinition;
@@ -233,5 +236,37 @@ public class EvaluationController {
             HttpServletRequest request) {
         ProjectAuthorizationFilter.require(request, projectId, Permission.EVAL_WRITE);
         return rubrics.publish(projectId, body);
+    }
+
+    /**
+     * 预览模板投影。
+     *
+     * @param projectId 项目。
+     * @param body 预览参数。
+     * @param http 请求。
+     * @return 安全投影。
+     */
+    @PostMapping("/suites/template-preview")
+    public Map<String, Object> preview(@PathVariable String projectId, @Valid @RequestBody TemplatePreviewRequest body,
+            HttpServletRequest http) {
+        return service.preview(projectId, body, http);
+    }
+
+    /**
+     * 基于历史预测另建评分任务。
+     *
+     * @param projectId 项目。
+     * @param id 来源任务。
+     * @param key 幂等键。
+     * @param body 重评请求。
+     * @param http 请求。
+     * @return 新任务。
+     */
+    @PostMapping("/evaluations/{id}/re-evaluate")
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    public EvalRunVO reEvaluate(@PathVariable String projectId, @PathVariable String id,
+            @RequestHeader("Idempotency-Key") String key, @Valid @RequestBody ReEvaluateRequest body,
+            HttpServletRequest http) {
+        return service.reEvaluate(projectId, id, key, body.getSuiteId(), http);
     }
 }

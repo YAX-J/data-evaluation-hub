@@ -1,5 +1,7 @@
 package com.hub.eval.sut;
 
+import com.hub.core.enums.SutCapability;
+import java.util.Set;
 import com.hub.core.dto.sut.SutConfig;
 import com.hub.core.model.DataSample;
 import com.hub.core.vo.sut.PredictionResult;
@@ -87,5 +89,11 @@ public class AgentTraceSutAdapter extends AbstractSutAdapter {
             var event = (Map<String, Object>) entry;
             target.add(event);
         }
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    Set<SutCapability> capabilities() {
+        return Set.of(SutCapability.GENERATE, SutCapability.TOOL_CALL);
     }
 }

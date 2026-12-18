@@ -1,5 +1,6 @@
 package com.hub.eval.mapper.gate;
 
+import com.hub.core.enums.BaselineMode;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -86,6 +87,7 @@ public class GateStore {
                 .addValue("id", id)
                 .addValue("name", request.getName())
                 .addValue("suite", request.getSuiteId())
+                .addValue("mode", request.getBaselineMode().name())
                 .addValue("baseline", request.getBaselineTaskId())
                 .addValue("baselineSut", request.getBaselineSutId())
                 .addValue("behavior", request.getBaselineMissingBehavior().name())
@@ -93,10 +95,10 @@ public class GateStore {
                 .addValue("enabled", request.isEnabled());
         String sql = create ? """
                 INSERT INTO gate_policies(policy_id, project_id, suite_id, name, baseline_task_id, baseline_sut_id,
-                    baseline_missing_behavior, rules, enabled)
-                VALUES (:id, :project, :suite, :name, :baseline, :baselineSut, :behavior, CAST(:rules AS jsonb), :enabled)
+                    baseline_missing_behavior, rules, enabled, baseline_mode)
+                VALUES (:id, :project, :suite, :name, :baseline, :baselineSut, :behavior, CAST(:rules AS jsonb), :enabled, :mode)
                 """ : """
-                UPDATE gate_policies SET name = :name, baseline_task_id = :baseline, baseline_sut_id = :baselineSut,
+                UPDATE gate_policies SET baseline_mode = :mode, name = :name, baseline_task_id = :baseline, baseline_sut_id = :baselineSut,
                     baseline_missing_behavior = :behavior, rules = CAST(:rules AS jsonb), enabled = :enabled,
                     updated_at = clock_timestamp()
                 WHERE project_id = :project AND policy_id = :id AND suite_id = :suite
@@ -242,11 +244,13 @@ public class GateStore {
      * @throws SQLException 数据库读取失败。
      */
     private GateConfigurationVO policyRow(ResultSet row, int index) throws SQLException {
-        return new GateConfigurationVO(row.getString("policy_id"), row.getString("name"), row.getString("suite_id"),
+        var policy = new GateConfigurationVO(row.getString("policy_id"), row.getString("name"), row.getString("suite_id"),
                 row.getString("baseline_task_id"), row.getString("baseline_sut_id"),
                 BaselineMissingBehavior.valueOf(row.getString("baseline_missing_behavior")),
                 decode(row.getString("rules"), new TypeReference<List<GateRuleConfig>>() {}),
                 row.getBoolean("enabled"), row.getObject("updated_at", OffsetDateTime.class));
+        policy.setBaselineMode(BaselineMode.valueOf(row.getString("baseline_mode")));
+        return policy;
     }
 
     /**
@@ -296,5 +300,29 @@ public class GateStore {
         } catch (JsonProcessingException exception) {
             throw new HubException(ErrorCode.SERVICE_UNAVAILABLE, "已存门禁数据无法读取");
         }
+    }
+
+    /**
+     * 只选候选创建前已放行的同项目、同套件全量发布评测。
+     *
+     * @param project 项目。
+     * @param suite 套件。
+     * @param before 候选创建时间。
+     * @param performance 是否要求真实性能观测。
+     * @return 放行任务与被测对象。
+     */
+    public Optional<Map.Entry<String, String>> lastPassed(String project, String suite,
+            OffsetDateTime before, boolean performance) {
+        return jdbc.query("""
+                SELECT g.task_id, g.candidate_sut_id FROM gate_executions g
+                JOIN eval_tasks t ON t.task_id = g.task_id AND t.project_id = g.project_id AND t.suite_id = g.suite_id
+                WHERE g.project_id = :project AND g.suite_id = :suite AND g.status = 'PASS'
+                  AND t.status = 'SUCCEEDED' AND t.created_at < :before AND g.evaluated_at < :before
+                  AND t.config_snapshot->>'commitSha' = g.commit_sha AND g.candidate_sut_id IS NOT NULL
+                  AND CAST(t.config_snapshot->>'samplingRate' AS numeric) = 1
+                  AND (NOT :performance OR t.config_snapshot->>'performanceMode' = 'true')
+                ORDER BY g.evaluated_at DESC, g.execution_id DESC LIMIT 1
+                """, Map.of("project", project, "suite", suite, "before", before, "performance", performance),
+                (row, index) -> Map.entry(row.getString(1), row.getString(2))).stream().findFirst();
     }
 }

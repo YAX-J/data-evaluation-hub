@@ -239,9 +239,68 @@ export const lineageSchema = z.object({
   ),
 });
 
+export const sutCapabilitySchema = z.enum([
+  'GENERATE',
+  'STREAM',
+  'LOGPROB',
+  'TOOL_CALL',
+  'STRUCTURED',
+  'MULTIMODAL',
+]);
+export const templateSnapshotSchema = z.object({
+  templateId: id,
+  version: id,
+  prompt: z.string().min(1).max(8192),
+  variables: z.array(id).max(32),
+  privateFields: z.array(id).max(64),
+  extractor: z.enum(['PASSTHROUGH', 'REGEX', 'JSON_PATH', 'CODE_FENCE', 'LIST_ID']),
+  expression: z.string().max(512).nullish(),
+  source: id,
+  license: id,
+  checksum: z.string().regex(/^[a-f0-9]{64}$/),
+  requiredCapabilities: z.array(sutCapabilitySchema),
+});
+export const taskTemplateSchema = z.object({
+  snapshot: templateSnapshotSchema,
+  published: z.boolean(),
+  builtin: z.boolean(),
+});
+const templateRef = { taskTemplateId: id, taskTemplateVersion: id };
+export const previewSchema = z.object({
+  ...templateRef,
+  payload: z.record(z.string(), z.unknown()),
+});
+const interval = { ciLow: z.number().nullable(), ciHigh: z.number().nullable() };
+export const sliceMetricSchema = z.object({
+  sutId: id,
+  tag: id,
+  metric: id,
+  sampleCount: count,
+  mean: z.number(),
+  ...interval,
+});
+export const trendPointSchema = z.object({
+  sutId: id,
+  taskId: id,
+  createdAt: timestamp,
+  metric: id,
+  value: z.number().nullable(),
+  ...interval,
+  p95: z.number().nullable(),
+  costPerPrediction: z.number().nullable(),
+  currency: z.string().nullish(),
+  gateStatus: z.enum(['PASS', 'WARN', 'FAIL']).nullish(),
+});
+export const arenaRatingSchema = z.object({
+  sutId: id,
+  rating: z.number(),
+  votes: count,
+  ...interval,
+});
 export const pluginSchema = z.object({
   id,
   pluginId: id,
+  sutCapabilities: z.array(sutCapabilitySchema).optional(),
   executionService: z.enum(['PIPELINE', 'EVAL_ENGINE']),
   capability: z.enum(['ROW', 'BATCH', 'POINTWISE', 'PAIRWISE', 'ADAPTER']),
   fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
@@ -585,6 +644,9 @@ export const badcaseClusterSchema = z.object({
 });
 
 export const comparisonSchema = z.object({
+  pValue: z.number().min(0).max(1).nullish(),
+  statisticallySignificant: z.boolean().nullish(),
+  testMethod: z.enum(['MCNEMAR', 'PAIRED_BOOTSTRAP', 'INSUFFICIENT_SAMPLES']).optional(),
   improved: count,
   unchanged: count,
   regressed: count,
@@ -629,6 +691,8 @@ export const leaderboardSchema = z.object({
 });
 
 export const gateRuleSchema = z.object({
+  requireStatisticalSignificance: z.boolean().optional(),
+  sliceTag: z.string().min(1).max(128).nullish(),
   metric: z.string().min(1),
   operator: z.enum(['GTE', 'LTE', 'EQ']),
   threshold: z.number(),
@@ -644,6 +708,7 @@ export const gateSchema = z.object({
   suiteId: id,
   baselineTaskId: id.nullable(),
   baselineSutId: id.nullable().optional(),
+  baselineMode: z.enum(['STATIC_TASK', 'LAST_PASSED_RELEASE']).optional(),
   baselineMissingBehavior: z.enum(['ABSOLUTE_ONLY_WITH_WARNING', 'BLOCK']),
   rules: z.array(gateRuleSchema).min(1),
   enabled: z.boolean(),
@@ -666,6 +731,7 @@ export const gateResultSchema = z.object({
       status: z.enum(['PASS', 'FAIL', 'WARN']),
       reason: z.string(),
       currentValue: z.number().nullable(),
+      pValue: z.number().nullish(),
       baselineValue: z.number().nullable(),
     }),
   ),
@@ -717,6 +783,7 @@ export const arenaCalibrationSchema = z.object({
 
 /** 难例回流请求必须使用当前项目的真实样本与目标数据集。 */
 export const feedbackWriteSchema = z.object({
+  threshold: z.number().positive().max(1).optional(),
   sampleIds: z.array(id).min(1).max(40),
   datasetId: id,
 });
@@ -882,9 +949,13 @@ export const createSutSchema = sutSchema
     credentialRef: z.string().trim().min(1).optional(),
   });
 
-export const createSuiteSchema = suiteSchema
-  .omit({ id: true, createdAt: true })
-  .extend({ name: z.string().trim().min(1), evaluatorIds: z.array(id).min(1) });
+export const createSuiteSchema = suiteSchema.omit({ id: true, createdAt: true }).extend({
+  name: z.string().trim().min(1),
+  evaluatorIds: z.array(id).min(1),
+  taskTemplateId: id.optional(),
+  taskTemplateVersion: id.optional(),
+  sutIds: z.array(id).max(8).optional(),
+});
 
 export const createPipelineSchema = pipelineSchema
   .omit({ id: true, updatedAt: true, revision: true })
@@ -1004,6 +1075,14 @@ export const schemas = {
   Run: runSchema,
   Sut: sutSchema,
   Suite: suiteSchema,
+  TaskTemplate: taskTemplateSchema,
+  CreateTemplate: templateSnapshotSchema,
+  TemplatePreview: previewSchema,
+  Projection: z.record(z.string(), z.unknown()),
+  SliceMetric: sliceMetricSchema,
+  TrendPoint: trendPointSchema,
+  ReEvaluate: z.object({ suiteId: id }),
+  ArenaRating: arenaRatingSchema,
   EvalTask: evalTaskSchema,
   EvalSampleScore: evalSampleScoreSchema,
   AnswerEvidence: evidenceSchema,

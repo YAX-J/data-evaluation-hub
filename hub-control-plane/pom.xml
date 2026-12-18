@@ -7,6 +7,7 @@
   </parent>
   <artifactId>hub-control-plane</artifactId>
   <dependencies>
+    <dependency><groupId>com.google.re2j</groupId><artifactId>re2j</artifactId><version>1.8</version></dependency>
     <dependency><groupId>com.hub</groupId><artifactId>hub-logging</artifactId></dependency>
     <!-- MyBatis-Plus 仅由拥有数据库的业务服务引入，Spring Session 继续保留 JDBC 数据源依赖。 -->
     <dependency><groupId>com.baomidou</groupId><artifactId>mybatis-plus-spring-boot3-starter</artifactId></dependency>

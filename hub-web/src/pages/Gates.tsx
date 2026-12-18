@@ -293,7 +293,8 @@ export default function Gates() {
                             {row.ruleResults.map((rule) => (
                               <div key={rule.ruleId}>
                                 <Tag>{rule.status}</Tag> {rule.metric} · {rule.ruleId} · 当前{' '}
-                                {rule.currentValue ?? '—'} / 基线 {rule.baselineValue ?? '—'} ·{' '}
+                                {rule.currentValue ?? '—'} / 基线 {rule.baselineValue ?? '—'}{' '}
+                                {rule.pValue != null && ' · p = ' + rule.pValue.toPrecision(4)} ·{' '}
                                 {rule.reason}
                               </div>
                             ))}
@@ -477,6 +478,7 @@ export default function Gates() {
         {
           name: string;
           suiteId: string;
+          baselineMode?: Gate['baselineMode'];
           baselineTaskId?: string | null;
           baselineSutId?: string | null;
           baselineMissingBehavior: Gate['baselineMissingBehavior'];
@@ -493,6 +495,7 @@ export default function Gates() {
         initialValues={
           editing || {
             enabled: true,
+            baselineMode: 'STATIC_TASK',
             baselineMissingBehavior: 'ABSOLUTE_ONLY_WITH_WARNING',
             rules: [
               {
@@ -507,10 +510,15 @@ export default function Gates() {
         mutation={(values) => {
           const body = {
             ...values,
-            baselineTaskId: values.baselineTaskId || null,
-            baselineSutId: values.baselineTaskId ? values.baselineSutId || null : null,
+            baselineTaskId:
+              values.baselineMode === 'LAST_PASSED_RELEASE' ? null : values.baselineTaskId || null,
+            baselineSutId:
+              values.baselineMode !== 'LAST_PASSED_RELEASE' && values.baselineTaskId
+                ? values.baselineSutId || null
+                : null,
             rules: values.rules.map((rule) => ({
               ...rule,
+              sliceTag: rule.sliceTag?.trim() || null,
               maxRegression: rule.maxRegression ?? null,
               maxRegressionRatio: rule.maxRegressionRatio ?? null,
               hardBlocker: rule.hardBlocker ?? false,
@@ -526,7 +534,9 @@ export default function Gates() {
         </Form.Item>
         <Form.Item
           noStyle
-          shouldUpdate={(previous, current) => previous.suiteId !== current.suiteId}
+          shouldUpdate={(previous, current) =>
+            previous.suiteId !== current.suiteId || previous.baselineMode !== current.baselineMode
+          }
         >
           {(form) => (
             <>
@@ -539,7 +549,17 @@ export default function Gates() {
                   }
                 />
               </Form.Item>
-              <GateTaskFields suiteId={form.getFieldValue('suiteId')} baseline />
+              <Form.Item name="baselineMode" label="基线来源">
+                <Select
+                  options={[
+                    { value: 'STATIC_TASK', label: '固定评测任务' },
+                    { value: 'LAST_PASSED_RELEASE', label: '同套件最近放行的全量发布评测' },
+                  ]}
+                />
+              </Form.Item>
+              {form.getFieldValue('baselineMode') !== 'LAST_PASSED_RELEASE' && (
+                <GateTaskFields suiteId={form.getFieldValue('suiteId')} baseline />
+              )}
             </>
           )}
         </Form.Item>
@@ -612,6 +632,17 @@ export default function Gates() {
                       extra="使用指标原始单位"
                     >
                       <InputNumber placeholder="如 0.86" style={{ width: '100%' }} />
+                    </Form.Item>
+                    <Form.Item name={[field.name, 'sliceTag']} label="样本标签">
+                      <Input maxLength={128} placeholder="留空检查全部样本" />
+                    </Form.Item>
+                    <Form.Item
+                      name={[field.name, 'requireStatisticalSignificance']}
+                      label="非显著退化仅告警"
+                      valuePropName="checked"
+                      tooltip="适用于评分指标的回归限制。配对检验 p ≥ 0.05 时告警，绝对阈值仍生效。"
+                    >
+                      <Switch />
                     </Form.Item>
                     <Form.Item name={[field.name, 'maxRegression']} label="最大绝对回归">
                       <InputNumber placeholder="可选" min={0} style={{ width: '100%' }} />

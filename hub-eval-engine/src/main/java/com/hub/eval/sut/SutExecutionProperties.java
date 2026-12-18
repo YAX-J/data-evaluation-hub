@@ -1,5 +1,7 @@
 package com.hub.eval.sut;
 
+import org.springframework.validation.annotation.Validated;
+import jakarta.validation.constraints.Min;
 import java.net.URI;
 import java.util.Map;
 import java.util.Set;
@@ -9,6 +11,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 
 /** 评测服务专用部署配置，不接受项目用户修改。 */
 @Data
+@Validated
 @ConfigurationProperties("hub.inference")
 public class SutExecutionProperties {
 
@@ -26,7 +29,12 @@ public class SutExecutionProperties {
     private String signingKey;
 
     /** 每秒每项目的最大实际推理请求数。 */
+    @Min(1)
     private int requestsPerSecond = 20;
+
+    /** 单目标每秒上限，零表示沿用项目上限。 */
+    @Min(0)
+    private int targetRequestsPerSecond;
 
     /** 调度开关，便于先部署管理能力。 */
     private boolean workerEnabled = true;
