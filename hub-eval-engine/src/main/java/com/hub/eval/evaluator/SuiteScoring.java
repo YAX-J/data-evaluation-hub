@@ -172,6 +172,7 @@ public class SuiteScoring {
          */
         private boolean requiresNormalization(String metricId) {
             return metricId.startsWith("hub.metric.")
+                    && !metricId.startsWith("hub.metric.agent-")
                     && !metricId.equals("hub.metric.grounded-citation")
                     && !metricId.equals("hub.metric.stellar-citation");
         }

@@ -288,7 +288,9 @@ class SutAdaptersTest {
                 .withRequestBody(equalToJson("{\"question\":\"问答验收\"}")));
         SERVER.verify(1, postRequestedFor(urlEqualTo("/auth")).withHeader("Authorization", equalTo("Bearer " + token)));
         assertThatThrownBy(() -> rest.validate(Map.of("authorizationMode", "CUSTOM"))).isInstanceOf(HubException.class);
-        assertThatThrownBy(() -> new AgentTraceSutAdapter(rest).validate(Map.of("authorizationMode", "RAW")))
+        var agentAdapter = new AgentTraceSutAdapter(rest);
+        agentAdapter.validate(Map.of("authorizationMode", "RAW"));
+        assertThatThrownBy(() -> agentAdapter.validate(Map.of("authorizationMode", "CUSTOM")))
                 .isInstanceOf(HubException.class);
     }
 
@@ -323,6 +325,86 @@ class SutAdaptersTest {
                 config(SERVER.getPort(), "/agent", Map.of("responsePath", "$.answer")));
         assertThat(result.getTrace()).containsExactly(Map.of("name", "retrieve"));
         assertThat(result.getOutput()).containsEntry("retrieved_contexts", List.of("ctx"));
+
+        SERVER.stubFor(post(urlEqualTo("/agent-metered")).willReturn(aResponse().withBody("""
+                {"output":{"text":"solved"},"trace":[{"name":"lookup","arguments":{"id":1}}],
+                 "usage":{"inputTokens":18,"outputTokens":7,"totalTokens":25,"usageComplete":true}}
+                """)));
+        var meteredConfig = config(SERVER.getPort(), "/agent-metered", Map.of(
+                "usageMapping", Map.of(
+                        "inputTokens", "$.usage.inputTokens",
+                        "outputTokens", "$.usage.outputTokens",
+                        "totalTokens", "$.usage.totalTokens",
+                        "usageComplete", "$.usage.usageComplete")));
+        var agentAdapter = new AgentTraceSutAdapter(rest);
+        agentAdapter.validate(meteredConfig.getParameters());
+        var metered = agentAdapter.predict(sample(Map.of("prompt", "question")), meteredConfig);
+        assertThat(metered.getInputTokens()).isEqualTo(18L);
+        assertThat(metered.getOutputTokens()).isEqualTo(7L);
+        assertThat(metered.getUsageComplete()).isTrue();
+        assertThat(metered.getTrace()).hasSize(1);
+    }
+
+    /** 流式与非流式 OpenAI 兼容协议均解析 reasoning_content、tool_calls、思考 Token 与结构化 Schema。 */
+    @Test
+    void parsesReasoningContentToolCallsAndStructuredFormatInOpenAiAdapter() {
+        String sseBody = String.join(
+                "\n\n",
+                "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"先分析\"}}]}",
+                "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"问题，调用工具\"}}]}",
+                "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_1\","
+                        + "\"type\":\"function\",\"function\":{\"name\":\"search\",\"arguments\":\"{\\\"q\\\":\"}}]}}]}",
+                "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,"
+                        + "\"function\":{\"arguments\":\"\\\"hub\\\"}\"}}]}}]}",
+                "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":15,\"completion_tokens\":20,"
+                        + "\"completion_tokens_details\":{\"reasoning_tokens\":12}}}",
+                "data: [DONE]") + "\n\n";
+        SERVER.stubFor(post(urlEqualTo("/v1/reasoning-stream")).willReturn(
+                aResponse().withHeader("Content-Type", "text/event-stream").withBody(sseBody)));
+
+        var adapter = new OpenAiCompatibleSutAdapter(transport(properties(SERVER.getPort())), json);
+        var streamResult = adapter.predict(
+                sample(Map.of("prompt", "查询 Hub")),
+                config(SERVER.getPort(), "/v1/reasoning-stream", Map.of("model", "deepseek-r1")));
+        assertThat(streamResult.getOutput())
+                .containsEntry("text", "")
+                .containsEntry("reasoning", "先分析问题，调用工具")
+                .containsEntry("reasoningTokens", 12L)
+                .containsEntry("answerTokens", 8L);
+        assertThat(streamResult.getTrace()).hasSize(1);
+        assertThat(streamResult.getTrace().getFirst())
+                .containsEntry("id", "call_1")
+                .containsEntry("name", "search")
+                .containsEntry("arguments", "{\"q\":\"hub\"}");
+
+        SERVER.stubFor(post(urlEqualTo("/v1/structured"))
+                .withRequestBody(equalToJson("""
+                        {"model":"gpt-4o","max_tokens":512,"temperature":0.0,"stream":false,
+                         "messages":[{"role":"user","content":"输出结构"}],
+                         "response_format":{"type":"json_schema","json_schema":{"name":"ans","schema":{"type":"object"}}},
+                         "tools":[{"type":"function","function":{"name":"ping"}}]}
+                        """))
+                .willReturn(aResponse().withBody("""
+                        {"choices":[{"message":{"reasoning_content":"思考完成","content":"{\\"ok\\":true}"}}],
+                         "usage":{"prompt_tokens":10,"completion_tokens":9,"completion_tokens_details":{"reasoning_tokens":4}}}
+                        """)));
+        var structuredCfg = config(SERVER.getPort(), "/v1/structured", Map.of(
+                "model", "gpt-4o",
+                "maxTokens", 512,
+                "stream", false,
+                "responseFormat", "json_schema",
+                "responseSchema", Map.of("name", "ans", "schema", Map.of("type", "object")),
+                "tools", List.of(Map.of("type", "function", "function", Map.of("name", "ping")))));
+        adapter.validate(structuredCfg.getParameters());
+        var structured = adapter.predict(sample(Map.of("prompt", "输出结构")), structuredCfg);
+        assertThat(structured.getOutput())
+                .containsEntry("text", "{\"ok\":true}")
+                .containsEntry("reasoning", "思考完成")
+                .containsEntry("reasoningTokens", 4L)
+                .containsEntry("answerTokens", 5L);
+
+        assertThatThrownBy(() -> adapter.validate(Map.of("model", "gpt-4o", "responseFormat", "json_schema")))
+                .isInstanceOf(HubException.class);
     }
 
     /** Starter 的标准结果保留实际 Token、延迟观测和 Agent 轨迹。 */

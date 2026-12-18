@@ -26,6 +26,8 @@ import {
   leakageMatchSchema,
   sharingWriteSchema,
   datasetReferenceWriteSchema,
+  agentSandboxPlanRequestSchema,
+  agentSandboxPlanSchema,
 } from './contracts';
 
 describe('domain contract boundaries', () => {
@@ -115,9 +117,57 @@ describe('domain contract boundaries', () => {
       { performanceMode: 'true' },
       { samplingRate: 0 },
       { samplingRate: 2 },
+      { repeatN: 0 },
+      { repeatN: 11 },
+      { repeatN: 1.5 },
     ]) {
       expect(createEvalSchema.safeParse({ ...input, ...invalid }).success).toBe(false);
     }
+    expect(createEvalSchema.safeParse({ ...input, repeatN: 3 }).success).toBe(true);
+  });
+  it('validates agent sandbox plan boundaries and immutable 40-char commit SHAs', () => {
+    const validPlanReq = {
+      name: 'open-agent',
+      repoUrl: 'https://github.com/example/open-agent.git',
+      commitSha: '0123456789abcdef0123456789abcdef01234567',
+      entryType: 'python-callable',
+      entry: 'agent:solve',
+      hostPort: 18090,
+      upstreamUrl: 'http://host.docker.internal:11434/v1',
+      model: 'qwen2.5:14b',
+      maxCallsPerSample: 15,
+      maxTokensPerSample: 32000,
+      cpus: 2,
+      memoryMb: 2048,
+      sampleTimeoutSeconds: 120,
+      ociRuntime: 'runsc',
+    };
+    expect(agentSandboxPlanRequestSchema.safeParse(validPlanReq).success).toBe(true);
+    expect(
+      agentSandboxPlanRequestSchema.safeParse({ ...validPlanReq, commitSha: 'main' }).success,
+    ).toBe(false);
+    expect(agentSandboxPlanRequestSchema.safeParse({ ...validPlanReq, hostPort: 80 }).success).toBe(
+      false,
+    );
+    expect(
+      agentSandboxPlanRequestSchema.safeParse({ ...validPlanReq, ociRuntime: 'privileged' })
+        .success,
+    ).toBe(false);
+    expect(
+      agentSandboxPlanSchema.safeParse({
+        manifestYaml: 'name: open-agent\n',
+        launchCommand: 'pwsh -File scripts/agent-sandbox/Invoke-AgentSandboxEval.ps1',
+        privateOriginFlag: 'HUB_SUT_ALLOWED_PRIVATE_ORIGINS=http://127.0.0.1:18090',
+        sutRegistration: {
+          name: 'open-agent',
+          version: validPlanReq.commitSha,
+          adapterId: 'agent-trace',
+          endpoint: 'http://127.0.0.1:18090/predict',
+          credentialRef: null,
+          config: { usageMapping: { inputTokens: '$.usage.inputTokens' } },
+        },
+      }).success,
+    ).toBe(true);
   });
   it('requires valid paginated envelopes and nonnegative totals', () => {
     expect(

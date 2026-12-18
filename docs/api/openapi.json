@@ -14192,6 +14192,156 @@
         }
       }
     },
+    "/projects/{projectId}/suts/agent-sandbox/plan": {
+      "post": {
+        "summary": "校验开源 Agent 仓库与限额并生成隔离沙箱运行清单与 SUT 注册预设",
+        "operationId": "post__projects_projectId_suts_agent_sandbox_plan",
+        "tags": [
+          "suts"
+        ],
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfHeader": []
+          }
+        ],
+        "x-required-permission": "SUT_WRITE",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "projectId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "服务端必须校验项目归属与 RBAC，禁止信任前端隐藏状态"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功。直接返回 JSON，不套额外 data/code 包装。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentSandboxPlan"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "会话无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "权限不足",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "版本冲突或请求重复",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "上传文件超过 100 MiB 限制",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "领域约束校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "配额或速率限制",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "依赖不可用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentSandboxPlanRequest"
+              }
+            }
+          }
+        }
+      }
+    },
     "/projects/{projectId}/suites": {
       "get": {
         "summary": "分页读取不可变评测套件",
@@ -23909,6 +24059,11 @@
           "performanceMode": {
             "type": "boolean"
           },
+          "repeatN": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10
+          },
           "tokenBudget": {
             "type": "integer",
             "minimum": 0,
@@ -26174,6 +26329,169 @@
           "config"
         ]
       },
+      "AgentSandboxPlanRequest": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+          },
+          "repoUrl": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "commitSha": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{40}$"
+          },
+          "entryType": {
+            "default": "python-callable",
+            "type": "string",
+            "enum": [
+              "http",
+              "python-callable",
+              "cli"
+            ]
+          },
+          "entry": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "hostPort": {
+            "default": 18090,
+            "type": "integer",
+            "minimum": 1024,
+            "maximum": 65535
+          },
+          "upstreamUrl": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "model": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "maxCallsPerSample": {
+            "default": 15,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "maxTokensPerSample": {
+            "default": 32000,
+            "type": "integer",
+            "minimum": 64,
+            "maximum": 500000
+          },
+          "cpus": {
+            "default": 2,
+            "type": "number",
+            "minimum": 0.25,
+            "maximum": 16
+          },
+          "memoryMb": {
+            "default": 2048,
+            "type": "integer",
+            "minimum": 256,
+            "maximum": 16384
+          },
+          "sampleTimeoutSeconds": {
+            "default": 120,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 600
+          },
+          "ociRuntime": {
+            "default": "default",
+            "type": "string",
+            "enum": [
+              "default",
+              "runsc"
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "repoUrl",
+          "commitSha",
+          "entry",
+          "upstreamUrl",
+          "model"
+        ]
+      },
+      "AgentSandboxPlan": {
+        "type": "object",
+        "properties": {
+          "manifestYaml": {
+            "type": "string",
+            "minLength": 1
+          },
+          "launchCommand": {
+            "type": "string",
+            "minLength": 1
+          },
+          "privateOriginFlag": {
+            "type": "string",
+            "minLength": 1
+          },
+          "sutRegistration": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "version": {
+                "type": "string",
+                "minLength": 1
+              },
+              "adapterId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "endpoint": {
+                "type": "string",
+                "format": "uri"
+              },
+              "credentialRef": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "config": {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string"
+                },
+                "additionalProperties": {}
+              }
+            },
+            "required": [
+              "name",
+              "version",
+              "adapterId",
+              "endpoint",
+              "config"
+            ]
+          }
+        },
+        "required": [
+          "manifestYaml",
+          "launchCommand",
+          "privateOriginFlag",
+          "sutRegistration"
+        ]
+      },
       "CreateSuite": {
         "type": "object",
         "properties": {
@@ -26507,6 +26825,11 @@
           "performanceMode": {
             "type": "boolean"
           },
+          "repeatN": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10
+          },
           "commitSha": {
             "type": "string",
             "pattern": "^([a-f0-9]{40}|[a-f0-9]{64})$"
@@ -26634,6 +26957,11 @@
           },
           "performanceMode": {
             "type": "boolean"
+          },
+          "repeatN": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10
           },
           "commitSha": {
             "type": "string",

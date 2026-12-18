@@ -195,4 +195,54 @@ class JudgeEvaluatorsTest {
         assertThat(first.getJudgeTokens()).isEqualTo(10);
         assertThat(second.getJudgeTokens()).isZero();
     }
+
+    /** 内置 agent-task-completion 量表无需查库，且向裁判投影有界脱敏的 leftTrace 轨迹摘要。 */
+    @Test
+    void projectsBoundedAgentTraceWithBuiltinCompletionRubric() {
+        @SuppressWarnings("unchecked")
+        var provider = (org.springframework.beans.factory.ObjectProvider<
+                org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate>)
+                mock(org.springframework.beans.factory.ObjectProvider.class);
+        var rubrics = new RubricCatalog(provider);
+        var builtin = rubrics.require("project", "agent-task-completion", "1");
+        assertThat(builtin.getInstructions()).contains("工具轨迹");
+
+        var model = mock(ChatModel.class);
+        when(model.call(any(Prompt.class))).thenReturn(
+                new ChatResponse(
+                        List.of(new Generation(new AssistantMessage(
+                                "{\"winner\":\"TIE\",\"leftScore\":0.9,\"rightScore\":0.0,\"reason\":\"轨迹完整\"}"))),
+                        ChatResponseMetadata.builder().usage(new DefaultUsage(6, 4)).build()));
+        var registry = mock(JudgeModelRegistry.class);
+        when(registry.model("project", "fixture")).thenReturn(model);
+        when(registry.options("fixture")).thenReturn(ChatOptions.builder().build());
+
+        var steps = new java.util.ArrayList<Map<String, Object>>();
+        for (int idx = 0; idx < 18; idx++) {
+            steps.add(Map.of(
+                    "name", "tool_" + idx,
+                    "arguments", Map.of("secretArg", "sensitive-" + idx),
+                    "observation", "private_obs_" + idx));
+        }
+        var traced = new PredictionResult("sample", "v1", Map.of("text", "最终回复"), 10L, null, 5L, 5L, steps);
+        var sample = new DataSample("sample", Modality.TEXT, DataSplit.EVAL, List.of(), List.of(),
+                Map.of("prompt", "执行多步查询"));
+        var judge = new JudgeEvaluators(registry, rubrics, new ObjectMapper()).pointwiseJudge();
+        var score = judge.evaluate(sample, traced, new EvaluationContext(
+                "project", "task", "suite",
+                Map.of("rubricId", "agent-task-completion", "judges", Map.of("fixture", 1))));
+        assertThat(score.getScore()).isCloseTo(0.9, within(1e-9));
+
+        var captor = ArgumentCaptor.forClass(Prompt.class);
+        verify(model).call(captor.capture());
+        String promptText = captor.getValue().getUserMessage().getText();
+        assertThat(promptText)
+                .contains("leftTrace")
+                .contains("tool_0")
+                .contains("tool_15")
+                .contains("truncatedSteps")
+                .doesNotContain("tool_17")
+                .doesNotContain("sensitive-0")
+                .doesNotContain("private_obs_0");
+    }
 }

@@ -1,0 +1,19 @@
+name: mock-open-agent
+repo: ./examples/mock-agent
+commitSha: "0123456789abcdef0123456789abcdef01234567"
+runtime:
+  entryType: python-callable
+  entry: "agent:solve"
+  port: 8080
+  healthPath: "/health"
+  sampleTimeoutSeconds: 30
+resources:
+  cpus: "1.0"
+  memory: "512m"
+  pidsLimit: 64
+  ttlMinutes: 15
+llmProxy:
+  upstreamUrl: "http://host.docker.internal:11434/v1"
+  model: "qwen3:8b"
+  maxCallsPerSample: 6
+  maxTokensPerSample: 16000

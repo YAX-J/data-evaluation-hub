@@ -40,6 +40,7 @@ type EvalForm = {
   concurrency: number;
   samplingPercent: number;
   tokenBudget: number;
+  repeatN?: number;
   performanceMode?: boolean;
   commitSha?: string;
 };
@@ -47,6 +48,7 @@ type EvalForm = {
 const FORM_DEFAULTS: Partial<EvalForm> = {
   concurrency: 8,
   samplingPercent: 100,
+  repeatN: 1,
   performanceMode: false,
 };
 
@@ -101,6 +103,7 @@ export default function Evaluations() {
   const [sutIds, setSutIds] = useState<string[]>([]);
   const [samplingPercent, setSamplingPercent] = useState(100);
   const [tokenBudget, setTokenBudget] = useState(0);
+  const [repeatN, setRepeatN] = useState(1);
   const selectedSuite = useProjectQuery(
     ['suite', suiteId],
     (p, signal) => api.suite(p, suiteId!, signal),
@@ -129,7 +132,14 @@ export default function Evaluations() {
       key: 'params',
       title: '执行参数',
       description: '并发、抽样与预算',
-      fields: ['concurrency', 'samplingPercent', 'tokenBudget', 'commitSha', 'performanceMode'],
+      fields: [
+        'concurrency',
+        'samplingPercent',
+        'tokenBudget',
+        'repeatN',
+        'commitSha',
+        'performanceMode',
+      ],
     },
     { key: 'confirm', title: '确认发起', description: '核对后提交' },
   ];
@@ -142,6 +152,7 @@ export default function Evaluations() {
     setSutIds(initial.sutIds ?? []);
     setSamplingPercent(initial.samplingPercent ?? 100);
     setTokenBudget(initial.tokenBudget ?? 0);
+    setRepeatN(initial.repeatN ?? 1);
     form.resetFields();
     form.setFieldsValue(initial);
     setOpen(true);
@@ -156,6 +167,7 @@ export default function Evaluations() {
         concurrency: values.concurrency,
         samplingRate: values.samplingPercent / 100,
         tokenBudget: values.tokenBudget,
+        repeatN: values.repeatN && values.repeatN > 1 ? values.repeatN : undefined,
         performanceMode: values.performanceMode,
         commitSha: values.commitSha || undefined,
       }),
@@ -362,6 +374,9 @@ export default function Evaluations() {
             if ('tokenBudget' in changed) {
               setTokenBudget(changed.tokenBudget ?? 0);
             }
+            if ('repeatN' in changed) {
+              setRepeatN(changed.repeatN ?? 1);
+            }
           }}
           disabled={create.isPending}
         >
@@ -429,14 +444,23 @@ export default function Evaluations() {
                     <InputNumber min={1} max={100} precision={0} style={{ width: '100%' }} />
                   </Form.Item>
                 </div>
-                <Form.Item
-                  name="tokenBudget"
-                  label="每个被测版本的 Token 预算"
-                  rules={[{ required: true }]}
-                  extra="请输入正整数。预算耗尽后停止分发，已发出的请求按实际用量结算。"
-                >
-                  <InputNumber min={1} precision={0} style={{ width: '100%' }} />
-                </Form.Item>
+                <div className="form-columns">
+                  <Form.Item
+                    name="tokenBudget"
+                    label="每个被测版本的 Token 预算"
+                    rules={[{ required: true }]}
+                    extra="请输入正整数。预算耗尽后停止分发，已发出的请求按实际用量结算。"
+                  >
+                    <InputNumber min={1} precision={0} style={{ width: '100%' }} />
+                  </Form.Item>
+                  <Form.Item
+                    name="repeatN"
+                    label="每题重复采样次数（repeatN）"
+                    extra=">1 时按独立槽位采样并汇总均值、标准差、pass@k 与 pass^k。"
+                  >
+                    <InputNumber min={1} max={10} precision={0} style={{ width: '100%' }} />
+                  </Form.Item>
+                </div>
                 <Form.Item name="performanceMode" valuePropName="checked">
                   <Checkbox>性能验收（绕过预测缓存，工程指标门禁必选）</Checkbox>
                 </Form.Item>
@@ -523,6 +547,7 @@ export default function Evaluations() {
                       children: form.getFieldValue('commitSha') || '普通评测',
                     },
                     { key: 'sampling', label: '抽样比例', children: `${samplingPercent}%` },
+                    { key: 'repeatN', label: '每题重复采样', children: `${repeatN} 次` },
                     {
                       key: 'budget',
                       label: '单版本 Token 预算',

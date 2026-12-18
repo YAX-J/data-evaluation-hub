@@ -1,5 +1,6 @@
 package com.hub.core.dto.sut;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
@@ -51,4 +52,10 @@ public class InferenceRunRequest {
 
     /** 性能验收时只采集本次真实调用，禁止读写预测缓存。 */
     private boolean performanceMode;
+
+    /** 每条样本独立重复采样次数（1 至 10），缺省按单次执行。 */
+    @Min(1)
+    @Max(10)
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private Integer repeatN;
 }

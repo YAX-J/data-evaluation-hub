@@ -1,0 +1,1 @@
+{"prompt":"查询发布评测集分区治理规范","expected_tools":[{"name":"lookup_policy","schema":{"type":"object","properties":{"topic":{"type":"string"}},"required":["topic"]}}],"reference":"immutable-eval-split"}

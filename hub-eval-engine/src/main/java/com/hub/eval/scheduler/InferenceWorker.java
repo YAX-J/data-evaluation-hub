@@ -14,6 +14,8 @@ import com.hub.core.exception.SutInvocationException;
 import com.hub.core.model.DataSample;
 import com.hub.core.spi.sut.SutAdapter;
 import com.hub.core.vo.dataset.DatasetSampleVO;
+import com.hub.core.vo.eval.MetricScore;
+import com.hub.core.vo.sut.PredictionResult;
 import com.hub.core.vo.task.TaskLeaseVO;
 import com.hub.eval.evaluator.SuiteScoring;
 import com.hub.eval.mapper.sut.InferenceCheckpointMapper;
@@ -25,9 +27,13 @@ import com.hub.eval.sut.SutFingerprint;
 import com.hub.infra.security.AuthorizationProperties;
 import feign.FeignException;
 import java.math.BigDecimal;
-import java.util.List;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorCompletionService;
@@ -280,6 +286,11 @@ public class InferenceWorker {
                     sample, SutFingerprint.sample(sample), null, "BENCHMARK_SAMPLE_INVALID", 0L));
             return;
         }
+        String prior = run.scoring == null ? null : run.scoring.source((String) run.lease.getPayload().get("targetId"));
+        if (run.repeatN > 1 && prior == null) {
+            predictRepeatTrials(run, adapter, config, hash, evaluated, input);
+            return;
+        }
         try {
             Consumer<InferenceSampleOutcome> completed = result -> {
                 if (run.scoring != null) {
@@ -288,7 +299,6 @@ public class InferenceWorker {
                 results.record(run.lease, config, hash, result);
                 run.tokens.addAndGet(result.getBilledTokens());
             };
-            String prior = run.scoring == null ? null : run.scoring.source((String) run.lease.getPayload().get("targetId"));
             if (prior != null) {
                 completed.accept(results.replay(run.lease.getProjectId(), prior, input, config.getSutVersion()));
             } else if (Boolean.TRUE.equals(run.lease.getPayload().get("performanceMode"))) {
@@ -313,6 +323,9 @@ public class InferenceWorker {
 
         /** 用户请求的并发上界。 */
         private final int concurrency;
+
+        /** 单题独立采样次数（1..10）。 */
+        private final int repeatN;
 
         /** 配额预占上界。 */
         private final long budget;
@@ -348,6 +361,8 @@ public class InferenceWorker {
             var payload = lease.getPayload();
             sourceTotal = ((Number) payload.get("total")).longValue();
             concurrency = ((Number) payload.get("concurrency")).intValue();
+            int requestedRepeat = payload.get("repeatN") instanceof Number repeat ? repeat.intValue() : 1;
+            repeatN = Math.max(1, Math.min(10, requestedRepeat));
             budget = ((Number) payload.get("tokenBudget")).longValue();
             tokens = new AtomicLong(value(summary(), "tokens"));
             total = payload.get("previewPercent") instanceof Number percent
@@ -457,5 +472,287 @@ public class InferenceWorker {
      */
     static String modeHash(String hash, String mode) {
         return "[]".equals(mode) ? hash : SutFingerprint.hash(List.of(hash, mode));
+    }
+
+    /**
+     * 为单样本执行多次独立槽位采样，汇总稳定性指标（均值、标准差、pass@N、pass^N）及累计用量。
+     *
+     * @param run 当前运行状态。
+     * @param adapter 选定适配器。
+     * @param config 固定调用配置。
+     * @param hash 基准配置指纹。
+     * @param evaluated 已适配的评测样本。
+     * @param input 投影后的推理输入样本。
+     * @throws InterruptedException 推理线程被中断。
+     */
+    private void predictRepeatTrials(
+            Run run,
+            SutAdapter adapter,
+            SutConfig config,
+            String hash,
+            DataSample evaluated,
+            DataSample input) throws InterruptedException {
+        boolean performanceMode = Boolean.TRUE.equals(run.lease.getPayload().get("performanceMode"));
+        var trials = new ArrayList<InferenceSampleOutcome>(run.repeatN);
+        long consumedTokens = 0L;
+        try {
+            for (int slot = 0; slot < run.repeatN; slot++) {
+                String slotHash = trialHash(hash, slot);
+                var holder = new InferenceSampleOutcome[1];
+                Consumer<InferenceSampleOutcome> collector = trial -> {
+                    if (run.scoring != null) {
+                        run.scoring.score(trial, evaluated);
+                    }
+                    holder[0] = trial;
+                };
+                if (performanceMode) {
+                    cache.predictFresh(adapter, config, input, () -> credentials.consume(run.lease), collector);
+                } else {
+                    cache.execute(adapter, config, slotHash, input, () -> credentials.consume(run.lease), collector);
+                }
+                InferenceSampleOutcome trialOutcome = holder[0];
+                if (trialOutcome == null || trialOutcome.getPrediction() == null) {
+                    throw new SutInvocationException("SUT_INVALID_RESPONSE", false, "推理采样结果为空");
+                }
+                consumedTokens = Math.addExact(consumedTokens, trialOutcome.getBilledTokens());
+                trials.add(trialOutcome);
+            }
+            var aggregated = aggregateTrials(evaluated, SutFingerprint.sample(input), trials);
+            results.record(run.lease, config, hash, aggregated);
+            run.tokens.addAndGet(aggregated.getBilledTokens());
+        } catch (SutInvocationException exception) {
+            results.record(run.lease, config, hash, new InferenceSampleOutcome(
+                    evaluated, SutFingerprint.sample(input), null, exception.getReason(), consumedTokens));
+            run.tokens.addAndGet(consumedTokens);
+        }
+    }
+
+    /**
+     * 将同一样本的多次独立采样结果合并为单条稳定分析记录。
+     *
+     * @param evaluated 评测样本。
+     * @param sampleHash 输入指纹。
+     * @param trials 多次独立采样结果（长度至少为 2）。
+     * @return 聚合后的样本执行结果。
+     */
+    static InferenceSampleOutcome aggregateTrials(
+            DataSample evaluated,
+            String sampleHash,
+            List<InferenceSampleOutcome> trials) {
+        int n = trials.size();
+        long billedTokens = 0L;
+        long judgeTokens = 0L;
+        int unmeteredJudgments = 0;
+        boolean allCacheHit = true;
+
+        var latencies = new ArrayList<Long>(n);
+        var ttfts = new ArrayList<Long>(n);
+        var tpots = new ArrayList<Double>(n);
+
+        long totalInput = 0L;
+        long totalOutput = 0L;
+        boolean allCachedOrKnownTokens = true;
+        boolean anyExplicitIncomplete = false;
+        boolean anyExplicitComplete = false;
+
+        for (InferenceSampleOutcome trial : trials) {
+            billedTokens = Math.addExact(billedTokens, trial.getBilledTokens());
+            judgeTokens = Math.addExact(judgeTokens, trial.getJudgeTokens());
+            unmeteredJudgments += trial.getUnmeteredJudgments();
+            boolean trialHit = Boolean.TRUE.equals(trial.getCacheHit());
+            if (!trialHit) {
+                allCacheHit = false;
+            }
+            PredictionResult pred = trial.getPrediction();
+            if (pred.getLatencyMs() != null) {
+                latencies.add(pred.getLatencyMs());
+            }
+            if (pred.getTtftMs() != null) {
+                ttfts.add(pred.getTtftMs());
+            }
+            if (pred.getTpotMs() != null) {
+                tpots.add(pred.getTpotMs());
+            }
+            if (Boolean.FALSE.equals(pred.getUsageComplete())) {
+                anyExplicitIncomplete = true;
+            } else if (Boolean.TRUE.equals(pred.getUsageComplete())) {
+                anyExplicitComplete = true;
+            }
+            if (!trialHit) {
+                if (pred.getInputTokens() == null || pred.getOutputTokens() == null) {
+                    allCachedOrKnownTokens = false;
+                } else {
+                    totalInput = Math.addExact(totalInput, pred.getInputTokens());
+                    totalOutput = Math.addExact(totalOutput, pred.getOutputTokens());
+                }
+            }
+        }
+
+        if (allCacheHit) {
+            long cachedIn = 0L;
+            long cachedOut = 0L;
+            boolean cachedKnown = true;
+            for (InferenceSampleOutcome trial : trials) {
+                PredictionResult pred = trial.getPrediction();
+                if (pred.getInputTokens() == null || pred.getOutputTokens() == null) {
+                    cachedKnown = false;
+                    break;
+                }
+                cachedIn = Math.addExact(cachedIn, pred.getInputTokens());
+                cachedOut = Math.addExact(cachedOut, pred.getOutputTokens());
+            }
+            totalInput = cachedIn;
+            totalOutput = cachedOut;
+            allCachedOrKnownTokens = cachedKnown;
+        }
+
+        Long mergedInputTokens = allCachedOrKnownTokens ? totalInput : null;
+        Long mergedOutputTokens = allCachedOrKnownTokens ? totalOutput : null;
+        Boolean usageComplete = null;
+        if (anyExplicitIncomplete) {
+            usageComplete = false;
+        } else if (anyExplicitComplete && mergedInputTokens != null && mergedOutputTokens != null) {
+            usageComplete = true;
+        }
+
+        PredictionResult first = trials.get(0).getPrediction();
+        var mergedPrediction = PredictionResult.builder()
+                .sampleId(first.getSampleId())
+                .sutVersion(first.getSutVersion())
+                .output(first.getOutput())
+                .trace(first.getTrace())
+                .latencyMs(averageLong(latencies))
+                .ttftMs(averageLong(ttfts))
+                .tpotMs(averageDouble(tpots))
+                .inputTokens(mergedInputTokens)
+                .outputTokens(mergedOutputTokens)
+                .usageComplete(usageComplete)
+                .build();
+
+        var aggregated = new InferenceSampleOutcome(
+                evaluated, sampleHash, mergedPrediction, null, billedTokens, allCacheHit);
+        aggregated.setJudgeTokens(judgeTokens);
+        aggregated.setUnmeteredJudgments(unmeteredJudgments);
+
+        Set<String> metricKeys = new LinkedHashSet<>();
+        for (InferenceSampleOutcome trial : trials) {
+            metricKeys.addAll(trial.getMetrics().keySet());
+            metricKeys.addAll(trial.getMetricFailures().keySet());
+        }
+
+        for (String metric : metricKeys) {
+            String failure = null;
+            var scores = new ArrayList<MetricScore>(n);
+            for (InferenceSampleOutcome trial : trials) {
+                if (trial.getMetricFailures().containsKey(metric)) {
+                    failure = trial.getMetricFailures().get(metric);
+                    break;
+                }
+                MetricScore score = trial.getMetrics().get(metric);
+                if (score == null) {
+                    failure = "REPEAT_TRIAL_INCOMPLETE";
+                    break;
+                }
+                scores.add(score);
+            }
+            if (failure != null) {
+                aggregated.getMetricFailures().put(metric, failure);
+                continue;
+            }
+            double sum = 0.0;
+            double rawSum = 0.0;
+            boolean allRawPresent = true;
+            int passCount = 0;
+            for (MetricScore item : scores) {
+                sum += item.getScore();
+                if (item.getRawScore() == null) {
+                    allRawPresent = false;
+                } else {
+                    rawSum += item.getRawScore();
+                }
+                if (item.isPassed()) {
+                    passCount++;
+                }
+            }
+            double mean = Math.max(0.0, Math.min(1.0, sum / n));
+            double varianceSum = 0.0;
+            for (MetricScore item : scores) {
+                double diff = item.getScore() - mean;
+                varianceSum += diff * diff;
+            }
+            double std = n > 1 ? Math.sqrt(varianceSum / (n - 1)) : 0.0;
+            boolean passAll = passCount == n;
+            Double rawMean = allRawPresent ? rawSum / n : null;
+            String summaryReason = truncateReason(String.format(
+                    Locale.ROOT,
+                    "repeatN=%d mean=%.4f std=%.4f pass@%d=%d/%d pass^%d=%d | %s",
+                    n, mean, std, n, passCount, n, n, passAll ? 1 : 0, scores.get(0).getReason()));
+            aggregated.getMetrics().put(metric, MetricScore.builder()
+                    .metric(metric)
+                    .score(mean)
+                    .rawScore(rawMean)
+                    .passed(passAll)
+                    .reason(summaryReason)
+                    .build());
+        }
+        return aggregated;
+    }
+
+    /**
+     * 为多轮独立采样分配隔离的缓存配置槽位指纹。
+     *
+     * @param baseHash 基准配置指纹。
+     * @param slot 采样槽位序号（从 0 开始）。
+     * @return 槽位隔离指纹。
+     */
+    static String trialHash(String baseHash, int slot) {
+        return SutFingerprint.hash(List.of(baseHash, "repeat-slot:" + slot));
+    }
+
+    /**
+     * 计算非空长整型观测的算术均值。
+     *
+     * @param values 观测列表。
+     * @return 四舍五入后的均值，无观测时为空。
+     */
+    private static Long averageLong(List<Long> values) {
+        if (values.isEmpty()) {
+            return null;
+        }
+        double sum = 0.0;
+        for (Long value : values) {
+            sum += value;
+        }
+        return Math.round(sum / values.size());
+    }
+
+    /**
+     * 计算非空双精度观测的算术均值。
+     *
+     * @param values 观测列表。
+     * @return 均值，无观测时为空。
+     */
+    private static Double averageDouble(List<Double> values) {
+        if (values.isEmpty()) {
+            return null;
+        }
+        double sum = 0.0;
+        for (Double value : values) {
+            sum += value;
+        }
+        return sum / values.size();
+    }
+
+    /**
+     * 限制聚合评分原因长度，避免超长明细污染分析字段。
+     *
+     * @param reason 原始原因文本。
+     * @return 截断后的文本。
+     */
+    private static String truncateReason(String reason) {
+        if (reason.length() <= 512) {
+            return reason;
+        }
+        return reason.substring(0, 509) + "...";
     }
 }

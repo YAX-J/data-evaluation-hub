@@ -102,3 +102,28 @@ it('starts a new key after confirmed import failure and reuses it if the retry r
   expect(original).not.toEqual(retry);
   expect(retry).toEqual(replay);
 });
+
+it('submits validated agent sandbox planning requests to the project SUT endpoint', async () => {
+  setup();
+  const fetcher = vi.fn().mockRejectedValue(new TypeError('lost response'));
+  vi.stubGlobal('fetch', fetcher);
+  await expect(
+    api.planAgentSandbox('proj-1', {
+      name: 'demo-agent',
+      repoUrl: 'https://github.com/example/demo-agent.git',
+      commitSha: 'a'.repeat(40),
+      entryType: 'python-callable',
+      entry: 'agent:solve',
+      hostPort: 18090,
+      upstreamUrl: 'http://host.docker.internal:11434/v1',
+      model: 'qwen2.5:14b',
+      maxCallsPerSample: 10,
+      maxTokensPerSample: 16000,
+      cpus: 2,
+      memoryMb: 2048,
+      sampleTimeoutSeconds: 120,
+      ociRuntime: 'default',
+    }),
+  ).rejects.toMatchObject({ code: 'NETWORK_ERROR' });
+  expect(fetcher.mock.calls[0][0]).toContain('/projects/proj-1/suts/agent-sandbox/plan');
+});

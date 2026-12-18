@@ -339,6 +339,12 @@ export const api = {
     request(projectPath(p, `/suts/${segment(id)}`), c.sutSchema, { signal }),
   createSut: (p: string, values: z.infer<typeof c.createSutSchema>) =>
     request(projectPath(p, '/suts'), c.sutSchema, json(c.createSutSchema.parse(values))),
+  planAgentSandbox: (p: string, values: z.infer<typeof c.agentSandboxPlanRequestSchema>) =>
+    request(
+      projectPath(p, '/suts/agent-sandbox/plan'),
+      c.agentSandboxPlanSchema,
+      json(c.agentSandboxPlanRequestSchema.parse(values)),
+    ),
   testSut: (p: string, id: string) =>
     request(
       projectPath(p, `/suts/${segment(id)}/test`),

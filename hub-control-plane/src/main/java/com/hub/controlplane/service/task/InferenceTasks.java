@@ -109,6 +109,14 @@ public class InferenceTasks {
         if (run.getCommitSha() != null) {
             payload.put("commitSha", run.getCommitSha());
         }
+        if (run.getRepeatN() != null) {
+            if (run.getRepeatN() < 1 || run.getRepeatN() > 10) {
+                throw new HubException(ErrorCode.INVALID_ARGUMENT, "重复采样次数须在 1 至 10 之间");
+            }
+            if (run.getRepeatN() > 1) {
+                payload.put("repeatN", run.getRepeatN());
+            }
+        }
         payload.put("tokenBudget", run.getTokenBudget());
 
         return tasks.submit(project, key, new TaskSubmitRequest(

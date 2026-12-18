@@ -1,9 +1,11 @@
 package com.hub.eval.controller.sut;
 
+import com.hub.core.dto.sut.AgentSandboxPlanRequest;
 import com.hub.core.dto.sut.InferenceRunRequest;
 import com.hub.core.dto.sut.SutRegistrationRequest;
 import com.hub.core.enums.ManagedStatus;
 import com.hub.core.vo.common.PageVO;
+import com.hub.core.vo.sut.AgentSandboxPlanVO;
 import com.hub.core.vo.sut.SutConnectionVO;
 import com.hub.core.vo.sut.SutRegistrationVO;
 import com.hub.core.vo.task.TaskRunVO;
@@ -111,6 +113,22 @@ public class SutController {
     @PostMapping("/suts/{id}/test")
     public SutConnectionVO probe(@PathVariable String projectId, @PathVariable String id, HttpServletRequest request) {
         return service.probe(projectId, id, request);
+    }
+
+    /**
+     * 校验并生成开源 Agent 隔离沙箱运行清单与 agent-trace 被测登记预设。
+     *
+     * @param projectId 项目标识。
+     * @param body 沙箱规划请求。
+     * @param request 已鉴权请求。
+     * @return 清单、启动命令与登记预设。
+     */
+    @PostMapping("/suts/agent-sandbox/plan")
+    public AgentSandboxPlanVO planAgentSandbox(
+            @PathVariable String projectId,
+            @Valid @RequestBody AgentSandboxPlanRequest body,
+            HttpServletRequest request) {
+        return service.planAgentSandbox(projectId, body, request);
     }
 
     /**

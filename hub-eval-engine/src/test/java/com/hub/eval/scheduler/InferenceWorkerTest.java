@@ -297,4 +297,107 @@ class InferenceWorkerTest {
         assertThat(InferenceWorker.modeHash(hash, "[GENERATE]"))
                 .isNotEqualTo(InferenceWorker.modeHash(hash, "[STREAM]"));
     }
+
+    /** repeatN > 1 时按独立槽位指纹采样，汇总均值、标准差、pass@N、pass^N 与总计费 Token。 */
+    @Test
+    void aggregatesRepeatSamplingStabilityAndIsolatesCacheSlots() throws Exception {
+        var suites = mock(SuiteScoring.class);
+        var scoring = mock(SuiteScoring.RunScoring.class);
+        var control = mock(ControlPlaneClient.class);
+        var registry = mock(SutRegistryMapper.class);
+        var adapters = mock(SutAdapters.class);
+        var adapter = mock(SutAdapter.class);
+        var cache = mock(InferenceCache.class);
+        var checkpoints = mock(InferenceCheckpointMapper.class);
+        var results = mock(InferenceResultStore.class);
+        var credential = mock(InferenceCredentialClient.class);
+        var auth = new AuthorizationProperties();
+        auth.setInternalToken("internal-token-for-test-repeat-sampling");
+
+        var worker = new InferenceWorker(
+                control, auth, new SutExecutionProperties(), registry, adapters, cache, checkpoints, results,
+                credential, suites);
+        var target = SutRegistrationVO.builder().id("target").adapterId("test").version("v1")
+                .status(ManagedStatus.ACTIVE).endpoint(URI.create("https://example.invalid")).config(Map.of()).build();
+        when(registry.find("project", "target")).thenReturn(Optional.of(target));
+        when(adapters.require("test")).thenReturn(adapter);
+        when(adapter.canonicalConfigHash(any())).thenReturn("a".repeat(64));
+        when(suites.prepare("project", "suite", "parent")).thenReturn(scoring);
+        when(scoring.mode()).thenReturn("[]");
+        when(scoring.adapt(any())).thenAnswer(call -> call.getArgument(0));
+        when(scoring.input(any())).thenAnswer(call -> call.getArgument(0));
+        when(control.inferenceSamples(anyString(), eq("project"), eq("task"), anyString(), anyLong(), anyInt()))
+                .thenReturn(List.of(sample("s1", "A")));
+
+        var slotHashes = new ArrayList<String>();
+        var recorded = new ArrayList<InferenceSampleOutcome>();
+        when(control.observeTask(anyString(), eq("project"), eq("task"), any()))
+                .thenReturn(TaskRunVO.builder().status(TaskStatus.RUNNING).build());
+        when(checkpoints.summary("project", "task")).thenAnswer(call -> {
+            long succeeded = recorded.stream().filter(item -> item.getPrediction() != null).count();
+            long tokens = recorded.stream().mapToLong(InferenceSampleOutcome::getBilledTokens).sum();
+            return Map.of("observed", recorded.size(), "succeeded", succeeded, "tokens", tokens);
+        });
+
+        var callCounter = new AtomicInteger();
+        doAnswer(call -> {
+            InferenceSampleOutcome trial = call.getArgument(0);
+            int idx = callCounter.getAndIncrement();
+            double scoreVal = idx < 2 ? 1.0 : 0.4;
+            boolean passVal = idx < 2;
+            trial.getMetrics().put("acc", com.hub.core.vo.eval.MetricScore.builder()
+                    .metric("acc")
+                    .score(scoreVal)
+                    .rawScore(scoreVal)
+                    .passed(passVal)
+                    .reason("ok")
+                    .build());
+            return null;
+        }).when(scoring).score(any(), any());
+
+        doAnswer(call -> {
+            String slotHash = call.getArgument(2);
+            DataSample input = call.getArgument(3);
+            Consumer<InferenceSampleOutcome> accept = call.getArgument(5);
+            slotHashes.add(slotHash);
+            var pred = PredictionResult.builder()
+                    .sampleId(input.getSampleId())
+                    .sutVersion("v1")
+                    .output(Map.of("text", "ans-" + slotHashes.size()))
+                    .trace(List.of())
+                    .latencyMs(10L * slotHashes.size())
+                    .inputTokens(4L)
+                    .outputTokens(6L)
+                    .usageComplete(true)
+                    .build();
+            accept.accept(new InferenceSampleOutcome(input, SutFingerprint.sample(input), pred, null, 10L, false));
+            return null;
+        }).when(cache).execute(any(), any(), anyString(), any(), any(), any());
+
+        doAnswer(call -> {
+            recorded.add(call.getArgument(3));
+            return null;
+        }).when(results).record(any(), any(), anyString(), any());
+
+        var base = lease(1, 0);
+        var payload = new LinkedHashMap<>(base.getPayload());
+        payload.put("total", 1);
+        payload.put("repeatN", 3);
+        payload.put("suiteId", "suite");
+        payload.put("evalRunId", "parent");
+        worker.execute(new TaskLeaseVO(base.getTask(), "project", "lease", payload, 1));
+
+        assertThat(slotHashes).hasSize(3);
+        assertThat(java.util.Set.copyOf(slotHashes)).hasSize(3);
+        assertThat(recorded).hasSize(1);
+        var agg = recorded.getFirst();
+        assertThat(agg.getBilledTokens()).isEqualTo(30L);
+        assertThat(agg.getPrediction().getInputTokens()).isEqualTo(12L);
+        assertThat(agg.getPrediction().getOutputTokens()).isEqualTo(18L);
+        assertThat(agg.getPrediction().getLatencyMs()).isEqualTo(20L);
+        var metric = agg.getMetrics().get("acc");
+        assertThat(metric.getScore()).isCloseTo(0.8, org.assertj.core.api.Assertions.within(1e-9));
+        assertThat(metric.isPassed()).isFalse();
+        assertThat(metric.getReason()).contains("repeatN=3").contains("pass@3=2/3").contains("pass^3=0");
+    }
 }

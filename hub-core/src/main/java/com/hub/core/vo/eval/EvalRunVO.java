@@ -1,5 +1,6 @@
 package com.hub.core.vo.eval;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.hub.core.enums.TaskStatus;
 import java.time.OffsetDateTime;
 import java.util.List;
@@ -72,4 +73,8 @@ public class EvalRunVO {
 
     /** 评测过程没有输出数据版本，此字段沿用统一任务契约。 */
     private String outputVersionId;
+
+    /** 每条样本独立重复采样次数，未显式设置时省略。 */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private Integer repeatN;
 }

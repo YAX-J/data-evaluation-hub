@@ -56,4 +56,10 @@ public class EvalRunRequest {
     /** 仅重评接口在验证源任务后写入。 */
     @JsonInclude(JsonInclude.Include.NON_NULL)
     private String sourceEvaluationId;
+
+    /** 每条样本独立重复采样次数（1 至 10），用于评估非确定性 Agent 与模型的稳定性。 */
+    @Min(1)
+    @Max(10)
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private Integer repeatN;
 }

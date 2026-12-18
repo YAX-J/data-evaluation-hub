@@ -30,7 +30,11 @@ public class AgentTraceSutAdapter extends AbstractSutAdapter {
     /** {@inheritDoc} */
     @Override
     Map<String, Object> configProperties() {
-        return LimitedJsonPath.MAPPING_SCHEMA;
+        var properties = new LinkedHashMap<>(LimitedJsonPath.MAPPING_SCHEMA);
+        properties.put("usageMapping", RestUsageMapping.SCHEMA);
+        properties.put("authorizationMode", Map.of(
+                "type", "string", "enum", List.of("BEARER", "RAW"), "default", "BEARER"));
+        return Map.copyOf(properties);
     }
 
     /** {@inheritDoc} */
@@ -38,6 +42,8 @@ public class AgentTraceSutAdapter extends AbstractSutAdapter {
     void validate(Map<String, Object> config) {
         super.validate(config);
         validateMapping(config);
+        RestUsageMapping.validate(config);
+        rest.authorizationFormat(config);
     }
 
     /** {@inheritDoc} */
@@ -45,8 +51,8 @@ public class AgentTraceSutAdapter extends AbstractSutAdapter {
     public PredictionResult predict(DataSample sample, SutConfig config, Supplier<byte[]> credential) {
         long started = System.nanoTime();
         var response = rest.invoke(sample, config, credential);
-        var output = new LinkedHashMap<>(LimitedJsonPath.object(
-                response, text(config.getParameters(), "responsePath")));
+        var selected = LimitedJsonPath.object(response, text(config.getParameters(), "responsePath"));
+        var output = new LinkedHashMap<>(selected);
         var trace = new ArrayList<Map<String, Object>>();
         append(trace, response.getOrDefault("trace", output.remove("trace")));
         append(trace, response.getOrDefault("tool_calls", output.remove("tool_calls")));
@@ -59,13 +65,25 @@ public class AgentTraceSutAdapter extends AbstractSutAdapter {
             output.put("retrieved_contexts", contexts);
         }
 
-        return PredictionResult.builder()
+        var prediction = PredictionResult.builder()
                 .sampleId(sample.getSampleId())
                 .sutVersion(config.getSutVersion())
                 .output(output)
                 .latencyMs(elapsed(started))
-                .trace(trace)
-                .build();
+                .trace(trace);
+        if (config.getParameters().get("usageMapping") instanceof Map<?, ?> paths) {
+            String inPath = String.valueOf(paths.get("inputTokens"));
+            String outPath = String.valueOf(paths.get("outputTokens"));
+            Map<String, Object> usageSource = selected;
+            if (LimitedJsonPath.optional(selected, inPath) == null
+                    && LimitedJsonPath.optional(selected, outPath) == null
+                    && (LimitedJsonPath.optional(response, inPath) != null
+                        || LimitedJsonPath.optional(response, outPath) != null)) {
+                usageSource = response;
+            }
+            RestUsageMapping.apply(paths, usageSource, prediction);
+        }
+        return prediction.build();
     }
 
     /**

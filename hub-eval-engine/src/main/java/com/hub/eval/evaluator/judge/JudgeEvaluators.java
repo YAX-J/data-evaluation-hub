@@ -170,11 +170,16 @@ public class JudgeEvaluators {
         String model = cache == null ? null : models.fingerprint(alias);
         if (model != null) {
             // 仅绑定单次裁判调用真正依赖的量表、模型与有序输入，不受外层聚合权重变化影响。
-            var identity = List.of(pair ? "pairwise" : "pointwise", rubricId, version, alias, model,
+            var identity = new ArrayList<String>(11);
+            identity.addAll(List.of(pair ? "pairwise" : "pointwise", rubricId, version, alias, model,
                     SutFingerprint.hash(system),
                     SutFingerprint.sample(sample), SutFingerprint.hash(left.getOutput()),
-                    pair ? SutFingerprint.hash(right.getOutput()) : "");
-            return cache.resolve(context.getProjectId(), identity,
+                    pair ? SutFingerprint.hash(right.getOutput()) : ""));
+            if (!left.getTrace().isEmpty() || (pair && !right.getTrace().isEmpty())) {
+                identity.add(SutFingerprint.hash(summarizeTrace(left.getTrace())));
+                identity.add(pair ? SutFingerprint.hash(summarizeTrace(right.getTrace())) : "");
+            }
+            return cache.resolve(context.getProjectId(), List.copyOf(identity),
                     () -> invoke(alias, context, system, request, pair, billing));
         }
         return invoke(alias, context, system, request, pair, billing);
@@ -321,12 +326,70 @@ public class JudgeEvaluators {
         data.put("reference", payload.get("reference"));
         data.put("left", response(left));
         data.put("leftContexts", left.getOutput().get("retrieved_contexts"));
+        if (!left.getTrace().isEmpty()) {
+            data.put("leftTrace", summarizeTrace(left.getTrace()));
+        }
         if (right != null) {
             data.put("right", response(right));
             data.put("rightContexts", right.getOutput().get("retrieved_contexts"));
+            if (!right.getTrace().isEmpty()) {
+                data.put("rightTrace", summarizeTrace(right.getTrace()));
+            }
         }
         data.put("contexts", payload.get("context_chunks"));
         return data;
+    }
+
+    /**
+     * 仅提取有界工具名与状态摘要供裁判核对，过滤原始返回值、模型版本与潜在敏感参数。
+     *
+     * @param trace 原始调用轨迹。
+     * @return 有界脱敏轨迹摘要。
+     */
+    private List<Map<String, Object>> summarizeTrace(List<Map<String, Object>> trace) {
+        var summary = new ArrayList<Map<String, Object>>();
+        int limit = Math.min(16, trace.size());
+        for (int index = 0; index < limit; index++) {
+            var step = trace.get(index);
+            if (step == null) {
+                continue;
+            }
+            String tool = extractToolName(step);
+            boolean failed = "error".equalsIgnoreCase(String.valueOf(step.get("status")))
+                    || "failed".equalsIgnoreCase(String.valueOf(step.get("status")))
+                    || Boolean.FALSE.equals(step.get("success"))
+                    || (step.get("error") instanceof String err && !err.isBlank());
+            var item = new LinkedHashMap<String, Object>();
+            item.put("step", index + 1);
+            item.put("tool", tool);
+            item.put("status", failed ? "error" : "ok");
+            summary.add(item);
+        }
+        if (trace.size() > limit) {
+            summary.add(Map.of("truncatedSteps", trace.size() - limit));
+        }
+        return summary;
+    }
+
+    /**
+     * 提取工具步骤中的规范名称并裁剪长度。
+     *
+     * @param step 单步轨迹。
+     * @return 安全工具标识。
+     */
+    private String extractToolName(Map<String, Object> step) {
+        Object candidate = step.get("name");
+        if (candidate == null) {
+            candidate = step.get("tool");
+        }
+        if (candidate == null) {
+            candidate = step.get("tool_name");
+        }
+        if (candidate == null && step.get("function") instanceof Map<?, ?> fn) {
+            candidate = fn.get("name");
+        }
+        String text = candidate instanceof String value && !value.isBlank() ? value.strip() : "unknown";
+        return text.length() <= 128 ? text : text.substring(0, 128);
     }
 
     /**

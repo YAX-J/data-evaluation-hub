@@ -1,10 +1,7 @@
 package com.hub.eval.service.sut;
 
-import com.hub.core.enums.SutCapability;
-import com.hub.core.spi.registry.PluginDescriptorProvider;
-import java.util.Set;
-import java.util.List;
 import com.hub.clients.controlplane.ControlPlaneClient;
+import com.hub.core.dto.sut.AgentSandboxPlanRequest;
 import com.hub.core.dto.sut.InferenceRunRequest;
 import com.hub.core.dto.sut.InferenceSubmission;
 import com.hub.core.dto.sut.SutConfig;
@@ -14,10 +11,13 @@ import com.hub.core.enums.ErrorCode;
 import com.hub.core.enums.ManagedStatus;
 import com.hub.core.enums.Permission;
 import com.hub.core.enums.PluginKind;
+import com.hub.core.enums.SutCapability;
 import com.hub.core.exception.HubException;
+import com.hub.core.spi.registry.PluginDescriptorProvider;
 import com.hub.core.vo.common.PageVO;
-import com.hub.core.vo.sut.SutRegistrationVO;
+import com.hub.core.vo.sut.AgentSandboxPlanVO;
 import com.hub.core.vo.sut.SutConnectionVO;
+import com.hub.core.vo.sut.SutRegistrationVO;
 import com.hub.core.vo.task.TaskRunVO;
 import com.hub.eval.mapper.sut.SutRegistryMapper;
 import com.hub.eval.scheduler.InferenceRateLimiter;
@@ -29,6 +29,12 @@ import com.hub.infra.security.AuthorizationProperties;
 import com.hub.infra.security.ProjectAuthorizationFilter;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
+import java.net.URI;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.annotation.Profile;
@@ -42,6 +48,10 @@ import org.springframework.validation.annotation.Validated;
 @Validated
 @RequiredArgsConstructor
 public class SutRegistryService {
+
+    /** 沙箱启动命令与仓库地址禁止出现的复合 Shell 元字符。 */
+    private static final List<String> FORBIDDEN_SHELL_TOKENS = List.of(
+            "&&", "||", ";", "|", "`", "$(", ">", "<", "\n", "\r", "\0");
 
     /** 项目级版本仓库。 */
     private final SutRegistryMapper registry;
@@ -179,6 +189,204 @@ public class SutRegistryService {
         adapters.validate(target.getAdapterId(), config);
         rateLimiter.acquire(project, id);
         return endpoints.probe(config, adapters.require(target.getAdapterId()) instanceof GrpcSutAdapter);
+    }
+
+    /**
+     * 校验开源 Agent 仓库、入口和代理限额，生成隔离沙箱运行清单及 agent-trace SUT 注册预设。
+     *
+     * @param project 项目标识。
+     * @param body 沙箱规划请求。
+     * @param http 当前已鉴权请求。
+     * @return 清单文本、启动命令与被测登记预设。
+     */
+    public AgentSandboxPlanVO planAgentSandbox(
+            String project, @Valid AgentSandboxPlanRequest body, HttpServletRequest http) {
+        ProjectAuthorizationFilter.require(http, project, Permission.SUT_WRITE);
+
+        String name = body.getName().strip();
+        String commitSha = body.getCommitSha().strip();
+        String repoUrl = validateGitRepoUrl(body.getRepoUrl());
+        String entryType = body.getEntryType().strip();
+        String entry = validateSandboxEntry(entryType, body.getEntry());
+        String upstreamUrl = validateHttpEndpoint(body.getUpstreamUrl(), "上游模型端点格式不合法");
+        String model = body.getModel().strip();
+        if (!model.matches("[A-Za-z0-9._:/-]+")) {
+            throw new HubException(ErrorCode.INVALID_ARGUMENT, "模型名称包含非法字符");
+        }
+        String ociRuntime = body.getOciRuntime() == null ? "default" : body.getOciRuntime().strip();
+        if (!Set.of("default", "runsc").contains(ociRuntime)) {
+            throw new HubException(ErrorCode.INVALID_ARGUMENT, "容器运行时仅支持 default 或 runsc");
+        }
+        int hostPort = body.getHostPort();
+        String memory = body.getMemoryMb() + "m";
+
+        String manifestYaml = String.join("\n",
+                "name: " + name,
+                "repo: \"" + repoUrl + "\"",
+                "commitSha: \"" + commitSha + "\"",
+                "",
+                "runtime:",
+                "  entryType: " + entryType,
+                "  entry: \"" + entry.replace("\"", "\\\"") + "\"",
+                "  baseImage: \"python:3.12-slim\"",
+                "  port: 8080",
+                "  healthPath: \"/health\"",
+                "  sampleTimeoutSeconds: " + body.getSampleTimeoutSeconds(),
+                "  ociRuntime: " + ociRuntime,
+                "",
+                "resources:",
+                String.format(Locale.ROOT, "  cpus: \"%.2f\"", body.getCpus()),
+                "  memory: \"" + memory + "\"",
+                "  pidsLimit: 128",
+                "  ttlMinutes: 30",
+                "",
+                "llmProxy:",
+                "  upstreamUrl: \"" + upstreamUrl + "\"",
+                "  model: \"" + model + "\"",
+                "  maxCallsPerSample: " + body.getMaxCallsPerSample(),
+                "  maxTokensPerSample: " + body.getMaxTokensPerSample(),
+                "");
+
+        String launchCommand = "pwsh -File scripts/agent-sandbox/Invoke-AgentSandboxEval.ps1"
+                + " -ManifestPath ./hub-agent-sandbox.yaml -HostPort " + hostPort + " -ServeMinutes 30";
+        String privateOriginFlag = "HUB_SUT_ALLOWED_PRIVATE_ORIGINS=http://127.0.0.1:" + hostPort;
+
+        var usageMapping = new LinkedHashMap<String, Object>();
+        usageMapping.put("inputTokens", "$.usage.inputTokens");
+        usageMapping.put("outputTokens", "$.usage.outputTokens");
+        usageMapping.put("totalTokens", "$.usage.totalTokens");
+        usageMapping.put("usageComplete", "$.usage.usageComplete");
+
+        var sutRequest = new SutRegistrationRequest();
+        sutRequest.setName(name);
+        sutRequest.setVersion(commitSha);
+        sutRequest.setAdapterId("agent-trace");
+        sutRequest.setEndpoint(URI.create("http://127.0.0.1:" + hostPort + "/predict"));
+        sutRequest.setConfig(Map.of("usageMapping", Map.copyOf(usageMapping)));
+
+        return AgentSandboxPlanVO.builder()
+                .manifestYaml(manifestYaml)
+                .launchCommand(launchCommand)
+                .privateOriginFlag(privateOriginFlag)
+                .sutRegistration(sutRequest)
+                .build();
+    }
+
+    /**
+     * 校验受控 Git 仓库地址，阻断参数注入、空白与非 HTTP(S)/SSH 协议。
+     *
+     * @param raw 原始仓库地址。
+     * @return 规范化仓库地址。
+     */
+    private static String validateGitRepoUrl(String raw) {
+        if (raw == null) {
+            throw new HubException(ErrorCode.INVALID_ARGUMENT, "沙箱仓库地址格式不合法");
+        }
+        String trimmed = raw.strip();
+        if (trimmed.isEmpty() || trimmed.startsWith("-") || containsWhitespaceOrShellToken(trimmed)
+                || trimmed.contains("\"") || trimmed.contains("'")) {
+            throw new HubException(ErrorCode.INVALID_ARGUMENT, "沙箱仓库地址格式不合法");
+        }
+        return validateSchemeHost(trimmed, Set.of("https", "http", "ssh"), "沙箱仓库地址格式不合法");
+    }
+
+    /**
+     * 校验 HTTP(S) 上游代理目标地址。
+     *
+     * @param raw 原始 URL。
+     * @param message 错误提示文案。
+     * @return 规范化 URL。
+     */
+    private static String validateHttpEndpoint(String raw, String message) {
+        if (raw == null) {
+            throw new HubException(ErrorCode.INVALID_ARGUMENT, message);
+        }
+        String trimmed = raw.strip();
+        if (trimmed.isEmpty() || containsWhitespaceOrShellToken(trimmed)
+                || trimmed.contains("\"") || trimmed.contains("'")) {
+            throw new HubException(ErrorCode.INVALID_ARGUMENT, message);
+        }
+        return validateSchemeHost(trimmed, Set.of("https", "http"), message);
+    }
+
+    /**
+     * 使用 URI 解析校验协议与非空主机名。
+     *
+     * @param value 待校验 URL。
+     * @param allowedSchemes 允许的协议集合。
+     * @param message 错误提示文案。
+     * @return 原始通过校验的地址。
+     */
+    private static String validateSchemeHost(String value, Set<String> allowedSchemes, String message) {
+        try {
+            URI uri = URI.create(value);
+            String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase(Locale.ROOT);
+            if (!allowedSchemes.contains(scheme) || uri.getHost() == null || uri.getHost().isBlank()) {
+                throw new HubException(ErrorCode.INVALID_ARGUMENT, message);
+            }
+            return value;
+        } catch (IllegalArgumentException exception) {
+            throw new HubException(ErrorCode.INVALID_ARGUMENT, message);
+        }
+    }
+
+    /**
+     * 校验沙箱容器入口：python-callable 强制 module:func，命令行模式拒绝任何复合 Shell 控制符与未闭合引号。
+     *
+     * @param entryType 入口模式。
+     * @param rawEntry 原始入口声明。
+     * @return 去首尾空白后的安全入口字符串。
+     */
+    private static String validateSandboxEntry(String entryType, String rawEntry) {
+        if (rawEntry == null || rawEntry.isBlank()) {
+            throw new HubException(ErrorCode.INVALID_ARGUMENT, "沙箱运行入口不能为空");
+        }
+        String entry = rawEntry.strip();
+        if ("python-callable".equals(entryType)) {
+            if (!entry.matches("[A-Za-z_][A-Za-z0-9_.]*:[A-Za-z_][A-Za-z0-9_]*")) {
+                throw new HubException(ErrorCode.INVALID_ARGUMENT, "Python 入口须符合 module.path:callable 格式");
+            }
+            return entry;
+        }
+        for (String token : FORBIDDEN_SHELL_TOKENS) {
+            if (entry.contains(token)) {
+                throw new HubException(ErrorCode.INVALID_ARGUMENT, "启动命令禁止包含管道、重定向或复合 Shell 控制符");
+            }
+        }
+        boolean singleOpen = false;
+        boolean doubleOpen = false;
+        for (int index = 0; index < entry.length(); index++) {
+            char ch = entry.charAt(index);
+            if (ch == '\'' && !doubleOpen) {
+                singleOpen = !singleOpen;
+            } else if (ch == '"' && !singleOpen) {
+                doubleOpen = !doubleOpen;
+            }
+        }
+        if (singleOpen || doubleOpen) {
+            throw new HubException(ErrorCode.INVALID_ARGUMENT, "启动命令存在未闭合的引号");
+        }
+        return entry;
+    }
+
+    /**
+     * 判断文本是否包含任何空白字符或禁用 Shell 片段。
+     *
+     * @param text 待检文本。
+     * @return 包含非法字符时返回 true。
+     */
+    private static boolean containsWhitespaceOrShellToken(String text) {
+        for (int index = 0; index < text.length(); index++) {
+            if (Character.isWhitespace(text.charAt(index))) {
+                return true;
+            }
+        }
+        for (String token : FORBIDDEN_SHELL_TOKENS) {
+            if (text.contains(token)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

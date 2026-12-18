@@ -491,6 +491,7 @@ export const suiteSchema = z.object({
 export const evalTaskSchema = runSchema.extend({
   commitSha: z.string().nullish(),
   performanceMode: z.boolean().optional(),
+  repeatN: z.number().int().min(1).max(10).optional(),
   tokenBudget: count.optional(),
   actualTokens: count.optional(),
   overageTokens: count.optional(),
@@ -949,6 +950,32 @@ export const createSutSchema = sutSchema
     credentialRef: z.string().trim().min(1).optional(),
   });
 
+export const agentSandboxPlanRequestSchema = z.object({
+  name: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/),
+  repoUrl: z.string().trim().min(1).max(512),
+  commitSha: z.string().regex(/^[0-9a-f]{40}$/),
+  entryType: z.enum(['http', 'python-callable', 'cli']).default('python-callable'),
+  entry: z.string().trim().min(1).max(512),
+  hostPort: z.number().int().min(1024).max(65535).default(18090),
+  upstreamUrl: z.string().trim().min(1).max(512),
+  model: z.string().trim().min(1).max(128),
+  maxCallsPerSample: z.number().int().min(1).max(100).default(15),
+  maxTokensPerSample: z.number().int().min(64).max(500000).default(32000),
+  cpus: z.number().min(0.25).max(16).default(2),
+  memoryMb: z.number().int().min(256).max(16384).default(2048),
+  sampleTimeoutSeconds: z.number().int().min(1).max(600).default(120),
+  ociRuntime: z.enum(['default', 'runsc']).default('default'),
+});
+
+export const agentSandboxPlanSchema = z.object({
+  manifestYaml: z.string().min(1),
+  launchCommand: z.string().min(1),
+  privateOriginFlag: z.string().min(1),
+  sutRegistration: createSutSchema.extend({
+    credentialRef: z.string().trim().min(1).nullish(),
+  }),
+});
+
 export const createSuiteSchema = suiteSchema.omit({ id: true, createdAt: true }).extend({
   name: z.string().trim().min(1),
   evaluatorIds: z.array(id).min(1),
@@ -978,6 +1005,7 @@ export const createEvalSchema = z.object({
   samplingRate: z.number().min(0.01).max(1),
   tokenBudget: z.number().int().positive(),
   performanceMode: z.boolean().optional(),
+  repeatN: z.number().int().min(1).max(10).optional(),
   commitSha: z
     .string()
     .regex(/^([a-f0-9]{40}|[a-f0-9]{64})$/)
@@ -1012,6 +1040,10 @@ export type DatasetVersion = z.infer<typeof versionSchema>;
 export type Pipeline = z.infer<typeof pipelineSchema>;
 
 export type Sut = z.infer<typeof sutSchema>;
+
+export type AgentSandboxPlanRequest = z.infer<typeof agentSandboxPlanRequestSchema>;
+
+export type AgentSandboxPlan = z.infer<typeof agentSandboxPlanSchema>;
 
 export type Suite = z.infer<typeof suiteSchema>;
 
@@ -1121,6 +1153,8 @@ export const schemas = {
   CreateProject: createProjectSchema,
   CreateDataset: createDatasetSchema,
   CreateSut: createSutSchema,
+  AgentSandboxPlanRequest: agentSandboxPlanRequestSchema,
+  AgentSandboxPlan: agentSandboxPlanSchema,
   CreateSuite: createSuiteSchema,
   SavePipeline: createPipelineSchema,
   CreateGate: createGateSchema,

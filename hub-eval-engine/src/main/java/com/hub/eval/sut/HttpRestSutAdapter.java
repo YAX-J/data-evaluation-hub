@@ -114,7 +114,7 @@ public class HttpRestSutAdapter extends AbstractSutAdapter {
      * @return 已验证安全边界的原始 JSON 响应。
      */
     Map<String, Object> invoke(DataSample sample, SutConfig config, Supplier<byte[]> credential) {
-        return invoke(sample, config, credential, AuthorizationFormat.BEARER);
+        return invoke(sample, config, credential, authorizationFormat(config.getParameters()));
     }
 
     /**
@@ -138,7 +138,7 @@ public class HttpRestSutAdapter extends AbstractSutAdapter {
      * @param parameters 固定配置。
      * @return 已校验的鉴权格式。
      */
-    private AuthorizationFormat authorizationFormat(Map<String, Object> parameters) {
+    AuthorizationFormat authorizationFormat(Map<String, Object> parameters) {
         return switch (text(parameters, "authorizationMode")) {
             case null -> AuthorizationFormat.BEARER;
             case "BEARER" -> AuthorizationFormat.BEARER;

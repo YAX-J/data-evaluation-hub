@@ -295,6 +295,7 @@ public class EvaluationService {
                 child.setTokenBudget(body.getTokenBudget());
                 child.setPerformanceMode(body.isPerformanceMode());
                 child.setCommitSha(body.getCommitSha());
+                child.setRepeatN(body.getRepeatN());
                 // 远程请求结果不确定时，重放使用原子任务键并补齐本地关联。
                 var accepted = suts.submitBound(project, childKey(run.getId(), target),
                         child, suite.getId(), run.getId(), percent, http);
@@ -555,7 +556,8 @@ public class EvaluationService {
                 .error(incomplete ? run.getSubmissionError()
                         : children.stream().map(TaskRunVO::getError).filter(Objects::nonNull).findFirst().orElse(null))
                 .updatedAt(children.stream().map(TaskRunVO::getUpdatedAt).filter(Objects::nonNull)
-                        .max(OffsetDateTime::compareTo).orElse(run.getCreatedAt())).build();
+                        .max(OffsetDateTime::compareTo).orElse(run.getCreatedAt()))
+                .repeatN(body.getRepeatN()).build();
     }
 
     /**
@@ -638,6 +640,9 @@ public class EvaluationService {
         var fields = new LinkedHashMap<String, Object>();
         if (body.getSourceEvaluationId() != null) {
             fields.put("sourceEvaluationId", body.getSourceEvaluationId());
+        }
+        if (body.getRepeatN() != null && body.getRepeatN() > 1) {
+            fields.put("repeatN", body.getRepeatN());
         }
         if (body.getCommitSha() != null) {
             fields.put("commitSha", body.getCommitSha());

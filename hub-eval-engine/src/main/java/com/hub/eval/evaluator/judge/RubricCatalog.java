@@ -21,7 +21,8 @@ public class RubricCatalog {
     private static final Map<String, String> BUILT_INS = Map.of(
             "context-relevance", "衡量检索上下文与问题的相关性。无关、冲突或冗余材料应扣分。",
             "faithfulness", "检查每个可验证断言是否由检索上下文支持。无依据或矛盾的断言应扣分。",
-            "answer-completeness", "检查答案是否覆盖问题的全部要求及参考答案的关键点。");
+            "answer-completeness", "检查答案是否覆盖问题的全部要求及参考答案的关键点。",
+            "agent-task-completion", "结合问题、参考预期、最终回复与工具轨迹摘要，检查 Agent 是否通过真实有效的工具步骤完成任务；编造未执行工具结果、错误步骤未恢复或无效循环应扣分。");
 
     /** 项目量表仓库使用评测服务专用数据库。 */
     private final ObjectProvider<NamedParameterJdbcTemplate> jdbc;

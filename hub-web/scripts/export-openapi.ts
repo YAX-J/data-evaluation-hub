@@ -638,6 +638,14 @@ const operations: Operation[] = [
     permission: 'SUT_WRITE',
   },
   {
+    method: 'post',
+    path: '/projects/{projectId}/suts/agent-sandbox/plan',
+    summary: '校验开源 Agent 仓库与限额并生成隔离沙箱运行清单与 SUT 注册预设',
+    response: 'AgentSandboxPlan',
+    body: 'AgentSandboxPlanRequest',
+    permission: 'SUT_WRITE',
+  },
+  {
     method: 'get',
     path: '/projects/{projectId}/suites',
     summary: '分页读取不可变评测套件',
@@ -979,6 +987,7 @@ const extras = {
     concurrency: z.number().int().min(1).max(32).default(8),
     tokenBudget: z.number().int().positive(),
     performanceMode: z.boolean().optional(),
+    repeatN: z.number().int().min(1).max(10).optional(),
     commitSha: z
       .string()
       .regex(/^([a-f0-9]{40}|[a-f0-9]{64})$/)
