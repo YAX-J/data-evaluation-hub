@@ -249,7 +249,7 @@ public class SutRegistryService {
 
         String launchCommand = "pwsh -File scripts/agent-sandbox/Invoke-AgentSandboxEval.ps1"
                 + " -ManifestPath ./hub-agent-sandbox.yaml -HostPort " + hostPort + " -ServeMinutes 30";
-        String privateOriginFlag = "HUB_SUT_ALLOWED_PRIVATE_ORIGINS=http://127.0.0.1:" + hostPort;
+        String privateOriginFlag = "HUB_INFERENCE_PRIVATE_ORIGINS=http://127.0.0.1:" + hostPort;
 
         var usageMapping = new LinkedHashMap<String, Object>();
         usageMapping.put("inputTokens", "$.usage.inputTokens");

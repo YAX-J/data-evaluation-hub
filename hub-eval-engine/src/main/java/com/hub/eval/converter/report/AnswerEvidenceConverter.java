@@ -62,13 +62,29 @@ public final class AnswerEvidenceConverter {
                 .answerable(gold.path("answerable").isBoolean() ? gold.get("answerable").booleanValue() : null)
                 .expectedAnswer(gold.path("expectedAnswer").asText("")).refusals(texts(gold.path("refusals")))
                 .absentTitles(texts(gold.path("absentTitles")))
-                .sources(sources).answer(output.path("answer").isTextual() ? output.get("answer").textValue() : "")
+                .sources(sources).answer(answer(output))
                 .doneReason(output.path("doneReason").asText(""))
                 .evidenceSufficient(output.path("evidenceSufficient").isBoolean()
                         ? output.get("evidenceSufficient").booleanValue() : null)
                 .citations(citations).scores(scores).reasons(reasons)
                 .errorCode(error.matches("[A-Z0-9_]{0,80}") ? error : "INFERENCE_ERROR")
                 .answerFingerprint(fingerprint).build();
+    }
+
+    /**
+     * 优先保留问答服务的正文，缺失时读取沙箱等适配器的标准文本。禁止把轨迹或整个输出当成回答。
+     *
+     * @param output 预测输出对象。
+     * @return 原始回答文本，无有效正文时返回空串。
+     */
+    public static String answer(JsonNode output) {
+        for (String field : List.of("answer", "text")) {
+            var value = output.path(field);
+            if (value.isTextual() && !value.textValue().isBlank()) {
+                return value.textValue();
+            }
+        }
+        return "";
     }
 
     /**
@@ -86,7 +102,7 @@ public final class AnswerEvidenceConverter {
             JsonNode row, JsonNode output) {
         return SutFingerprint.hash(List.of(project, task, sut, sample,
                 row.path("dataset_version_id").asText(), row.path("sample_hash").asText(),
-                output.path("answer"), output.path("doneReason"), output.path("evidenceSufficient"),
+                answer(output), output.path("doneReason"), output.path("evidenceSufficient"),
                 output.path("citations")));
     }
 

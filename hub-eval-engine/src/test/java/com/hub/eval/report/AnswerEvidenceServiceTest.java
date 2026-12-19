@@ -216,6 +216,70 @@ class AnswerEvidenceServiceTest {
         verify(store).append(eq("p"), eq("task"), eq("sut"), eq("q"), eq(2), eq("real"), any(), eq(review));
     }
 
+    /**
+     * 重放沙箱只存 text 的历史断点，验证页面接口返回原文，且轨迹、计量和跟踪信息不进入正文。
+     *
+     * @throws Exception 控制器请求或响应解析失败。
+     */
+    @Test
+    void displaysAgentTextWithoutExposingTraceAndRejectsStaleReview() throws Exception {
+        String answer = "{\n  \"city\": \"Beijing\", \"temp_c\": -1.2\n}";
+        observeAgent(Map.of("text", answer, "llmCalls", 2, "usage", Map.of("totalTokens", 404)));
+        var response = MockMvcBuilders.standaloneSetup(new AnswerEvidenceController(service)).build()
+                .perform(get("/api/v1/projects/p/evaluations/task/evidence")
+                        .param("sutId", "sut").param("sampleId", "q").header("Cookie", "fixture")
+                        .requestAttr("hub.authorizedProject", "p")
+                        .requestAttr("hub.authorizedPermission", Permission.PROJECT_READ))
+                .andExpect(status().isOk()).andExpect(header().string("Cache-Control", "no-store"))
+                .andReturn().getResponse();
+        var evidence = json.readTree(response.getContentAsByteArray());
+        assertThat(evidence.required("answer").textValue()).isEqualTo(answer);
+        assertThat(evidence.toString()).doesNotContain("hidden", "llmCalls", "totalTokens", "trace");
+        var review = opinion(evidence.required("answerFingerprint").textValue());
+        submit(review);
+        observeAgent(Map.of("text", "新回答"));
+        assertThatThrownBy(() -> submit(review)).hasMessageContaining("答案已变化");
+    }
+
+    /** 同时存在两个字段时保留原问答正文和复核指纹，空白正文才回退到有效文本。 */
+    @Test
+    void preservesExplicitAnswerAndItsReviewIdentity() {
+        observeAgent(Map.of("answer", "原文"));
+        var original = service.evidence("p", "task", "sut", "q", http);
+        observeAgent(Map.of("answer", "原文", "text", "其他文本"));
+        var current = service.evidence("p", "task", "sut", "q", http);
+        assertThat(current.getAnswer()).isEqualTo("原文");
+        assertThat(current.getAnswerFingerprint()).isEqualTo(original.getAnswerFingerprint());
+        observeAgent(Map.of("answer", "  ", "text", " 回答\n"));
+        assertThat(service.evidence("p", "task", "sut", "q", http).getAnswer()).isEqualTo(" 回答\n");
+    }
+
+    /** 工具调用、空值、空白和结构化对象都不构成可复核的最终回答。 */
+    @Test
+    void rejectsTraceOnlyAndMalformedAnswers() {
+        for (var output : List.of(Map.of(), Map.of("text", json.nullNode()), Map.of("text", "\n "),
+                Map.of("text", Map.of("secret", "hidden")), Map.of("text", 1))) {
+            observeAgent(output);
+            var evidence = service.evidence("p", "task", "sut", "q", http);
+            assertThat(evidence.getAnswer()).isEmpty();
+            var review = opinion(evidence.getAnswerFingerprint());
+            assertThatThrownBy(() -> submit(review)).hasMessageContaining("没有回答");
+            http.setAttribute("hub.authorizedPermission", Permission.PROJECT_READ);
+        }
+    }
+
+    /**
+     * 模拟已经保存工具轨迹的沙箱断点。
+     *
+     * @param output 待投影的预测输出。
+     */
+    private void observeAgent(Map<?, ?> output) {
+        var prediction = json.valueToTree(Map.of("output", output, "trace", List.of(Map.of("name", "hidden"))));
+        when(store.observation("p", "task", "sut", "q")).thenReturn(json.valueToTree(Map.of(
+                "sample_id", "q", "dataset_version_id", "v1", "target_id", "sut",
+                "prediction_json", prediction.toString(), "revision", 2)).toString());
+    }
+
     /** 失败调用不允许复核，不回显上游任意错误正文。 */
     @Test
     void isolatesCallFailure() {

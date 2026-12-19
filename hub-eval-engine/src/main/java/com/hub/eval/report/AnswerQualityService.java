@@ -147,7 +147,7 @@ public class AnswerQualityService {
         if (!row.path("error_code").asText("").isEmpty()) {
             return "ERROR";
         }
-        if (!output.path("answer").isTextual() || output.path("answer").asText().isBlank()) {
+        if (AnswerEvidenceConverter.answer(output).isBlank()) {
             return "UNKNOWN";
         }
         return switch (output.path("doneReason").asText()) {

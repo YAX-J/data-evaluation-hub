@@ -44,7 +44,7 @@ class AgentSandboxPlanTest {
                 .contains("ociRuntime: runsc")
                 .contains("maxCallsPerSample: 12");
         assertThat(plan.getLaunchCommand()).contains("-HostPort 18095").contains("-ServeMinutes 30");
-        assertThat(plan.getPrivateOriginFlag()).isEqualTo("HUB_SUT_ALLOWED_PRIVATE_ORIGINS=http://127.0.0.1:18095");
+        assertThat(plan.getPrivateOriginFlag()).isEqualTo("HUB_INFERENCE_PRIVATE_ORIGINS=http://127.0.0.1:18095");
         assertThat(plan.getSutRegistration().getAdapterId()).isEqualTo("agent-trace");
         assertThat(plan.getSutRegistration().getVersion()).isEqualTo(req.getCommitSha());
         assertThat(plan.getSutRegistration().getEndpoint()).hasToString("http://127.0.0.1:18095/predict");

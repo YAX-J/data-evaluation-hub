@@ -66,6 +66,8 @@ class ProxyConfig:
     max_calls_per_sample: int = 15
     max_tokens_per_sample: int = 32000
     upstream_timeout_seconds: float = 90.0
+    agent_bridge_url: str | None = None
+    agent_timeout_seconds: float = 135.0
 
 
 class LlmProxyState:
@@ -213,6 +215,43 @@ class LlmProxyState:
         except (urllib.error.URLError, TimeoutError, OSError):
             return 502, b'{"error":{"code":"UPSTREAM_UNREACHABLE"}}'
 
+    def check_agent_health(self) -> tuple[int, dict[str, Any]]:
+        if not self.config.agent_bridge_url:
+            return 200, {"status": "UP"}
+        target = self.config.agent_bridge_url.rstrip("/") + "/health"
+        req = urllib.request.Request(target, headers={"Accept": "application/json"}, method="GET")
+        try:
+            with self._opener.open(req, timeout=3.0) as resp:
+                body = json.loads(resp.read(65536).decode("utf-8"))
+                if resp.status == 200 and isinstance(body, dict) and body.get("status") == "UP":
+                    return 200, {"status": "UP"}
+        except (urllib.error.URLError, TimeoutError, OSError, ValueError):
+            pass
+        return 503, {"status": "STARTING"}
+
+    def forward_agent_predict(self, raw_body: bytes) -> tuple[int, bytes]:
+        if not self.config.agent_bridge_url:
+            return 404, b'{"error":"AGENT_BRIDGE_NOT_CONFIGURED"}'
+        target = self.config.agent_bridge_url.rstrip("/") + "/predict"
+        req = urllib.request.Request(
+            target,
+            data=raw_body,
+            headers={"Content-Type": "application/json; charset=utf-8", "Accept": "application/json"},
+            method="POST",
+        )
+        try:
+            with self._opener.open(req, timeout=self.config.agent_timeout_seconds) as resp:
+                body = resp.read(MAX_RESPONSE_BYTES + 1)
+                if len(body) > MAX_RESPONSE_BYTES:
+                    return 502, b'{"error":"AGENT_RESPONSE_TOO_LARGE"}'
+                return resp.status, body
+        except urllib.error.HTTPError as err:
+            err_body = err.read(65536) if err.fp else b'{"error":"AGENT_HTTP_ERROR"}'
+            err.close()
+            return err.code, err_body or b'{"error":"AGENT_HTTP_ERROR"}'
+        except (urllib.error.URLError, TimeoutError, OSError):
+            return 502, b'{"error":"AGENT_UNREACHABLE"}'
+
     def _get_or_create(self, sample_id: str) -> SampleLedger:
         if sample_id in self._ledgers:
             self._ledgers.move_to_end(sample_id)
@@ -236,7 +275,8 @@ def create_proxy_server(host: str, port: int, state: LlmProxyState) -> Threading
 
         def do_GET(self) -> None:  # noqa: N802
             if self.path == "/health":
-                self._send_json(200, {"status": "UP"})
+                code, payload = state.check_agent_health()
+                self._send_json(code, payload)
                 return
             match = USAGE_PATH_RE.fullmatch(self.path)
             if match:
@@ -258,6 +298,22 @@ def create_proxy_server(host: str, port: int, state: LlmProxyState) -> Threading
             self._send_json(200, state.read_usage(match.group(1), pop=True))
 
         def do_POST(self) -> None:  # noqa: N802
+            if self.path == "/predict" and state.config.agent_bridge_url:
+                length = int(self.headers.get("Content-Length") or "-1")
+                if length <= 0 or length > MAX_REQUEST_BYTES:
+                    self._send_json(413, {"error": "PAYLOAD_TOO_LARGE"})
+                    return
+                raw_req = self.rfile.read(length)
+                status, resp_bytes = state.forward_agent_predict(raw_req)
+                if (
+                    state.config.upstream_api_key
+                    and state.config.upstream_api_key.encode("utf-8") in resp_bytes
+                ):
+                    self._send_json(502, {"error": {"code": "SECRET_ECHO_BLOCKED"}})
+                    return
+                self._send_raw(status, resp_bytes)
+                return
+
             sample_id: str | None = None
             match = SAMPLE_PATH_RE.fullmatch(self.path)
             if match:
@@ -332,6 +388,8 @@ def main() -> int:
         allowed_model=os.environ.get("HUB_LLM_ALLOWED_MODEL") or None,
         max_calls_per_sample=int(os.environ.get("HUB_MAX_CALLS_PER_SAMPLE", "15")),
         max_tokens_per_sample=int(os.environ.get("HUB_MAX_TOKENS_PER_SAMPLE", "32000")),
+        agent_bridge_url=os.environ.get("HUB_AGENT_BRIDGE_URL") or None,
+        agent_timeout_seconds=float(os.environ.get("HUB_AGENT_TIMEOUT_SECONDS", "135")),
     )
     host = os.environ.get("HUB_PROXY_BIND", "0.0.0.0")
     port = int(os.environ.get("HUB_PROXY_PORT", "18080"))

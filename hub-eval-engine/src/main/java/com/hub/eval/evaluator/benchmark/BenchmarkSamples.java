@@ -25,7 +25,8 @@ public class BenchmarkSamples {
     /** 评测私有字段不能附带到被测对象的请求。 */
     private static final Set<String> PRIVATE_FIELDS = Set.of(
             "reference", "label", "answer", "canonical_solution", "test", "tests", "entry_point",
-            "sqliteSetup", "referenceSql", "expectedRows", "schema", "gold", "ground_truth");
+            "sqliteSetup", "referenceSql", "expectedRows", "schema", "gold", "ground_truth",
+            "expected_tools", "expectedTools");
 
     /**
      * 校验套件创建时提交的模板标识。

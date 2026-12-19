@@ -115,6 +115,7 @@ try {
         --cpus=0.5 `
         --memory=256m `
         --pids-limit=64 `
+        -p "127.0.0.1:${HostPort}:18080" `
         -e "HUB_LLM_UPSTREAM_URL=$($manifestRaw.upstreamUrl)" `
         -e "HUB_LLM_UPSTREAM_API_KEY=$upstreamApiKey" `
         -e "HUB_SANDBOX_LLM_TOKEN=$sandboxToken" `
@@ -122,6 +123,8 @@ try {
         -e "HUB_LLM_ALLOWED_MODEL=$($manifestRaw.model)" `
         -e "HUB_MAX_CALLS_PER_SAMPLE=$($manifestRaw.maxCalls)" `
         -e "HUB_MAX_TOKENS_PER_SAMPLE=$($manifestRaw.maxTokens)" `
+        -e "HUB_AGENT_BRIDGE_URL=http://${agentContainer}:8080" `
+        -e "HUB_AGENT_TIMEOUT_SECONDS=$($manifestRaw.timeout + 15)" `
         $proxyImage | Out-Null
     if ($LASTEXITCODE -ne 0) { throw '启动受控 LLM 代理容器失败' }
 
@@ -140,7 +143,6 @@ try {
         "--memory-swap=$($manifestRaw.memory)",
         "--pids-limit=$($manifestRaw.pids)",
         '--tmpfs', '/tmp:rw,noexec,nosuid,nodev,size=64m',
-        '-p', "127.0.0.1:${HostPort}:8080",
         '-e', "HUB_AGENT_ENTRY_TYPE=$($manifestRaw.entryType)",
         '-e', "HUB_AGENT_ENTRY=$($manifestRaw.entry)",
         '-e', 'HUB_AGENT_ROOT=/workspace/repo',

@@ -12,6 +12,7 @@ import threading
 import unittest
 import urllib.error
 import urllib.request
+from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -193,13 +194,20 @@ class AgentSandboxUnitTest(unittest.TestCase):
             )
         )
         bridge_srv = agent_bridge.create_bridge_server("127.0.0.1", 0, runner)
+        # 先绑定桥接端口，再让代理回调桥接层，复现 Docker 双网段的实际入口。
+        proxy_state.config = replace(
+            proxy_state.config, agent_bridge_url=f"http://127.0.0.1:{bridge_srv.server_port}"
+        )
         threading.Thread(target=bridge_srv.serve_forever, daemon=True).start()
 
         try:
+            origin = f"http://127.0.0.1:{proxy_srv.server_port}"
+            with urllib.request.urlopen(f"{origin}/health", timeout=5.0) as health:
+                self.assertEqual(json.load(health), {"status": "UP"})
             # 设置宿主机敏感环境变量，确认子进程环境被剥离且临时目录在题后清空
             os.environ["HUB_TEST_HOST_SECRET"] = real_api_key
             req = urllib.request.Request(
-                f"http://127.0.0.1:{bridge_srv.server_port}/predict",
+                f"{origin}/predict",
                 data=json.dumps({"prompt": "请核查评测集防泄漏策略"}).encode("utf-8"),
                 headers={"Content-Type": "application/json"},
                 method="POST",
@@ -252,6 +260,14 @@ class AgentSandboxUnitTest(unittest.TestCase):
             echo_err.exception.close()
             self.assertNotIn(real_api_key, err_payload)
             self.assertIn("SECRET_ECHO_BLOCKED", err_payload)
+
+            # 代理自身仍然运行时，桥接层退出也必须使探活失败。
+            bridge_srv.shutdown()
+            bridge_srv.server_close()
+            with self.assertRaises(urllib.error.HTTPError) as unavailable:
+                urllib.request.urlopen(f"{origin}/health", timeout=5.0)
+            self.assertEqual(unavailable.exception.code, 503)
+            unavailable.exception.close()
         finally:
             os.environ.pop("HUB_TEST_HOST_SECRET", None)
             for srv in (bridge_srv, proxy_srv, upstream_srv):

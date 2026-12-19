@@ -83,7 +83,19 @@ class AnswerQualityServiceTest {
      * @return 内部断点。
      */
     private String row(String id, String reason, String error) {
-        var prediction = json.valueToTree(Map.of("output", Map.of("answer", "私有正文", "doneReason", reason)));
+        return row(id, Map.of("answer", "私有正文", "doneReason", reason), error);
+    }
+
+    /**
+     * 以指定输出构造内部断点。
+     *
+     * @param id 题号。
+     * @param output 被测输出。
+     * @param error 调用错误。
+     * @return 内部断点。
+     */
+    private String row(String id, Map<String, String> output, String error) {
+        var prediction = json.valueToTree(Map.of("output", output));
         return json.valueToTree(Map.of("sample_id", id, "sample_hash", "hash-" + id, "target_id", "sut",
                 "dataset_version_id", "v1", "eval_task_id", "child", "error_code", error,
                 "passed", Map.of("metric", 0, "invalid", 2, "second", 1),
@@ -135,6 +147,23 @@ class AnswerQualityServiceTest {
         assertThat(items.get(3).path("verdict").asText(null)).isNull();
         assertThat(items.findValuesAsText("outcome")).containsExactly("REFUSED", "ANSWERED", "UNKNOWN", "ERROR");
         assertThat(service.quality("p", "task", "sut", 2, 50, http).getItems()).isEmpty();
+    }
+
+    /** 统计使用与证据一致的文本回退规则，保留缺失结束状态和调用失败的独立语义。 */
+    @Test
+    void readsAgentTextAndRequiresExplicitTermination() {
+        var ids = List.of("a", "b", "c", "d");
+        when(store.observations("p", "task", "sut", 0, 50)).thenReturn(List.of(
+                row("a", Map.of("text", "回答", "doneReason", "stop"), ""),
+                row("b", Map.of("text", "回答"), ""),
+                row("c", Map.of("text", " ", "doneReason", "stop"), ""),
+                row("d", Map.of("text", "回答", "doneReason", "stop"), "TIMEOUT")));
+        when(control.reportSamples(any(), eq("fixture"), eq("p"),
+                eq(new EvalSourceSamplesRequest("dataset", "v1", ids))))
+                .thenReturn(ids.stream().map(id -> DatasetSampleVO.builder().id(id).payload(Map.of()).build()).toList());
+        var page = service.quality("p", "task", "sut", 1, 50, http);
+        assertThat(page.getItems()).extracting(item -> item.getOutcome())
+                .containsExactly("ANSWERED", "UNKNOWN", "UNKNOWN", "ERROR");
     }
 
     /** 越权与未知被测版本不得读取断点。 */

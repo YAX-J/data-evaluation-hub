@@ -37,6 +37,18 @@ class BenchmarkSamplesTest {
         assertThat(benchmarks.input(code, "humaneval").getPayload()).containsOnlyKeys("prompt");
     }
 
+    /** 工具名及参数约束只供离线评判，不能随原生请求泄露给被测 Agent。 */
+    @Test
+    void keepsExpectedToolsForScoringOnly() {
+        for (String field : List.of("expected_tools", "expectedTools")) {
+            var tools = List.of(Map.of("name", "get_weather", "schema", Map.of("required", List.of("location"))));
+            var source = sample(DataSplit.EVAL, Map.of("prompt", "Weather in Beijing?", field, tools));
+            var evaluated = benchmarks.adapt(source, "native");
+            assertThat(benchmarks.input(evaluated, "native").getPayload()).containsOnlyKeys("prompt");
+            assertThat(evaluated.getPayload()).containsEntry(field, tools);
+        }
+    }
+
     /** 防御性拒绝训练分区进入任何 Benchmark 执行。 */
     @Test
     void refusesTrainSplit() {
