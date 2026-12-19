@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
 按 R7 要求执行一键回归：构建护栏、依赖边界、后端集成测试、ClickHouse 基准与前端检查。
 .DESCRIPTION
@@ -166,7 +166,8 @@ Invoke-Step -Name 'ClickHouse 百万行查询基准' -Action {
 
 # 无 Docker 时也校验本轮制品和镜像复制路径，禁止退回各模块的历史包。
 Invoke-Step -Name '四服务镜像输入校验' -Action {
-    if ($results[0].Result -eq 'FAIL' -or !$results[0].Counts) {
+    $buildStep = $results | Where-Object { $_.Name -eq '后端构建与单测 + 格式/风格护栏' } | Select-Object -First 1
+    if (!$buildStep -or $buildStep.Result -eq 'FAIL' -or !$buildStep.Counts) {
         throw '本轮未完成后端构建，拒绝沿用历史制品'
     }
     foreach ($module in 'hub-control-plane', 'hub-eval-engine', 'hub-gateway', 'hub-pipeline') {

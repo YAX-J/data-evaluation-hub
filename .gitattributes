@@ -9,4 +9,4 @@
 *.yml text eol=lf
 *.yaml text eol=lf
 *.md text eol=lf
-scripts/agent-sandbox/examples/swarm-weather/*.sh text eol=lf
+*.sh text eol=lf

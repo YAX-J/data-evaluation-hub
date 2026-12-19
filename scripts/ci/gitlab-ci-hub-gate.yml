@@ -1,0 +1,58 @@
+# 在业务项目（如星笺 / myblog）的 .gitlab-ci.yml 中引入或复制本模板。
+# 灰度阶段（1~2 周）：保持 HUB_GATE_MODE="observe" 与 allow_failure: true（仅生成报告与审计，不阻断合并）。
+# 强阻断阶段：改为 HUB_GATE_MODE="enforce" 并移除 allow_failure: true。
+
+.hub_quality_gate_base:
+  image: eclipse-temurin:21-jre
+  stage: test
+  variables:
+    HUB_GATE_MODE: "observe"
+    HUB_TOKEN_BUDGET: "10000"
+    HUB_CONCURRENCY: "8"
+    HUB_WAIT_SECONDS: "600"
+    HUB_CLI_JAR: "/tmp/hub-cli-exec.jar"
+    HUB_OUTPUT_DIR: "hub-ci-artifacts"
+  before_script:
+    - |
+      if [ -z "${HUB_CLI_DOWNLOAD_URL:-}" ]; then
+        echo "请在 GitLab CI/CD Variables 配置 HUB_CLI_DOWNLOAD_URL（及 HUB_CLI_SHA256）" >&2
+        exit 2
+      fi
+      curl -fsSL "${HUB_CLI_DOWNLOAD_URL}" -o "${HUB_CLI_JAR}"
+      if [ -n "${HUB_CLI_SHA256:-}" ]; then
+        echo "${HUB_CLI_SHA256}  ${HUB_CLI_JAR}" | sha256sum -c -
+      fi
+      chmod +x ./scripts/ci/hub-ci-gate.sh
+  script:
+    - export CI_MR_ID="${CI_MERGE_REQUEST_IID:-}"
+    - export HUB_IDEMPOTENCY_KEY="gitlab-${CI_PIPELINE_ID}-${CI_JOB_ID}"
+    - ./scripts/ci/hub-ci-gate.sh
+  artifacts:
+    when: always
+    expire_in: 30 days
+    paths:
+      - hub-ci-artifacts/eval-task.json
+      - hub-ci-artifacts/gate-summary.md
+      - hub-ci-artifacts/gate-audit.json
+      - hub-ci-artifacts/gate-result.env
+
+# 灰度观测任务（前 1~2 周启用，不阻断 MR 合并）
+hub:quality-gate:observe:
+  extends: .hub_quality_gate_base
+  allow_failure: true
+  variables:
+    HUB_GATE_MODE: "observe"
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+    - if: '$CI_PIPELINE_SOURCE == "web"'
+
+# 强阻断发布门禁任务（灰度观测稳定后切换启用）
+hub:quality-gate:enforce:
+  extends: .hub_quality_gate_base
+  allow_failure: false
+  variables:
+    HUB_GATE_MODE: "enforce"
+  rules:
+    - if: '$HUB_GATE_ENFORCE_ENABLED == "true" && $CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$HUB_GATE_ENFORCE_ENABLED == "true" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'

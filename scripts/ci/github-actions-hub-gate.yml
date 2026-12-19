@@ -1,0 +1,114 @@
+# 复制本模板到业务项目（如星笺 / myblog）的 .github/workflows/hub-quality-gate.yml
+# 灰度观测期默认 HUB_GATE_MODE=observe（只汇总不阻断）；稳定 1~2 周后在仓库 Variables 中改为 enforce 开启强阻断。
+name: Hub Quality Gate (Gray Pilot)
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      gate_mode:
+        description: "门禁模式：observe（灰度观测不阻断）或 enforce（强阻断）"
+        required: false
+        default: "observe"
+        type: choice
+        options:
+          - observe
+          - enforce
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  hub-quality-gate:
+    runs-on: ubuntu-latest
+    env:
+      HUB_ENDPOINT: ${{ vars.HUB_ENDPOINT }}
+      HUB_PROJECT_ID: ${{ vars.HUB_PROJECT_ID }}
+      HUB_SUITE_ID: ${{ vars.HUB_SUITE_ID }}
+      HUB_SUT_ID: ${{ vars.HUB_SUT_ID }}
+      HUB_GATE_POLICY_ID: ${{ vars.HUB_GATE_POLICY_ID }}
+      HUB_TOKEN_BUDGET: ${{ vars.HUB_TOKEN_BUDGET || '10000' }}
+      HUB_GATE_MODE: ${{ inputs.gate_mode || vars.HUB_GATE_MODE || 'observe' }}
+      HUB_API_TOKEN: ${{ secrets.HUB_API_TOKEN }}
+      CI_COMMIT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      CI_MR_ID: ${{ github.event.pull_request.number || '' }}
+      CI_PIPELINE_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      HUB_IDEMPOTENCY_KEY: gha-${{ github.run_id }}-${{ github.run_attempt }}
+      HUB_CLI_JAR: ${{ runner.temp }}/hub-cli-exec.jar
+      HUB_OUTPUT_DIR: ${{ runner.temp }}/hub-ci-artifacts
+
+    steps:
+      - name: Checkout pilot repository
+        uses: actions/checkout@v4
+
+      - name: Setup JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Download hub-cli artifact (or replace with internal Maven/Artifact registry download)
+        run: |
+          # 请按组织内制品库地址下载对应 v0.1.0 的 hub-cli-0.1.0-SNAPSHOT-exec.jar，并校验 SHA-256。
+          if [[ -z "${HUB_CLI_DOWNLOAD_URL:-}" ]]; then
+            echo "请在仓库 Variables 配置 HUB_CLI_DOWNLOAD_URL（并配置 HUB_CLI_SHA256 校验）" >&2
+            exit 2
+          fi
+          curl -fsSL "${HUB_CLI_DOWNLOAD_URL}" -o "${HUB_CLI_JAR}"
+          if [[ -n "${HUB_CLI_SHA256:-}" ]]; then
+            echo "${HUB_CLI_SHA256}  ${HUB_CLI_JAR}" | sha256sum -c -
+          fi
+        env:
+          HUB_CLI_DOWNLOAD_URL: ${{ vars.HUB_CLI_DOWNLOAD_URL }}
+          HUB_CLI_SHA256: ${{ vars.HUB_CLI_SHA256 }}
+
+      - name: Run Hub Evaluation and Quality Gate
+        id: gate
+        run: |
+          chmod +x ./scripts/ci/hub-ci-gate.sh
+          ./scripts/ci/hub-ci-gate.sh
+
+      - name: Comment Gate Summary on Pull Request
+        if: always() && github.event_name == 'pull_request' && hashFiles(format('{0}/gate-summary.md', env.HUB_OUTPUT_DIR)) != ''
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const path = `${process.env.HUB_OUTPUT_DIR}/gate-summary.md`;
+            const envPath = `${process.env.HUB_OUTPUT_DIR}/gate-result.env`;
+            const body = fs.readFileSync(path, 'utf8');
+            const meta = fs.existsSync(envPath) ? fs.readFileSync(envPath, 'utf8').trim() : '';
+            const marker = '<!-- hub-quality-gate-summary -->';
+            const comment = `${marker}\n${body}\n\n<details><summary>运行元数据（灰度/审计追踪）</summary>\n\n\`\`\`text\n${meta}\n\`\`\`\n</details>`;
+            const { data: comments } = await github.rest.issues.listComments({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+            });
+            const existing = comments.find((c) => c.body && c.body.includes(marker));
+            if (existing) {
+              await github.rest.issues.updateComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                comment_id: existing.id,
+                body: comment,
+              });
+            } else {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: context.issue.number,
+                body: comment,
+              });
+            }
+
+      - name: Upload Gate Audit Artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hub-gate-audit-${{ github.run_id }}
+          path: ${{ env.HUB_OUTPUT_DIR }}
+          if-no-files-found: ignore
+          retention-days: 30

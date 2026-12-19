@@ -39,7 +39,7 @@ Copy-Item .env.example .env.local
 npm run dev
 ```
 
-访问 `http://127.0.0.1:5173`。前端命令与依赖统一维护在 `hub-web/package.json`，仓库根目录不提供 npm 命令入口。在 `hub-web` 中运行 `npm run check` 可完成类型检查、接口契约检查（`api:check` 逐字节比对）、86 项单测与生产构建。Windows 检出若把 `docs/api/openapi.json` 转成 CRLF，`api:check` 会失败但契约语义并无差异；根 `.gitattributes` 已固定 `*.json` 为 LF，重新检出或规范化换行后即可通过。
+访问 `http://127.0.0.1:5173`。前端命令与依赖统一维护在 `hub-web/package.json`，仓库根目录不提供 npm 命令入口。在 `hub-web` 中运行 `npm run check` 可完成类型检查、接口契约检查（`api:check` 逐字节比对）、113 项单测与生产构建。Windows 检出若把 `docs/api/openapi.json` 转成 CRLF，`api:check` 会失败但契约语义并无差异；根 `.gitattributes` 已固定 `*.json` 为 LF，重新检出或规范化换行后即可通过。
 
 后端提供 Java 21 多模块 Maven 构建和四个独立 Spring Cloud 应用。F2.1 已实现真实本地账号、持久化会话、项目与成员、四角色 RBAC、配额和审计，可通过网关联调登录与空间设置；F2.3~F6.4 的核心业务 API 已实现，覆盖持久化任务、数据集与不可变版本、防泄漏与受控共享、DAG 加工、SUT 与推理、套件与评测、裁判与盲测、报告与难例回流、质量门禁及 SDK/CLI。部署与升级步骤见 [微服务架构方案](./docs/architecture/微服务架构方案.md) 与 [开发与修改提示词](./docs/%E5%BC%80%E5%8F%91%E4%B8%8E%E4%BF%AE%E6%94%B9%E6%8F%90%E7%A4%BA%E8%AF%8D.md) 的 R2。首次管理员和安全配置见 [控制面说明](./hub-control-plane/README.md)，前端连接见 [hub-web/README.md](./hub-web/README.md)。
 
@@ -113,11 +113,11 @@ D4 已落地本地流式/虚拟线程执行、冻结快照与幂等、前 100 �
 
 ## D5~D12 进展
 
-D5 已实现基础清洗、过滤、分层配额、精确与 MinHash/LSH 近重复去重及 PII 脱敏算子，向量语义去重按 R7.1 定位为外部 SPI、不在当前 DoD；D6 已实现合成数据与 AI 预标注；D7~D9 已实现 SUT 适配、虚拟线程并发与内容寻址缓存、客观指标与沙箱、LLM 裁判与人工盲测；D10~D12 已实现多维报告与 Regression Diff、难例回流、质量门禁、Java SDK/Starter/CLI。R3 把隐私复核绑定到真实脱敏证据，R4 按调用方拆分内部服务凭证并记录调用审计，R5 补齐 `/overview`、收敛只读模型并把 `DatasetVersionService` 归位到 `service.dataset`，R6 完成控制台交互缺口与 Playwright 用例，R7 引入 Spotless/Checkstyle/JaCoCo 与回归脚本。OpenAPI 共 94 条路径 / 117 个操作，全部有后端实现。详见 [数据算子](./docs/api/data-operators.md)、[合成数据](./docs/api/synthetic-operators.md)、[接口与契约说明](./docs/api/README.md)、[SDK 使用说明](./hub-sdk/README.md)；未验证项见下节。
+D5 已实现基础清洗、过滤、分层配额、精确与 MinHash/LSH 近重复去重及 PII 脱敏算子，向量语义去重按 R7.1 定位为外部 SPI、不在当前 DoD；D6 已实现合成数据与 AI 预标注；D7~D9 已实现 SUT 适配、虚拟线程并发与内容寻址缓存、客观指标与沙箱、LLM 裁判与人工盲测；D10~D12 已实现多维报告与 Regression Diff、难例回流、质量门禁、Java SDK/Starter/CLI。R3 把隐私复核绑定到真实脱敏证据，R4 按调用方拆分内部服务凭证并记录调用审计，R5 补齐 `/overview`、收敛只读模型并把 `DatasetVersionService` 归位到 `service.dataset`，R6 完成控制台交互缺口与 Playwright 用例，R7 引入 Spotless/Checkstyle/JaCoCo 与回归脚本。后续 E1~E6 与开源 Agent 沙箱演进已落地滑动窗口推理、多裁判并行与 Redis 裁判缓存、小样本 Bootstrap CI 与配对显著性检验、按 `tags` 分片分析、版本化 `TaskTemplate`、`SutCapability` 协商、零推理重评（`re-evaluate`）、多期趋势与动态门禁基线（`LAST_PASSED_RELEASE`）、`repeatN` 稳定性采样、Agent 工具轨迹指标及隔离容器沙箱向导。OpenAPI 共 108 条路径 / 132 个操作，全部有后端实现。详见 [数据算子](./docs/api/data-operators.md)、[合成数据](./docs/api/synthetic-operators.md)、[E1~E6 评测优化验收](./docs/%E8%AF%84%E6%B5%8B%E4%BC%98%E5%8C%96E1-E6%E4%BD%BF%E7%94%A8%E4%B8%8E%E9%AA%8C%E6%94%B6.md)、[开源 Agent 沙箱说明](./docs/api/agent-sandbox-local.md)、[接口与契约说明](./docs/api/README.md)、[SDK 使用说明](./hub-sdk/README.md)；未验证项见下节。
 
 ## 已知缺口与未验证项
 
-后端用例数以本次 Surefire 报告为准，中文 PDF 导出用例需要受支持的 `HUB_IT_REPORT_PDF_FONT`。前端通过格式、类型、OpenAPI 契约、86 项单测及生产构建。验收范围和退出码见上方工程护栏。
+后端用例数以本次 Surefire 报告为准，中文 PDF 导出用例需要受支持的 `HUB_IT_REPORT_PDF_FONT`。前端通过格式、类型、OpenAPI 契约、113 项单测及生产构建。验收范围和退出码见上方工程护栏。
 
 本机验收范围
 
@@ -132,6 +132,9 @@ D5 已实现基础清洗、过滤、分层配额、精确与 MinHash/LSH 近重�
 - **综合建设方案**：[docs/数据评测中心综合建设规划方案.md](./docs/%E6%95%B0%E6%8D%AE%E8%AF%84%E6%B5%8B%E4%B8%AD%E5%BF%83%E7%BB%BC%E5%90%88%E5%BB%BA%E8%AE%BE%E8%A7%84%E5%88%92%E6%96%B9%E6%A1%88.md)
 - **开源数据中心与评测中心对比**：[docs/开源数据中心与评测中心对比分析.md](./docs/%E5%BC%80%E6%BA%90%E6%95%B0%E6%8D%AE%E4%B8%AD%E5%BF%83%E4%B8%8E%E8%AF%84%E6%B5%8B%E4%B8%AD%E5%BF%83%E5%AF%B9%E6%AF%94%E5%88%86%E6%9E%90.md)
 - **下一阶段演进与实施路线图**：[docs/下一阶段演进与实施路线图.md](./docs/%E4%B8%8B%E4%B8%80%E9%98%B6%E6%AE%B5%E6%BC%94%E8%BF%9B%E4%B8%8E%E5%AE%9E%E6%96%BD%E8%B7%AF%E7%BA%BF%E5%9B%BE.md)
+- **v0.1.0 发布与运维验收清单**：[docs/v0.1.0发布与运维验收清单.md](./docs/v0.1.0%E5%8F%91%E5%B8%83%E4%B8%8E%E8%BF%90%E7%BB%B4%E9%AA%8C%E6%94%B6%E6%B8%85%E5%8D%95.md)
+- **真实项目 CI 灰度接入指南**：[docs/CI灰度接入与演练指南.md](./docs/CI%E7%81%B0%E5%BA%A6%E6%8E%A5%E5%85%A5%E4%B8%8E%E6%BC%94%E7%BB%83%E6%8C%87%E5%8D%97.md)
+- **评测优化 E1~E6 与开源 Agent 沙箱**：[docs/评测优化E1-E6使用与验收.md](./docs/%E8%AF%84%E6%B5%8B%E4%BC%98%E5%8C%96E1-E6%E4%BD%BF%E7%94%A8%E4%B8%8E%E9%AA%8C%E6%94%B6.md) ｜ [docs/api/agent-sandbox-local.md](./docs/api/agent-sandbox-local.md)
 - **功能点拆分与开发指南**：[docs/功能点拆分与开发文档.md](./docs/%E5%8A%9F%E8%83%BD%E7%82%B9%E6%8B%86%E5%88%86%E4%B8%8E%E5%BC%80%E5%8F%91%E6%96%87%E6%A1%A3.md)
 - **工程协作规范**：[AGENTS.md](./AGENTS.md)
 - **前端启动与验证**：[hub-web/README.md](./hub-web/README.md) — React 19 控制台，直接请求真实 API

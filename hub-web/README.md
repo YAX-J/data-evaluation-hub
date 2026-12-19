@@ -2,7 +2,7 @@
 
 React 19 + TypeScript + Vite + Ant Design + TanStack Query + React Flow + ECharts。
 
-后端 F2.1 已实现本地账号登录、会话、项目和成员、四角色 RBAC、配额账本与审计。空间设置可创建组织账号、编辑项目、管理成员角色、调整配额和查看审计。D1~D12 的数据集、加工、SUT、评测、报告、盲测、门禁、插件与凭证接口均已实现，OpenAPI 的 94 条路径 / 117 个操作全部有后端实现（R5 已补齐 `/projects/{projectId}/overview`），页面直接请求真实 API，不包含演示账号或业务模拟数据；概览页在旧后端返回 404 时保留降级提示。R6 已补齐动态参数表单、雷达图、盲测面板、独立报告页与 Playwright 用例。首次管理员及本机 HTTP Cookie 配置见 [控制面说明](../hub-control-plane/README.md)。
+后端 F2.1 已实现本地账号登录、会话、项目和成员、四角色 RBAC、配额账本与审计。空间设置可创建组织账号、编辑项目、管理成员角色、调整配额和查看审计。D1~D12 与 E1~E6/Agent 沙箱的数据集、加工、SUT、评测、任务模板、重评、趋势、报告、盲测、门禁、插件与凭证接口均已实现，OpenAPI 的 108 条路径 / 132 个操作全部有后端实现（R5 已补齐 `/projects/{projectId}/overview`），页面直接请求真实 API，不包含演示账号或业务模拟数据；概览页在旧后端返回 404 时保留降级提示。R6 已补齐动态参数表单、雷达图、盲测面板、独立报告页与 Playwright 用例。首次管理员及本机 HTTP Cookie 配置见 [控制面说明](../hub-control-plane/README.md)。
 
 ## 启动
 
@@ -87,7 +87,7 @@ npm run dev
 
 ## 接口与后端交接
 
-统一契约在 [`../docs/api/openapi.json`](../docs/api/openapi.json)，由运行时模型生成（94 条路径 / 117 个操作）。治理、插件、持久化任务、数据集与血缘、加工、SUT/评测、报告、盲测、门禁、概览及 SDK 接口均已有后端实现。实现范围与逐段验收见 [`../docs/api/README.md`](../docs/api/README.md)。
+统一契约在 [`../docs/api/openapi.json`](../docs/api/openapi.json)，由运行时模型生成（108 条路径 / 132 个操作）。治理、插件、持久化任务、数据集与血缘、加工、SUT/评测、任务模板、报告与趋势、盲测、门禁、概览及 SDK 接口均已有后端实现。实现范围与逐段验收见 [`../docs/api/README.md`](../docs/api/README.md)。
 
 以下命令均在 `hub-web` 目录执行：
 

@@ -1,0 +1,36 @@
+{
+  "name": "星笺（stellar-ink）CI 检索质量灰度门禁",
+  "suiteId": "REPLACE_WITH_STELLAR_SUITE_ID",
+  "baselineMode": "LAST_PASSED_RELEASE",
+  "baselineMissingBehavior": "ABSOLUTE_ONLY_WITH_WARNING",
+  "enabled": true,
+  "rules": [
+    {
+      "metric": "hub.metric.recall-at-k",
+      "operator": "GTE",
+      "threshold": 0.95,
+      "maxRegression": 0.02,
+      "hardBlocker": false,
+      "higherIsBetter": true,
+      "requireStatisticalSignificance": true
+    },
+    {
+      "metric": "hub.metric.mrr-at-k",
+      "operator": "GTE",
+      "threshold": 0.90,
+      "maxRegression": 0.02,
+      "hardBlocker": false,
+      "higherIsBetter": true,
+      "requireStatisticalSignificance": true
+    },
+    {
+      "metric": "hub.metric.ndcg-at-k",
+      "operator": "GTE",
+      "threshold": 0.90,
+      "maxRegression": 0.02,
+      "hardBlocker": false,
+      "higherIsBetter": true,
+      "requireStatisticalSignificance": true
+    }
+  ]
+}
